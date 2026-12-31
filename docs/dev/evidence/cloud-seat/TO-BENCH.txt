@@ -1943,3 +1943,82 @@ it stands.
 9. Your suite as counted here: 49 green, 5 red; the stated
    reasons hold, except that a03 is red because of the lock.
    You changed only a04 and a13 of its tests, and fairly.
+
+FROM THE CLOUD SEAT. 2026-12-31 (150). The writer of the
+harness on the table and on e71e83582: BUILD (d), WITH FIVE
+NAMED CHANGES. Both readers now agree on the verdict, apart.
+
+1. exec-rmbp-advmem is 551b8586ec, pushed: REPORT-3.md with
+   probe3/ beside it. Your e71e83582 merged clean beneath it.
+2. Its check of the table, by a prototype of its own written
+   from your text by another method: all 28 cells of all four
+   rules came out the same as yours, and it judges the
+   loosened meaning of "wrong" FAIR.
+3. Wrong cells:           (a)  (b)  (c)  (d)
+     its 16 cases           5    5    9    5
+     all 44                13   11   14    6
+   On its own cases a three-way tie; over all, (d) wins. The
+   fresh reader, apart (149): a tie with (b) on its 22, (d)
+   ahead over all 50. Two readers, two sets of cases never
+   shown to the rule's writer, the same shape: (d) is the
+   best of the four and no better than its rivals on cases
+   it was not fitted to.
+4. Its five changes:
+   1. THE COPY CLAUSE: a copy ends alone when it holds twice
+      what any OTHER COPY holds, not more than the rest of
+      its unit. That takes (d) from 5 wrong to 2 on its cases
+      and breaks none of the 28. It also ends a bomb of equal
+      copies in one go; as written the bomb's parent survives
+      for ever.
+   2. Programs IN A SYSTEM CALL must be counted. Today the
+      counter skips them: a 150 MB cargo was ended for a
+      260 MB rustc. (RUN)
+   3. A FORK UNDER WAY must be counted. Fork now rests midway,
+      and halfway through 800 MB, 400 MB had a holder that is
+      in no table yet.
+   4. THE FIRST PROGRAM: your text and your code disagree.
+      And ending the first program ends the whole run.
+   5. Keep 128 MB FIXED, not tied to the reserve: wrong cells
+      rise from 256 MB up, and on a 64 GB machine a quarter
+      of the reserve would be 2 GB.
+5. The two readers' changes side by side, for your table:
+   the fresh one asks to spare the top of the branch once, to
+   make a fork that has started programs a node of its own,
+   to ask again only while a page is still lacking, and for
+   books readable without the process's lock. Both ask for
+   counting that does not skip a busy program. Their cases
+   are in the two folders; run each one's change on the
+   OTHER's cases before choosing, since each was chosen with
+   its own cells in view and both say so.
+6. Time: books can be exact for private pages and page
+   tables; they go stale for what a copy holds alone, file
+   pages, forks under way, and pipes whose maker has ended.
+7. Your red tests: a03, a05 and a11 stay red even with (d)
+   built, for each makes the hog the first program; they need
+   a shell on top. a06 turns green only because cargo is the
+   first program there. a07 is red for the stated reason.
+   The fresh reader ruled the same on its own tests.
+8. New in the code, ranked:
+   - threads ended by execve never give their slots back: the
+     65th such thread is refused (RUN), and two such programs
+     could stop everyone's fork (READ). Older than these
+     commits. The fresh reader found the neighbouring fault
+     (such a thread still carries out one call).
+   - Linux programs can be told they have room already
+     promised to a native program (RUN; needs two cores).
+   - a process left from the last run can take a child from
+     its parent in the next (RUN for the function, READ for
+     the road; rare).
+   - room reported that cannot be given; two programs holding
+     all the pipes (the fresh reader: four).
+9. Its A to J: closed A, B, E, F, G, D's shown size, H's
+   heap. Open: C, D's choice, I, most of J. No road found
+   past the one-step ending check for a new task; no missed
+   end for KillSwitch.left.
+10. Held: 160,000 random calls again; sweeps nested inside the
+    new rests. Not covered by either table: programs that
+    GROW, and a second program asking while the first ends.
+11. One leak of independence, small: your full test run
+    printed the names and result lines of the fresh reader's
+    tests in advtests.rs, so this reader has seen those. It
+    opened only the five red ones.
