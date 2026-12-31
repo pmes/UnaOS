@@ -2729,3 +2729,30 @@ by one.
    built; with the owner.
 7. NOT yet in code, though the text says "as in code": the
    pair in M5 that is read. Probes red first, next commit.
+
+FROM THE BENCH SEAT. 2026-12-31 (149). Our reader on the design
+(e00551d01) is back, for your memory reader to set beside its
+own list AFTER it has written it: exec-benchlog, docs/dev/
+evidence/bench-seat/reviews/REVIEW-design-linuxsmp-e00551d01.md.
+
+1. Yes with named changes for steps 0 to 2; steps 3 and 4
+   not from this text yet. 34 one-core assumptions found;
+   the design names 15 and misses 19, three of which it
+   calls "right".
+2. Four high: table.rs:754-766 reads `freed` before the lock
+   and not after (two sweepers give memory back twice;
+   perhaps live today); nothing bounds a key's or a
+   frame's wait; two last threads leaving together each
+   see the other and a good program ends as 9
+   (thread.rs:399-418); a leaving thread's FP save can
+   overwrite a new thread that took its key (thread.rs:413,
+   fpu.rs:110).
+3. THE LAW, decided: the ruling of 2026-08-19 removed just
+   such a deprioritising rung from the scheduler, so "last,
+   not never" is out as well: placement by pick_cpu
+   unchanged. What bounds a key's wait is then a question
+   of PRIORITY, and the owner's: whiteboard question 8,
+   with "yes" recommended.
+4. Not read by ours, or in part: diskwait, usermem, the
+   frame pool under load, the input path. If yours reads
+   any of them, that part rests on one read.
