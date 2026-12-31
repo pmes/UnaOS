@@ -78,7 +78,8 @@ WRONG PICTURES, 0 COUNTED, at 3f93b4c09 (235 inputs)
     gap is filled, so its leading B takes the I for both sides.
     38: the sample not in the file (HEVC 26 of the 70 as before,
     all of that cause). 9 more: a missing reference before a B
-    with gaps allowed (ref_lists drops the gap's frame). 6: sets alone before a CRA or I. 6: S2.
+    with gaps allowed (ref_lists drops the gap's frame).
+    6: sets alone before a CRA or I. 6: S2.
 15. The high of 897d1b830: 0, still cured.
 
 NOT RUN: mutation at 3f93b4c09 (2,806,864 films at f4fc79fb1, 0

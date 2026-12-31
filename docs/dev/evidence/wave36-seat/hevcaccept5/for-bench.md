@@ -31,7 +31,7 @@ HEADLINE
     So 26 wrong are all "absent from the file", 0 anything else.
     Nothing marked, or every sample marked: 26 of each cause as
     before. An odd P marked too: 14 (S2). n1.txt.
- 4. Sets and an IDR slice of zeros, start codes: 13 of 35 before,
+ 4. Sets and an IDR slice of zeros, byte road: 13 of 35 before,
     0 now where entries are marked. CLOSED. Unmarked: 13.
  5. N2, a false loss for reserved types and other layers: 9,486
     inputs before, 0 now. CLOSED. New and small: 12 inputs lose
