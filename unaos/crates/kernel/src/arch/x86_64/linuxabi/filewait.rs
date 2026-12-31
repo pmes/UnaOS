@@ -10,7 +10,7 @@ use crate::fs::openobj::{self, ObjRef};
 use crate::fs::diskwait::{run_in, Wait};
 use crate::fs::vfs::{is_busy, VfsError};
 use alloc::vec::Vec;
-use core::sync::atomic::{AtomicU64, Ordering};
+use core::sync::atomic::AtomicU64;
 
 /// Programs ended because a page could not be read.
 pub static ENDED: AtomicU64 = AtomicU64::new(0);

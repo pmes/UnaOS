@@ -16,7 +16,6 @@
 use super::fd::{self, Desc, Kind, Pipe, PIPE_CAP};
 use super::proc::ProcInfo;
 use super::{sys, LinuxProc};
-use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::sync::atomic::{AtomicUsize, Ordering};
@@ -31,7 +30,6 @@ const EEXIST: i64 = 17;
 const EINVAL: i64 = 22;
 const EACCES: i64 = 13;
 const EFBIG: i64 = 27;
-const EPIPE: i64 = 32;
 const ENOTSOCK: i64 = 88;
 const EOPNOTSUPP: i64 = 95;
 const EAFNOSUPPORT: i64 = 97;

@@ -6871,7 +6871,7 @@ fn x86_render_service(cpu: usize) {
                                         break;
                                     }
                                 } else { if unaos_kernel::serialdoor::take_door() { unaos_kernel::serialdoor::key(c); } unaos_kernel::video::lag::key_done(); } // no shell window: nothing is drawn for this key
-                            } else if { let took = handle_key(c, &mut console, &mut pal); unaos_kernel::video::lag::key_done(); took } { // INPUTSTALL (SR10899): this layer is drawn by `pal.render()` below, and no composite pass ever ends the key's timing
+                            } else if { let took = handle_key(c, &mut console, &mut pal); unaos_kernel::video::lag::layer_owes(); took } { // INPUTSTALL (SR10899): this layer is drawn by `pal.render()` below, which ends the key's timing; no composite pass does
                                 break;
                             }
                         }
@@ -7022,7 +7022,7 @@ fn x86_render_service(cpu: usize) {
 
         // Present: flush the damaged region of the back buffer to the framebuffer. A no-op when
         // nothing was drawn, so a pure cursor pass (front-buffer sprite) costs almost nothing.
-        pal.render(); unaos_kernel::video::lag::seg(unaos_kernel::video::lag::S_RENDER); // INPUTSTALL2 M1 (B388): each render-loop step is named by a mark after it (same-line folds)
+        pal.render(); #[cfg(feature = "wc")] unaos_kernel::video::lag::layer_drawn(); unaos_kernel::video::lag::seg(unaos_kernel::video::lag::S_RENDER); // INPUTSTALL2 M1 (B388): each render-loop step is named by a mark after it (same-line folds)
 
         // SHELLWIN — flush the shell window's surface and composite it ONCE per drained burst, the same
         // drain-then-present-once discipline the backdrop above follows: `handle_key` drew into the

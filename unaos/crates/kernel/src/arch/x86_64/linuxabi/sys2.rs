@@ -14,7 +14,6 @@ use super::proc::ProcInfo;
 use super::LinuxProc;
 use alloc::sync::Arc;
 
-const ENOENT: i64 = 2;
 const EBADF: i64 = 9;
 const EFAULT: i64 = 14;
 const EPERM: i64 = 1;

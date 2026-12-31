@@ -33,7 +33,6 @@ const EMFILE: i64 = 24;
 const ENOTTY: i64 = 25;
 const EOPNOTSUPP: i64 = 95;
 const ESPIPE: i64 = 29;
-const EPIPE: i64 = 32;
 const ENOSYS: i64 = 38;
 const ENOTEMPTY: i64 = 39;
 pub const AT_FDCWD: i64 = -100;
@@ -315,7 +314,6 @@ pub static ASKS: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::
 
 /// A directory listing: `.`, `..`, the backend's entries, and the first components of deeper mount prefixes.
 pub fn list_dir(path: &str, who: &str) -> Result<Vec<(String, bool)>, i64> {
-    use crate::fs::vfs::NodeKind;
     let mt = crate::fs::bootdisk::live_table();
     let mut v: Vec<(String, bool)> = Vec::new();
     v.push((String::from("."), true));

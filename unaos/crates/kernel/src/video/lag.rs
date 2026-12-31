@@ -1580,7 +1580,7 @@ pub fn route_age_us() -> Option<u64> {
 #[cfg(all(target_arch = "x86_64", feature = "wc"))]
 static KEY_OWNS: [core::sync::atomic::AtomicBool; 2] = [const { core::sync::atomic::AtomicBool::new(false) }; 2];
 
-/// Timings a composite pass has ended since boot: the keys (0) and presses (1) that were drawn. `tests lockkeys` asks that a drawn key is still timed.
+/// Timings a composite pass (or, for the plain shell layer, its render) has ended since boot: the keys (0) and presses (1) that were drawn. `tests lockkeys` asks that a drawn key is still timed.
 pub static FRAMED: [AtomicU32; 2] = [const { AtomicU32::new(0) }; 2];
 
 /// The key being handled behind its route owes no frame of a composite pass: it drew nothing, or it is on a layer no pass draws. Its
@@ -1596,5 +1596,32 @@ pub fn key_done() {
         let _ = RT_DREW[C_KEY].compare_exchange(0, now.max(1), Relaxed, Relaxed);
         rt_finish(C_KEY, now);
         RT_NODRAW.fetch_add(1, Relaxed);
+    }
+}
+
+/// A key was drawn on the plain shell layer (no desktop) and waits for that layer's own render.
+#[cfg(all(target_arch = "x86_64", feature = "wc"))]
+static LAYER_OWED: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+/// The key just handled went to the plain shell layer. One that drew nothing has already ended its timing ([`key_done`]).
+#[cfg(all(target_arch = "x86_64", feature = "wc"))]
+pub fn layer_owes() {
+    if ON && KEY_OWNS[C_KEY].load(Acquire) {
+        LAYER_OWED.store(true, Release);
+    }
+}
+
+/// That layer has been rendered: the key is on the glass, and its timing ends here.
+#[cfg(all(target_arch = "x86_64", feature = "wc"))]
+pub fn layer_drawn() {
+    if !LAYER_OWED.swap(false, AcqRel) || !KEY_OWNS[C_KEY].swap(false, AcqRel) {
+        return;
+    }
+    let s = &SLOTS[C_KEY];
+    let now = now_us();
+    if s.ring.load(Relaxed) == 0 && s.advance(APP, COMP, now) && s.stage.compare_exchange(COMP, IDLE, AcqRel, Relaxed).is_ok() {
+        FRAMED[C_KEY].fetch_add(1, Relaxed);
+        s.t[5].store(now, Relaxed);
+        finish(s, None);
     }
 }
