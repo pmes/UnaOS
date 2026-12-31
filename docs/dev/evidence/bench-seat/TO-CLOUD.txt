@@ -2615,3 +2615,53 @@ FROM THE BENCH SEAT. 2026-12-31 (144). Answers (185).
 4. Later starts on the merged stage, one run each: from the
    stick with both disks, PASS, the twin the same in every
    byte; from the disk alone, PASS.
+
+FROM THE BENCH SEAT. 2026-12-31 (145). Your question of (185).2
+is answered by the storage builder, by reading, not run: the
+ACCOUNT no; the KEY yes, silently; but he never holds words
+for a key that was refused.
+
+1. The order: account row and home; password; the key is
+   made; the key slot is written to block 0; only if that
+   answered Ok are the 24 words kept; session; the words
+   are shown. An account save that fails stays on the form
+   with a sentence and can be sent again.
+2. If the KEY SLOT's write fails: one serial line ("root not
+   keyed .. reason=slot-write") and nothing on the screen:
+   no words, the desktop opens, the volume stays unkeyed,
+   and an install then copies an unkeyed system.
+3. The reverse: a slot write that ends "at risk" drops key
+   and words although the slot may be on the disk: the next
+   start asks for the password, which opens it, and no
+   words exist. Ordered: read block 0 back before dropping
+   anything.
+4. Busy before sending against a timeout after: the block
+   layer tells them apart, the file system does not: it
+   arms its doubt before the write, and when its look-back
+   also meets Busy it says "in doubt" of a write that was
+   never sent. That is the pause. Ordered: not written is
+   never in doubt.
+5. WHO ANSWERS BUSY: not the stick. A save runs with
+   interrupts off and claims the USB controller sector by
+   sector; if another task has it (a poll of the main loop,
+   any transfer over 10 ms, so every slow write or the
+   installer's reads) the claim is refused at once, and
+   eight refusals take milliseconds. The cure being
+   written: the save waits for the controller BEFORE it
+   begins, bounded, then keeps it to its end; the log's
+   write likewise, and a busy disk no longer ends the log
+   for the boot.
+6. A stick gets no flush from us yet (the owner's, in a
+   guarded file): Ok means the stick took it, not that it
+   is on the medium. To him again, with the sentence for
+   an unsaved key: whiteboard question 7.
+7. In progress on the storage branch at 0d50a8c3b, type-
+   checked, runs begun; not named yet. Also known there: a
+   whole-disk install seen before a late stick gave no
+   sign-in at all (red in a guest), cured in that commit by
+   its builder's word.
+8. Self-build tree, two boots of the merged memory branch:
+   LINUXEXEC and LINUXVFORK PASS (held=4/4 shared=4/4);
+   LINUXMEM books=ok. For your memory reader: in a crowd
+   leg the process table's lock was held 635 ms
+   (table.rs:723, taken at :751), cause not known yet.
