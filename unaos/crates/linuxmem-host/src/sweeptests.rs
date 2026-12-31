@@ -30,20 +30,20 @@ fn settle() { proc::left_settle(); }
 /// `first`, and `second` let in at each place; then what is still left is settled. How many places there are.
 fn pair(name: &str, before: fn(&Arc<ProcInfo>), first: fn(), second: fn()) {
     ONLY_OPEN.store(true, SeqCst);
-    for skip in 0.. {
+    for at_kept in [true, false] { for skip in 0.. {
         let p = ended_one();
         before(&p);
         let was = used();
-        let_in(&p, skip, second);
+        if at_kept { *fs::diskwait::AT_KEPT.lock().unwrap() = Some((skip, second)) } else { let_in(&p, skip, second) }
         first();
-        let over = AT.lock().unwrap().take().is_some();
+        let over = AT.lock().unwrap().take().is_some() | fs::diskwait::AT_KEPT.lock().unwrap().take().is_some();
         run_ends(); settle();
         assert!(p.freed.load(SeqCst) && !proc::is_left(&p), "{name} {skip}: it is not given back");
         let s = said();
         assert_eq!(s.matches("gave back").count(), 1, "{name} {skip}: {s}");
         assert!(used() < was);
-        if over { println!("   {name}: let in at {skip} places"); assert!(skip >= 1); return }
-    }
+        if over { println!("   {name}: let in at {skip} places"); assert!(skip >= 1); break }
+    } }
 }
 /// A program with 20 MB of a file changed.
 fn writer() -> (Arc<ProcInfo>, u64) {
@@ -112,15 +112,21 @@ tests! {
     /// One that sweeps dies in the kernel, of a stack that is too small, say: its locks are taken back, and the next sweep is not kept out.
     s04_a_sweeper_that_dies_leaves_nothing_taken {
         boot(1024);
-        let verb = new("verb");
-        let p = ended_one();
-        let b = Arc::as_ptr(&p.lp) as usize;
-        *AT.lock().unwrap() = Some(([(b, b + 8), (b, b)], 0, || sched::exit()));
-        on_stack(task(&verb), |_| proc::gc(), 0);
-        assert!(!p.freed.load(SeqCst));
-        crate::sync::release_task(verb.pid as u64);
-        proc::gc();
-        assert!(p.freed.load(SeqCst), "it is being swept for ever");
+        for listed in [true, false] {
+            let verb = new("verb");
+            let p = ended_one();
+            let b = Arc::as_ptr(&p.lp) as usize;
+            *AT.lock().unwrap() = Some(([(b, b + 8), (b, b)], 0, || sched::exit()));
+            on_stack(task(&verb), |_| proc::gc(), 0);
+            assert!(!p.freed.load(SeqCst));
+            proc::gc();
+            assert!(!p.freed.load(SeqCst), "who has it is not known to be dead yet");
+            crate::sync::REGISTRY.store(listed, SeqCst);
+            crate::sync::release_task(verb.pid as u64);
+            crate::sync::REGISTRY.store(true, SeqCst);
+            proc::gc();
+            assert!(p.freed.load(SeqCst), "it is being swept for ever (its locks were known: {listed})");
+        }
     }
 
     /// Who may be ended where it stands does not sweep: nothing is left half given back, and nothing runs with interrupts masked. The next one does it.

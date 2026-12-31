@@ -106,11 +106,15 @@ pub mod sync {
     unsafe impl<T: ?Sized + Send> Send for Mutex<T> {}
     const NOBODY: u64 = 0;
     fn me() -> u64 { crate::arch::sched::current_id().map_or(1, |t| t + 2) }
+    /// Not set: which locks a task holds was not written down, for the kernel's list is off or full.
+    pub static REGISTRY: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(true);
     /// The locks that are held, by the place of their `taken`.
     static HELD: [AtomicUsize; 4096] = [const { AtomicUsize::new(0) }; 4096];
     fn note(a: usize, from: usize, to: usize) { assert!(HELD.iter().any(|h| h.compare_exchange(from, to, SeqCst, SeqCst).is_ok()), "{a:#x}: {from:#x} is not there") }
     /// The task died in the kernel: every lock it held is free. The kernel's (`sync.rs`) says so by the address too. How many there were.
     pub fn release_task(tid: u64) -> usize {
+        crate::parktab::dead(tid); // as the kernel's, first and whether or not it knows of a lock
+        if !REGISTRY.load(SeqCst) { return 0 }
         HELD.iter().filter(|h| {
             let a = h.load(SeqCst);
             // SAFETY: a lock that is written down is held, and outlives that: a test frees no record with a lock taken.
@@ -219,7 +223,18 @@ pub mod fs {
     pub mod diskwait {
         /// The kernel's `ParkScope` with its mark set: one inside another has none of its own.
         pub struct Kept(Option<(&'static crate::parktab::Slot, u64)>);
+        /// Another task runs just before the `n`th of these from now on: the mark of a sweep is taken right after one.
+        pub static AT_KEPT: std::sync::Mutex<Option<(usize, fn())>> = std::sync::Mutex::new(None);
         pub fn kept() -> Kept {
+            let mut g = AT_KEPT.lock().unwrap();
+            let now = match &mut *g {
+                Some((0, f)) if crate::MASKED.load(core::sync::atomic::Ordering::SeqCst) == 0 => Some(*f),
+                Some((n, _)) if *n > 0 => { *n -= 1; None }
+                _ => None,
+            };
+            if now.is_some() { *g = None }
+            drop(g);
+            if let Some(f) = now { f() }
             let Some(t) = crate::arch::sched::current_id() else { return Kept(None) };
             let had = crate::parktab::of(t);
             let s = if had.is_none() { crate::parktab::take_promised(t) } else { None };

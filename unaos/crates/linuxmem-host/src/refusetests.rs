@@ -121,4 +121,26 @@ tests! {
         assert_eq!(go(true), 0, "the new program has no first thread");
         assert_eq!(by(u, || thread::gettid(&p)), p.pid as i64);
     }
+
+    /// The number of a thread that is not made is not in the program's memory, where a C library would take its stack for one in use (SR11158).
+    h07_a_thread_that_is_refused_has_left_no_number {
+        boot(1024);
+        const WORDS: u64 = 0x10_0000 | 0x100_0000 | 0x20_0000; // the parent's, the child's, and that the end of it is told there
+        let p = whole("p");
+        let v = map(&p, 3 * PAGE, true) as u64;
+        let (a, b) = (v + 8, v + PAGE + 8);
+        let read = |va: u64| { let mut w = [0u8; 4]; assert!(p.lp.lock().asp.copy_in(va, &mut w)); u32::from_le_bytes(w) };
+        for va in [a, b] { p.store(va, &77u32.to_le_bytes()) }
+        let k = frame();
+        for n in 0..100 {
+            let r = as_task(&p, || { let mut lp = p.lp.lock(); after(n, || thread::clone_thread(&mut lp, &p, k, 0x10f00 | WORDS, 0x1000, a, b, 0, [0; 6])) });
+            if r > 0 {
+                println!("   a thread: refused at {n} places");
+                assert!(n >= 5 && read(a) == r as u32 && read(b) == r as u32);
+                return;
+            }
+            assert_eq!((r, read(a), read(b)), (-11, 77, 77), "refused at {n}");
+        }
+        panic!("never made");
+    }
 }

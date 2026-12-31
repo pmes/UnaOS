@@ -769,7 +769,7 @@ mod reg {
     /// M3 — a task that will never run its guards' `Drop`s again (halted by STACKGUARD, a panic) gives back EVERY
     /// lock the registry holds in its name: force-unlocked by address, entry freed, all named on one line. Run AFTER
     /// the special releases (`lockowner`: the sink, the UART, the UnaFS mount — which must be leaked, not dropped).
-    pub fn release_task(tid: u64, why: &str) -> usize { let named = crate::lockowner::release_dead(tid); let gap = crate::allocator::heapgap::release_dead(tid, why); // PUMPDEATHREHOME (B1016): a heap hold the registry could not tag (the dead holder was in `Mutex::lock`'s tag gap) released by the heap's in-section marker, BEFORE the walk. STACKGUARD3 (B832): THE one release — lockowner's three first (unpoisoned), then the walk. LINE-NEUTRAL fold
+    pub fn release_task(tid: u64, why: &str) -> usize { crate::drivers::block::park_release_dead(tid, 0); /* SR11159: first, and whatever the registry knows: who has no slot has no mark (`linuxabi::tab::Sole`). LINE-NEUTRAL fold */ let named = crate::lockowner::release_dead(tid); let gap = crate::allocator::heapgap::release_dead(tid, why); // PUMPDEATHREHOME (B1016): a heap hold the registry could not tag (the dead holder was in `Mutex::lock`'s tag gap) released by the heap's in-section marker, BEFORE the walk. STACKGUARD3 (B832): THE one release — lockowner's three first (unpoisoned), then the walk. LINE-NEUTRAL fold
         if tid == 0 || !ON.load(Relaxed) {
             return say_early(tid, why, named); // HEAPREGION (B854) POISONEARLY: the poison table's line too when it named anything (reg tail). STACKGUARD3 (B832): the registry off still releases (and names) lockowner's three
         }

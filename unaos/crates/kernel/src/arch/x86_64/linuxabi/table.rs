@@ -60,7 +60,7 @@ pub struct ProcInfo {
     /// The program file it runs, readable without its lock.
     pub name: crate::sync::Mutex<super::memcard::Name>,
     /// A sweep is at it ([`alone`](Self::alone)).
-    swept: crate::sync::Mutex<()>,
+    swept: super::tab::Sole,
     /// What it is charged with.
     pub books: Arc<super::space::Books>,
     /// SR10809: `arch::ms` when it was ended because the machine's memory was full, 0 = not ([`super::oom`]).
@@ -206,14 +206,14 @@ impl ProcInfo {
     /// program's by then. And one that finds the record's lock taken in here knows that no sweep has it (SR11137).
     ///
     /// Who sweeps comes to the end of it, for its task is kept. One that cannot be kept does not sweep, and the next one does: what is half given back
-    /// is lost, and with interrupts masked it would be seconds (SR11151). One that dies in the kernel all the same, of an overflown stack, had this as a
-    /// lock, and that is taken back with its others (`sync::release_task`).
+    /// is lost, and with interrupts masked it would be seconds (SR11151). One that dies in the kernel all the same, of an overflown stack, does
+    /// not keep the mark ([`Sole`](super::tab::Sole)).
     pub fn alone<R>(&self, f: impl FnOnce() -> R) -> Option<R> {
         let _kept = crate::fs::diskwait::kept();
         if !crate::arch::sched::current_id().is_none_or(crate::drivers::block::park_keeps) {
             return None;
         }
-        let _one = self.swept.try_lock()?;
+        let _one = self.swept.take()?;
         Some(f())
     }
 
@@ -832,7 +832,7 @@ pub fn make_info(
         reaped: AtomicBool::new(false),
         orphan: AtomicBool::new(false),
         freed: AtomicBool::new(false),
-        swept: crate::sync::Mutex::new(()),
+        swept: super::tab::Sole::new(),
         tasks: crate::sync::Mutex::new(tasks),
         ending: AtomicU64::new(0),
         kill,

@@ -10,6 +10,7 @@
 use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
+use core::sync::atomic::{AtomicU64, Ordering};
 
 /// A copy of `v`; `None`: the heap has nothing. A `T` asks for nothing when it is copied: a number, an `Arc`.
 #[must_use]
@@ -115,5 +116,40 @@ impl<K: Ord + Copy, V> Tab<K, V> {
 
     pub fn clear(&mut self) {
         self.0 = Vec::new();
+    }
+}
+
+/// A mark that one task has at a time, only ever tried for, and that no dead task keeps (SR11159). It does not matter how the task died, or whether the
+/// kernel's list of locks knew of it: who has the mark is kept (`diskwait::kept`) from before it until after it, so it has a slot in the table of
+/// who waits, and one that has none any more is dead (`sync::release_task` gives the slot back first of all).
+pub struct Sole(AtomicU64);
+
+/// It is the caller's until this is dropped.
+pub struct Has<'a>(&'a AtomicU64, u64);
+
+impl Sole {
+    /// The low bits are the task's number, the rest counts the takings: a mark given back and taken again is another. All ones = the kernel before
+    /// there were tasks.
+    const TASK: u64 = (1 << 40) - 1;
+
+    pub const fn new() -> Self {
+        Sole(AtomicU64::new(0))
+    }
+
+    pub fn take(&self) -> Option<Has<'_>> {
+        static TAKEN: AtomicU64 = AtomicU64::new(1 << 40);
+        let has = self.0.load(Ordering::SeqCst);
+        if has != 0 && (has & Self::TASK == Self::TASK || crate::drivers::parktab::of(has & Self::TASK).is_some()) {
+            return None;
+        }
+        let me = TAKEN.fetch_add(Self::TASK + 1, Ordering::Relaxed) & !Self::TASK | crate::arch::sched::current_id().map_or(Self::TASK, |t| t & Self::TASK);
+        self.0.compare_exchange(has, me, Ordering::SeqCst, Ordering::SeqCst).ok()?;
+        Some(Has(&self.0, me))
+    }
+}
+
+impl Drop for Has<'_> {
+    fn drop(&mut self) {
+        let _ = self.0.compare_exchange(self.1, 0, Ordering::SeqCst, Ordering::SeqCst);
     }
 }

@@ -281,12 +281,9 @@ pub fn clone_thread(
     if !super::push_fork_regs(key, &r) {
         return refused(info, key, tid);
     }
-    if flags & PARENT_SETTID != 0 && ptid != 0 {
-        let _ = put_u32(p, ptid, tid);
-    }
-    if flags & CHILD_SETTID != 0 && ctid != 0 {
-        let _ = put_u32(p, ctid, tid);
-    }
+    // Where its number goes, for a caller that wants it. The pages are had now, for that may wait; the number is written when nothing is refused any
+    // more: a C library takes the stack of a thread that has one for a stack in use (SR11158).
+    let words = [(PARENT_SETTID, ptid), (CHILD_SETTID, ctid)].map(|(f, va)| (flags & f != 0 && va != 0 && p.asp.writable_range(va, 4)).then_some(va));
     let Ok(kill) = Arc::try_new(KillSwitch::new()) else { return refused(info, key, tid) };
     let t = Arc::try_new(Thr {
         pid: info.pid,
@@ -314,6 +311,7 @@ pub fn clone_thread(
     x86_64::instructions::interrupts::without_interrupts(|| {
         let id = crate::arch::sched::spawn_user_preemptible(TASK_NAME, rip, usp, cpu, info.pml4, kill);
         t.task.store(id, Ordering::Release);
+        words.into_iter().flatten().for_each(|va| _ = put_u32(p, va, tid)); // it has not run yet: the same core, masked
         if !keytab_set(id, key) {
             t.kill.request(); // it would run as the first thread: it does not run
         }
