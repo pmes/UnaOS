@@ -126,3 +126,43 @@ kernelwall, diff of the RED lines: font_core is gone, svg_core and the total of 
 > GATE-KERNELWALL: deps=45 kernel=25 app-debt=20 files=469 app-debt-files=281 app-debt-bytes=9266819 red=61
 The two rows [group] and [total] were the sums of the ceiling lowered in 3fb170cf0; lowered in this commit, kernelwall was run again:
 GATE-KERNELWALL: deps=45 kernel=25 app-debt=20 files=469 app-debt-files=281 app-debt-bytes=9266819 red=59
+
+At bfbdba2b6, 2026-12-30, exit 1:
+gate=glassauth rc=1 FAIL glassauth-allow.txt:76: video/elessarapp.rs|login_selftest|table matches nothing: delete the row
+gate=charter rc=1 FAIL ❌ GATE-CHARTER: /home/pmes/src/github.com/pmes/exec/deps/unaos/crates/kernel/src/fs/heldwit/latewit.rs declares no owner — add a header line `CHARTER: <CODEX handler|Kernel> — <seam>` (seams: wm driver fs-core shared-core fulfiller kerne
+gate=arch rc=0 PASS ✅ arch (GATE-ARCH: 469 kernel files; 17 baseline findings, none new)
+gate=attrkeys rc=0 PASS GATE-ATTRKEYS: files=2907 findings=9 baseline=9 new=0 stale=0
+gate=status rc=0 PASS status-check: rows=417 confirmed=173 open=12 parked=4 refuted=17 unflown=211 claiming-uncited=0 baseline=0 -> PASS
+gate=prefs rc=0 PASS prefs-schema-check: declared=90 referenced=81 undeclared=0 -> PASS
+gate=appearance rc=0 PASS appearance-check: literals_outside_theme=0 files=0 certified=0 allow_rows=35 allowed_hits=41 stale=0 plants=34 painters=9 unlisted=0 ring3=4 core_literals=331
+gate=deps rc=1 FAIL deps-audit: 1 red (0 crates, 1 outside pins), 0 warned, 9 held; self-test ok -> FAIL
+gate=knob rc=0 PASS GATE-KNOB: rc=0 -> PASS
+gate=verbs rc=0 PASS GATE-VERBS: GREEN — both differences empty
+gate=banner rc=0 PASS banner-cert --registry: rows=119 measured=94 unmeasured=17 findings=0 -> PASS
+gate=k8reach rc=0 PASS ✅ k8 reachability (203 knobs: 40 armed, 163 registered unarmed — 99 still TODO; env knobs: 27 option_env!, 19 named by arroyo, 4 dual-keyed with a _feats line, 4 unnamed and registered ENV)
+gate=sanity rc=0 PASS GATE-SANITY: files=469 const_asserts=17 fixture_asserts=0 findings=0 -> PASS
+gate=image-line rc=0 PASS ✅ image-line OK: 52 kernel knobs in arroyo's map AND the builder's, 1 [media] knob(s) arroyo stages and nothing compiles, nothing unknown, in knob order
+gate=knob-parity-orin rc=0 PASS ✅ image-line[orin] OK: 19 kernel knobs in arroyo's top-level _feats map (esp_jetson), every feature in Cargo.toml and banner-cert; 14 shared in arroyo's map AND the builder's, 5 BOARD_ONLY_orin; 0 [media]; nothing unknown, in bo
+gate=knob-parity-pi rc=0 PASS ✅ image-line[pi] OK: 23 kernel knobs in kernel8()'s K8_FEATS arms, every feature in Cargo.toml and banner-cert; 15 shared in arroyo's map AND the builder's, 8 BOARD_ONLY_pi; 0 [media]; nothing unknown, in board-map order
+gate=mbench-selftest rc=0 PASS ✅ SELF-TEST PASS — 59/59
+gate=specscore rc=0 PASS ✅ SPECSCORE SELF-TEST PASS — 52/52
+gate=blueprint rc=0 PASS BLUEPRINT: sheets=16 ids=320 anchors-checked findings=0 -> PASS
+gate=nonet rc=0 PASS NONET: furniture_fns=1258 edges=16195 walk=paths net=smolnet+net_fetch+net_dns+netring3 allow=1 findings=0 -> PASS
+gate=nonetreach rc=0 PASS NONET-REACH: roots=5618 edges=22822 reach=0 -> PASS
+gate=neutral rc=0 PASS NEUTRAL: files=383 findings=111 allowed=111 new=0 stale=0 -> PASS
+gate=firmware rc=0 PASS FIRMWARE: census=git files=4 pins=4 digests=12 other=0 findings=0 -> PASS
+gate=locktype rc=0 PASS LOCKTYPE: files=469 raw=0 allowed=9 stale=0 -> PASS
+gate=oneface rc=0 PASS ONEFACE: apps=2 stria=0 aether=12 files=794 kernel_decls=41317 findings=12 baseline=12 new=0 stale=0 -> PASS
+gate=kernelwall rc=1 FAIL GATE-KERNELWALL: deps=45 kernel=25 app-debt=20 files=469 app-debt-files=281 app-debt-bytes=9266819 red=59
+gate=knob-parity-zenbook rc=0 PASS ✅ image-line OK: 28 kernel knobs in arroyo's map AND the builder's, 1 [media] knob(s) arroyo stages and nothing compiles, nothing unknown, in knob order
+gate=speccov rc=0 PASS SPEC-COVERAGE: lanes=2 unscored=0 -> PASS
+gate=buffers rc=0 PASS BUFFERS: vp9_core: 0 of 0 lines without a bound; vp8_core: 0 of 0 lines without a bound; hevc_core: 155 of 155 lines without a bound; h264_core: 0 of 0 lines without a bound; av1_core: 0 of 0 lines without a bound -> PASS
+gate=kernelhost rc=0 PASS KERNELHOST: 6 resolutions read, none turns a host's feature on -> PASS
+GATES: 30 run 26 green -> FAIL  (logs: target/gates/)
+
+./arroyo gates --selftest at 4e84fef8a, before the knob cure (30 plants):
+plant=knob rc=1 -> MISREAD: red, and its last line reads as green  (gate=knob rc=1 FAIL ✔ HOST-LINT: toolchain=0 hostidiom=0 allowed=45)
+plant=nonetreach token=zz_gateplant_reachhop rc=0 -> MISSED  (gate=nonetreach rc=0 PASS NONET-REACH: roots=5619 edges=22824 reach=0 -> PASS)
+plant=kernelwall token=RED [mention.grew] KERNEL file allocator.rs rc=1 -> MISSED  (gate=kernelwall rc=1 FAIL GATE-KERNELWALL: deps=45 kernel=25 app-debt=20 files=469 app-debt-files=281 app-debt-bytes=9266819 red=59)
+GATEPATH selftest: plants=30 caught=27 -> FAIL
+rc 1
