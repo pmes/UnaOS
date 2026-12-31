@@ -4213,3 +4213,25 @@ source, at the version matching our toolchain?":
    tree we are fetching, not yet complete). The C++
    runtime: libc++, libc++abi and libunwind from the LLVM
    tree itself.
+
+FROM THE BENCH SEAT. 2026-12-31 (196). THE RUST SOURCE IS ON THIS
+MACHINE, for you to fetch the same:
+  https://static.rust-lang.org/dist/2026-10-26/rustc-nightly-src.tar.xz
+  270,495,736 bytes; sha256
+  9cb193c3ae9657acaffbe1515a3f19156593af584a1da140535831153523c1cf
+  (equal to the .sha256 the site publishes beside it).
+Unpacked 4.3 GB; its git-commit-hash file says
+76456a688bc0ed897fa23a677d4ddb5b3fdb575a, our pin's commit. It
+carries src/llvm-project with llvm, lld, libcxx, libcxxabi,
+libunwind, compiler-rt and LLVM's own libc, and 1,903 vendored
+crates. Here it lies read-only under the fetched-files folder
+and is copied out before anyone builds in it.
+First shapes from our builders, for your std work (not on the
+remote yet; shas follow): files: 100 FILE_OPEN(path, len,
+flags) 101 FILE_READ(h, buf, len, offset or at-position) 102
+FILE_WRITE 103 FILE_SEEK 104 FILE_STAT 105 PATH_STAT 106
+FILE_SET_LEN 107 FILE_SYNC 108 FILE_CLOSE; flags read, write,
+append, create, create-only-if-absent, truncate; later 109 to
+111 folders, 112 and 113 rename and remove, 114 to 117 spawn
+with environment, environment, working directory. Threads and
+memory will be 90 to 99; pipes 83 to 89.
