@@ -1,0 +1,70 @@
+== fault 0: none
+test result: ok. 22 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.12s
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.32s
+== fault 1: the marks ignored
+test a_marked_sample_without_a_picture_behind_a_group_of_one ... FAILED
+test a_marked_sample_without_a_picture_lets_go_of_the_old_ones ... FAILED
+test a_missing_first_picture_is_lost_at_its_own_time ... FAILED
+test a_missing_picture_is_counted_though_nothing_needs_it ... FAILED
+test an_older_group_does_not_answer_behind_a_cra ... FAILED
+test result: FAILED. 17 passed; 5 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.12s
+test an_older_group_does_not_answer_for_a_torn_entry_picture ... FAILED
+test an_older_group_does_not_answer_where_groups_are_of_one ... FAILED
+test result: FAILED. 1 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+== fault 2: a marked empty sample is not lost there and then
+test a_marked_sample_without_a_picture_lets_go_of_the_old_ones ... FAILED
+test a_missing_first_picture_is_lost_at_its_own_time ... FAILED
+test a_missing_picture_is_counted_though_nothing_needs_it ... FAILED
+test an_older_group_does_not_answer_behind_a_cra ... FAILED
+test result: FAILED. 18 passed; 4 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.14s
+test an_older_group_does_not_answer_for_a_torn_entry_picture ... FAILED
+test an_older_group_does_not_answer_where_groups_are_of_one ... FAILED
+test result: FAILED. 1 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+== fault 3: the next picture never tells
+test a_marked_sample_without_a_picture_behind_a_group_of_one ... FAILED
+test a_missing_picture_is_counted_though_nothing_needs_it ... FAILED
+test a_marked_sample_without_a_picture_lets_go_of_the_old_ones ... FAILED
+test an_older_group_does_not_answer_behind_a_cra ... FAILED
+test result: FAILED. 18 passed; 4 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.11s
+test an_older_group_does_not_answer_where_groups_are_of_one ... FAILED
+test result: FAILED. 2 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.23s
+== fault 4: one with nothing is never missing
+test a_marked_sample_without_a_picture_behind_a_group_of_one ... FAILED
+test a_missing_picture_is_counted_though_nothing_needs_it ... FAILED
+test an_older_group_does_not_answer_behind_a_cra ... FAILED
+test result: FAILED. 19 passed; 3 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.16s
+test an_older_group_does_not_answer_where_groups_are_of_one ... FAILED
+test result: FAILED. 2 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.25s
+== fault 5: sets alone are never a missing picture
+test a_marked_sample_without_a_picture_behind_a_group_of_one ... FAILED
+test a_marked_sample_without_a_picture_lets_go_of_the_old_ones ... FAILED
+test an_older_group_does_not_answer_behind_a_cra ... FAILED
+test result: FAILED. 19 passed; 3 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.16s
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.26s
+== fault 6: a file that marks all is not seen
+test a_missing_picture_is_counted_though_nothing_needs_it ... FAILED
+test result: FAILED. 21 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.15s
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.28s
+== fault 7: an unmarked picture is not noted
+test a_missing_picture_is_counted_though_nothing_needs_it ... FAILED
+test result: FAILED. 21 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.14s
+test an_older_group_does_not_answer_where_groups_are_of_one ... FAILED
+test result: FAILED. 2 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.27s
+== fault 8: the missing one lets go of nothing
+test a_marked_sample_without_a_picture_behind_a_group_of_one ... FAILED
+test a_marked_sample_without_a_picture_lets_go_of_the_old_ones ... FAILED
+test an_older_group_does_not_answer_behind_a_cra ... FAILED
+test result: FAILED. 19 passed; 3 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.09s
+test an_older_group_does_not_answer_where_groups_are_of_one ... FAILED
+test result: FAILED. 2 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.17s
+== fault 9: the missing one is not counted
+test a_marked_sample_without_a_picture_behind_a_group_of_one ... FAILED
+test a_marked_sample_without_a_picture_lets_go_of_the_old_ones ... FAILED
+test a_missing_picture_is_counted_though_nothing_needs_it ... FAILED
+test an_older_group_does_not_answer_behind_a_cra ... FAILED
+test result: FAILED. 18 passed; 4 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.09s
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.15s
+== fault 10: trusted never falls
+test result: ok. 22 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.16s
+FAULT-END

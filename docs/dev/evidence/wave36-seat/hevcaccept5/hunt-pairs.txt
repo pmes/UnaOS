@@ -1,0 +1,163 @@
+36 films, the first 38 the fixed ones
+    26400         0  H.264 0 inputs, 1 torn
+  1788672         0  H.264 0 inputs, 2 torn
+    15704     34696  H.264 2 as one of its tears does alone, 0 COUNTED
+    19760     36672  H.264 2 as one of its tears does alone, some counted
+     5376         0  H.264, gaps allowed, 0 inputs, 1 torn
+   408576         0  H.264, gaps allowed, 0 inputs, 2 torn
+    25152         0  HEVC 0 inputs, 1 torn
+  1747968         0  HEVC 0 inputs, 2 torn
+    15446     29992  HEVC 2 as one of its tears does alone, 0 COUNTED
+    26806     46782  HEVC 2 as one of its tears does alone, some counted
+    32  H.264 1 WRONG, 0 COUNTED | marks Entry | R not in the file before p
+    64  H.264 1 WRONG, 0 COUNTED | marks Every | R EMPTY before p
+    32  H.264 1 WRONG, 0 COUNTED | marks Every | R not in the file before p
+    32  H.264 1 WRONG, 0 COUNTED | marks Every | R sets only before p
+    32  H.264 1 WRONG, 0 COUNTED | marks Idr | R not in the file before p
+    40  H.264 1 WRONG, 0 COUNTED | marks Mixed | R EMPTY before p
+    32  H.264 1 WRONG, 0 COUNTED | marks Mixed | R not in the file before p
+    24  H.264 1 WRONG, 0 COUNTED | marks Mixed | R sets only before p
+     8  H.264 1 WRONG, 0 COUNTED | marks Mixed | p EMPTY before R + R an SEI only before p
+     8  H.264 1 WRONG, 0 COUNTED | marks Mixed | p EMPTY before R + R of size 0 before p
+     8  H.264 1 WRONG, 0 COUNTED | marks Mixed | p EMPTY before R + R sets only before p
+     8  H.264 1 WRONG, 0 COUNTED | marks Mixed | p not in the file before R + R EMPTY before p
+     4  H.264 1 WRONG, 0 COUNTED | marks Mixed | p not in the file before R + R sets only before p
+     8  H.264 1 WRONG, 0 COUNTED | marks Mixed | p sets only before R + R EMPTY before p
+     4  H.264 1 WRONG, 0 COUNTED | marks Mixed | p sets only before R + R sets only before p
+    64  H.264 1 WRONG, 0 COUNTED | marks None | R EMPTY before p
+    32  H.264 1 WRONG, 0 COUNTED | marks None | R not in the file before p
+    32  H.264 1 WRONG, 0 COUNTED | marks None | R sets only before p
+    32  H.264 1 WRONG, 0 COUNTED | marks WithI | R not in the file before p
+     6  HEVC 1 WRONG, 0 COUNTED | marks Entry | R not in the file before C
+    32  HEVC 1 WRONG, 0 COUNTED | marks Entry | R not in the file before p
+     6  HEVC 1 WRONG, 0 COUNTED | marks Entry | R sets only before C
+    12  HEVC 1 WRONG, 0 COUNTED | marks Entry | p EMPTY before B + B not in the file before p
+    12  HEVC 1 WRONG, 0 COUNTED | marks Entry | p EMPTY before R + R not in the file before p
+     6  HEVC 1 WRONG, 0 COUNTED | marks Entry | p not in the file before B + B not in the file before p
+     6  HEVC 1 WRONG, 0 COUNTED | marks Entry | p not in the file before R + R not in the file before p
+     6  HEVC 1 WRONG, 0 COUNTED | marks Entry | p sets only before B + B not in the file before p
+     6  HEVC 1 WRONG, 0 COUNTED | marks Entry | p sets only before R + R not in the file before p
+     8  HEVC 1 WRONG, 0 COUNTED | marks Every | R EMPTY before C
+    64  HEVC 1 WRONG, 0 COUNTED | marks Every | R EMPTY before p
+     6  HEVC 1 WRONG, 0 COUNTED | marks Every | R not in the file before C
+    32  HEVC 1 WRONG, 0 COUNTED | marks Every | R not in the file before p
+     6  HEVC 1 WRONG, 0 COUNTED | marks Every | R sets only before C
+    32  HEVC 1 WRONG, 0 COUNTED | marks Every | R sets only before p
+    12  HEVC 1 WRONG, 0 COUNTED | marks Every | p EMPTY before B + B an SEI only before p
+    12  HEVC 1 WRONG, 0 COUNTED | marks Every | p EMPTY before B + B not in the file before p
+    12  HEVC 1 WRONG, 0 COUNTED | marks Every | p EMPTY before B + B of size 0 before p
+    12  HEVC 1 WRONG, 0 COUNTED | marks Every | p EMPTY before B + B sets only before p
+    12  HEVC 1 WRONG, 0 COUNTED | marks Every | p EMPTY before R + R an SEI only before p
+    12  HEVC 1 WRONG, 0 COUNTED | marks Every | p EMPTY before R + R not in the file before p
+    12  HEVC 1 WRONG, 0 COUNTED | marks Every | p EMPTY before R + R of size 0 before p
+    12  HEVC 1 WRONG, 0 COUNTED | marks Every | p EMPTY before R + R sets only before p
+    12  HEVC 1 WRONG, 0 COUNTED | marks Every | p not in the file before B + B EMPTY before p
+     6  HEVC 1 WRONG, 0 COUNTED | marks Every | p not in the file before B + B not in the file before p
+     6  HEVC 1 WRONG, 0 COUNTED | marks Every | p not in the file before B + B sets only before p
+    12  HEVC 1 WRONG, 0 COUNTED | marks Every | p not in the file before R + R EMPTY before p
+     6  HEVC 1 WRONG, 0 COUNTED | marks Every | p not in the file before R + R not in the file before p
+     6  HEVC 1 WRONG, 0 COUNTED | marks Every | p not in the file before R + R sets only before p
+    12  HEVC 1 WRONG, 0 COUNTED | marks Every | p sets only before B + B EMPTY before p
+     6  HEVC 1 WRONG, 0 COUNTED | marks Every | p sets only before B + B not in the file before p
+     6  HEVC 1 WRONG, 0 COUNTED | marks Every | p sets only before B + B sets only before p
+    12  HEVC 1 WRONG, 0 COUNTED | marks Every | p sets only before R + R EMPTY before p
+     6  HEVC 1 WRONG, 0 COUNTED | marks Every | p sets only before R + R not in the file before p
+     6  HEVC 1 WRONG, 0 COUNTED | marks Every | p sets only before R + R sets only before p
+     6  HEVC 1 WRONG, 0 COUNTED | marks Idr | R not in the file before C
+    32  HEVC 1 WRONG, 0 COUNTED | marks Idr | R not in the file before p
+    12  HEVC 1 WRONG, 0 COUNTED | marks Idr | p EMPTY before B + B not in the file before p
+    12  HEVC 1 WRONG, 0 COUNTED | marks Idr | p EMPTY before R + R not in the file before p
+     6  HEVC 1 WRONG, 0 COUNTED | marks Idr | p not in the file before B + B not in the file before p
+     6  HEVC 1 WRONG, 0 COUNTED | marks Idr | p not in the file before R + R not in the file before p
+     6  HEVC 1 WRONG, 0 COUNTED | marks Idr | p sets only before B + B not in the file before p
+     6  HEVC 1 WRONG, 0 COUNTED | marks Idr | p sets only before R + R not in the file before p
+    40  HEVC 1 WRONG, 0 COUNTED | marks Mixed | R EMPTY before p
+     6  HEVC 1 WRONG, 0 COUNTED | marks Mixed | R not in the file before C
+    32  HEVC 1 WRONG, 0 COUNTED | marks Mixed | R not in the file before p
+     6  HEVC 1 WRONG, 0 COUNTED | marks Mixed | R sets only before C
+    24  HEVC 1 WRONG, 0 COUNTED | marks Mixed | R sets only before p
+    12  HEVC 1 WRONG, 0 COUNTED | marks Mixed | p EMPTY before B + B an SEI only before p
+    12  HEVC 1 WRONG, 0 COUNTED | marks Mixed | p EMPTY before B + B not in the file before p
+    12  HEVC 1 WRONG, 0 COUNTED | marks Mixed | p EMPTY before B + B of size 0 before p
+    12  HEVC 1 WRONG, 0 COUNTED | marks Mixed | p EMPTY before B + B sets only before p
+    20  HEVC 1 WRONG, 0 COUNTED | marks Mixed | p EMPTY before R + R an SEI only before p
+    12  HEVC 1 WRONG, 0 COUNTED | marks Mixed | p EMPTY before R + R not in the file before p
+    20  HEVC 1 WRONG, 0 COUNTED | marks Mixed | p EMPTY before R + R of size 0 before p
+    20  HEVC 1 WRONG, 0 COUNTED | marks Mixed | p EMPTY before R + R sets only before p
+     4  HEVC 1 WRONG, 0 COUNTED | marks Mixed | p EMPTY before p + R an SEI only before C
+     4  HEVC 1 WRONG, 0 COUNTED | marks Mixed | p EMPTY before p + R of size 0 before C
+    12  HEVC 1 WRONG, 0 COUNTED | marks Mixed | p not in the file before B + B EMPTY before p
+     6  HEVC 1 WRONG, 0 COUNTED | marks Mixed | p not in the file before B + B not in the file before p
+     6  HEVC 1 WRONG, 0 COUNTED | marks Mixed | p not in the file before B + B sets only before p
+    20  HEVC 1 WRONG, 0 COUNTED | marks Mixed | p not in the file before R + R EMPTY before p
+     6  HEVC 1 WRONG, 0 COUNTED | marks Mixed | p not in the file before R + R not in the file before p
+    10  HEVC 1 WRONG, 0 COUNTED | marks Mixed | p not in the file before R + R sets only before p
+     4  HEVC 1 WRONG, 0 COUNTED | marks Mixed | p not in the file before p + R EMPTY before C
+    12  HEVC 1 WRONG, 0 COUNTED | marks Mixed | p sets only before B + B EMPTY before p
+     6  HEVC 1 WRONG, 0 COUNTED | marks Mixed | p sets only before B + B not in the file before p
+     6  HEVC 1 WRONG, 0 COUNTED | marks Mixed | p sets only before B + B sets only before p
+    20  HEVC 1 WRONG, 0 COUNTED | marks Mixed | p sets only before R + R EMPTY before p
+     6  HEVC 1 WRONG, 0 COUNTED | marks Mixed | p sets only before R + R not in the file before p
+    10  HEVC 1 WRONG, 0 COUNTED | marks Mixed | p sets only before R + R sets only before p
+     4  HEVC 1 WRONG, 0 COUNTED | marks Mixed | p sets only before p + R EMPTY before C
+    12  HEVC 1 WRONG, 0 COUNTED | marks None | R EMPTY before C
+    64  HEVC 1 WRONG, 0 COUNTED | marks None | R EMPTY before p
+     6  HEVC 1 WRONG, 0 COUNTED | marks None | R not in the file before C
+    32  HEVC 1 WRONG, 0 COUNTED | marks None | R not in the file before p
+     6  HEVC 1 WRONG, 0 COUNTED | marks None | R sets only before C
+    32  HEVC 1 WRONG, 0 COUNTED | marks None | R sets only before p
+    12  HEVC 1 WRONG, 0 COUNTED | marks None | p EMPTY before B + B an SEI only before p
+    12  HEVC 1 WRONG, 0 COUNTED | marks None | p EMPTY before B + B not in the file before p
+    12  HEVC 1 WRONG, 0 COUNTED | marks None | p EMPTY before B + B of size 0 before p
+    12  HEVC 1 WRONG, 0 COUNTED | marks None | p EMPTY before B + B sets only before p
+    12  HEVC 1 WRONG, 0 COUNTED | marks None | p EMPTY before R + R an SEI only before p
+    12  HEVC 1 WRONG, 0 COUNTED | marks None | p EMPTY before R + R not in the file before p
+    12  HEVC 1 WRONG, 0 COUNTED | marks None | p EMPTY before R + R of size 0 before p
+    12  HEVC 1 WRONG, 0 COUNTED | marks None | p EMPTY before R + R sets only before p
+    12  HEVC 1 WRONG, 0 COUNTED | marks None | p not in the file before B + B EMPTY before p
+     6  HEVC 1 WRONG, 0 COUNTED | marks None | p not in the file before B + B not in the file before p
+     6  HEVC 1 WRONG, 0 COUNTED | marks None | p not in the file before B + B sets only before p
+    12  HEVC 1 WRONG, 0 COUNTED | marks None | p not in the file before R + R EMPTY before p
+     6  HEVC 1 WRONG, 0 COUNTED | marks None | p not in the file before R + R not in the file before p
+     6  HEVC 1 WRONG, 0 COUNTED | marks None | p not in the file before R + R sets only before p
+    12  HEVC 1 WRONG, 0 COUNTED | marks None | p sets only before B + B EMPTY before p
+     6  HEVC 1 WRONG, 0 COUNTED | marks None | p sets only before B + B not in the file before p
+     6  HEVC 1 WRONG, 0 COUNTED | marks None | p sets only before B + B sets only before p
+    12  HEVC 1 WRONG, 0 COUNTED | marks None | p sets only before R + R EMPTY before p
+     6  HEVC 1 WRONG, 0 COUNTED | marks None | p sets only before R + R not in the file before p
+     6  HEVC 1 WRONG, 0 COUNTED | marks None | p sets only before R + R sets only before p
+     6  HEVC 1 WRONG, 0 COUNTED | marks WithI | R not in the file before C
+    32  HEVC 1 WRONG, 0 COUNTED | marks WithI | R not in the file before p
+     6  HEVC 1 WRONG, 0 COUNTED | marks WithI | R sets only before C
+    12  HEVC 1 WRONG, 0 COUNTED | marks WithI | p EMPTY before B + B not in the file before p
+    12  HEVC 1 WRONG, 0 COUNTED | marks WithI | p EMPTY before R + R not in the file before p
+     6  HEVC 1 WRONG, 0 COUNTED | marks WithI | p not in the file before B + B not in the file before p
+     6  HEVC 1 WRONG, 0 COUNTED | marks WithI | p not in the file before R + R not in the file before p
+     6  HEVC 1 WRONG, 0 COUNTED | marks WithI | p sets only before B + B not in the file before p
+     6  HEVC 1 WRONG, 0 COUNTED | marks WithI | p sets only before R + R not in the file before p
+     6  HEVC 1 WRONG, some counted | marks Entry | p header unreadable before B + B not in the file before p
+     6  HEVC 1 WRONG, some counted | marks Entry | p header unreadable before R + R not in the file before p
+    12  HEVC 1 WRONG, some counted | marks Every | p header unreadable before B + B EMPTY before p
+     6  HEVC 1 WRONG, some counted | marks Every | p header unreadable before B + B not in the file before p
+     6  HEVC 1 WRONG, some counted | marks Every | p header unreadable before B + B sets only before p
+    12  HEVC 1 WRONG, some counted | marks Every | p header unreadable before R + R EMPTY before p
+     6  HEVC 1 WRONG, some counted | marks Every | p header unreadable before R + R not in the file before p
+     6  HEVC 1 WRONG, some counted | marks Every | p header unreadable before R + R sets only before p
+     6  HEVC 1 WRONG, some counted | marks Idr | p header unreadable before B + B not in the file before p
+     6  HEVC 1 WRONG, some counted | marks Idr | p header unreadable before R + R not in the file before p
+     4  HEVC 1 WRONG, some counted | marks Mixed | p all zeros before p + R EMPTY before C
+     4  HEVC 1 WRONG, some counted | marks Mixed | p half the sample before p + R EMPTY before C
+    12  HEVC 1 WRONG, some counted | marks Mixed | p header unreadable before B + B EMPTY before p
+     6  HEVC 1 WRONG, some counted | marks Mixed | p header unreadable before B + B not in the file before p
+     6  HEVC 1 WRONG, some counted | marks Mixed | p header unreadable before B + B sets only before p
+    12  HEVC 1 WRONG, some counted | marks Mixed | p header unreadable before R + R EMPTY before p
+     6  HEVC 1 WRONG, some counted | marks Mixed | p header unreadable before R + R not in the file before p
+     6  HEVC 1 WRONG, some counted | marks Mixed | p header unreadable before R + R sets only before p
+    12  HEVC 1 WRONG, some counted | marks None | p header unreadable before B + B EMPTY before p
+     6  HEVC 1 WRONG, some counted | marks None | p header unreadable before B + B not in the file before p
+     6  HEVC 1 WRONG, some counted | marks None | p header unreadable before B + B sets only before p
+    12  HEVC 1 WRONG, some counted | marks None | p header unreadable before R + R EMPTY before p
+     6  HEVC 1 WRONG, some counted | marks None | p header unreadable before R + R not in the file before p
+     6  HEVC 1 WRONG, some counted | marks None | p header unreadable before R + R sets only before p
+     6  HEVC 1 WRONG, some counted | marks WithI | p header unreadable before B + B not in the file before p
+     6  HEVC 1 WRONG, some counted | marks WithI | p header unreadable before R + R not in the file before p

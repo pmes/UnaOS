@@ -1,0 +1,29 @@
+1375 sessions, each once
+       35         0  40b0fd397: WHOLE BEFORE, A LOSS NOW: hevc: invalid (a picture that needs a lost one), what is shown was shown before
+                       e.g. 15088-11: 5 then, 3 now, lost 3
+                       e.g. 15088-12: 5 then, 3 now, lost 3
+                       e.g. 15088-14: 5 then, 3 now, lost 3
+      110         0  40b0fd397: WHOLE BEFORE, A LOSS NOW: hevc: invalid (an access unit without a picture), what is shown was shown before
+                       e.g. 15088-13: 7 then, 6 now, lost 2
+                       e.g. 15088-15: 7 then, 6 now, lost 2
+                       e.g. 15088-17: 7 then, 6 now, lost 2
+        2         0  40b0fd397: WHOLE BEFORE, A LOSS NOW: no answer, what is shown was shown before
+                       e.g. 15088-42: 2 then, 2 now, lost 1
+                       e.g. 15088-44: 2 then, 2 now, lost 1
+       12         0  40b0fd397: broken before, others now
+      636         0  40b0fd397: broken before, the same pictures
+      580         0  40b0fd397: whole at both, the same pictures
+      284         0  6d0a670f3: WHOLE BEFORE, A LOSS NOW: hevc: invalid (a picture that needs a lost one), what is shown was shown before
+                       e.g. 15023-0: 4 then, 2 now, lost 2
+                       e.g. 15023-11: 4 then, 3 now, lost 1
+                       e.g. 15023-129: 3 then, 2 now, lost 1
+      251         0  6d0a670f3: WHOLE BEFORE, A LOSS NOW: hevc: invalid (an access unit without a picture), what is shown was shown before
+                       e.g. 15088-10: 7 then, 6 now, lost 2
+                       e.g. 15088-101: 29 then, 20 now, lost 10
+                       e.g. 15088-102: 29 then, 20 now, lost 10
+        2         0  6d0a670f3: WHOLE BEFORE, A LOSS NOW: no answer, what is shown was shown before
+                       e.g. 15088-42: 2 then, 2 now, lost 1
+                       e.g. 15088-44: 2 then, 2 now, lost 1
+       78         0  6d0a670f3: broken before, fewer now
+      170         0  6d0a670f3: broken before, the same pictures
+      590         0  6d0a670f3: whole at both, the same pictures
