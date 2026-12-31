@@ -1941,6 +1941,40 @@ pub mod fixture {
             }
         }
         let _ = fs.free_chain(t);
+        if said == "ok" { databusy(&fs, src) } else { said }
+    }
+
+    /// claimfault, case 4: a run of file data longer than two device operations, with BUSY at its second and then at its last
+    /// operation. The disk is waited for at that piece: one more write than a quiet run, and every byte lands.
+    fn databusy(fs: &crate::fs::fat::FatFs, src: BlockSource) -> &'static str {
+        const OP: usize = crate::drivers::block::MAX_BLOCKS_PER_OP;
+        let per = fs.sec_per_clus as usize;
+        let sectors = (OP * 2 + 1).next_multiple_of(per);
+        let run = match fs.claim_run(sectors / per, None, false) {
+            Ok(r) if r.len() == sectors / per => r,
+            Ok(r) => {
+                let _ = fs.free_chain(r[0]);
+                return "data-nospace";
+            }
+            Err(_) => return "data-nospace",
+        };
+        let (lba, pieces) = (fs.cluster_lba(run[0]), sectors.div_ceil(OP) as u32);
+        let mut said = "ok";
+        for at in [1, pieces - 1] {
+            let data: Vec<u8> = (0..sectors * 512).map(|i| (i / 512 + i % 251) as u8 ^ at as u8).collect();
+            let park = crate::handle::disk();
+            wrhook::arm(src, wrhook::BUSY, at, None);
+            let r = fs.wr_waiting(lba, &data);
+            let writes = wrhook::disarm();
+            drop(park);
+            let mut back = alloc::vec![0u8; data.len()];
+            let same = back.chunks_mut(OP * 512).enumerate().all(|(i, b)| fs.rd_sectors(lba + (i * OP) as u64, b).is_ok()) && back == data;
+            serial_println!("[fatreplace] databusy sectors={} busy at={} writes={}/{} same={} answer={:?}", sectors, at, writes, pieces + 1, same, r);
+            if r.is_err() || writes != pieces + 1 || !same {
+                said = "busy-data";
+            }
+        }
+        let _ = fs.free_chain(run[0]);
         said
     }
 
