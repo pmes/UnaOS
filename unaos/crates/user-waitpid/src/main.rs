@@ -258,7 +258,7 @@ fn leg_pointer() -> Leg {
     let pid = child(b"pointer", &[b"exit", b"9"], 0)?;
     nap(300);
     let mut ok = true;
-    for p in [0, _start as *const () as u64, 0xFFFF_8000_0000_0000, u64::MAX - 7] {
+    for p in [0, main_entry as *const () as u64, 0xFFFF_8000_0000_0000, u64::MAX - 7] {
         let rc = sys(SYS_WAIT_PID, pid as u64, p, 0, 0);
         Line::new().put(b"[waitpid] leg=pointer step=bad out=").hex(p).put(b" rc=").dec(rc).flush();
         ok &= rc == EFAULT;
