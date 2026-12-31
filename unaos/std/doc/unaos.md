@@ -22,8 +22,11 @@ To be named when the target is offered to the Rust project. Tier 3 needs at leas
   starts. Any other call from 82 to 145 that it does not have is an `Unsupported` error from the part of `std` that
   needs it, and never a success that is not true. Memory, sleeping, the console and program arguments then use the
   kernel's older calls.
-- Programs are ELF files, linked by `rust-lld` at a fixed address. The first thread's stack is as
-  large as `PT_GNU_STACK` says, 1 MiB. A static-PIE form of the target is ready for a kernel that relocates programs.
+- Programs are ELF files, linked by `rust-lld` as static PIEs: the kernel chooses the address, applies the relocations,
+  which are all relative, and makes `PT_GNU_RELRO` read-only. A kernel that does not needs programs at its fixed address:
+  `-C link-args="--no-pie --image-base=<address>"`, with the address from the table below. That needs no other `std`.
+  `-C relocation-model=static` is not that form: on `x86_64` its 32-bit addresses do not reach so far.
+- The first thread's stack is as large as `PT_GNU_STACK` says, 1 MiB.
 - Panics unwind; `panic = "abort"` works too.
 - A loader of shared objects must follow this `std`'s rule for the end of a thread: the word that is left for it (below) is
   zero, or points to a structure that begins with a function, which `std` calls with that pointer until the word is zero. UnaOS's
@@ -35,7 +38,7 @@ What the processors do differently:
 | --- | --- | --- |
 | CPU baseline | `x86-64` (SSE2) | Armv8.0-A with floating point and NEON, little endian; atomics without LSE |
 | `extern "C"` | System V AMD64 | AAPCS64; x18 is an ordinary register that calls do not keep |
-| A program's address | `0x10000200000` | `0x7840200000` |
+| The address for a program that is not position-independent | `0x10000200000` | `0x7840200000` |
 | A call of the kernel | `syscall`, number in rax, arguments in rdi, rsi, rdx, r10, answer in rax | `svc #0`, number in x8, arguments in x0 to x5, answer in x0; the kernel keeps every other register |
 | Thread pointer | FS base | `TPIDR_EL0` |
 | Thread-local data | ELF variant II: it ends at the thread pointer. The first word from there is the thread pointer itself | ELF variant I: it begins after two words from the thread pointer |

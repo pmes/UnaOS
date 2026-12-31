@@ -1,0 +1,1129 @@
+The lines of the Rust project's own files, outside library/, that name UnaOS or make room for it. Written by mkpatch.sh; do not edit.
+Against: 76456a688bc0ed897fa23a677d4ddb5b3fdb575a (1.101.0-nightly (76456a688 2026-10-25))
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -1011,4 +1011,5 @@
+  "dispatch2",
+  "nix 0.30.1",
++ "unaos-abi",
+  "windows-sys 0.61.2",
+ ]
+@@ -1293,4 +1294,9 @@
+ 
+ [[package]]
++name = "dynobj_core"
++version = "0.1.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++
++[[package]]
+ name = "either"
+ version = "1.15.0"
+@@ -1596,4 +1602,5 @@
+  "libc",
+  "r-efi 5.3.0",
++ "unaos-abi",
+  "wasi 0.14.2+wasi-0.2.4",
+ ]
+@@ -2326,4 +2333,5 @@
+ dependencies = [
+  "cfg-if",
++ "unaos-dl",
+  "windows-link 0.2.1",
+ ]
+@@ -2496,4 +2504,5 @@
+ dependencies = [
+  "libc",
++ "unaos-abi",
+ ]
+ 
+@@ -2922,4 +2931,5 @@
+  "redox_syscall",
+  "smallvec",
++ "unaos-abi",
+  "windows-link 0.2.1",
+ ]
+@@ -3556,4 +3566,5 @@
+  "rustc_driver",
+  "rustc_driver_impl",
++ "rustc_driver_rlib",
+  "rustc_public",
+  "rustc_public_bridge",
+@@ -3810,5 +3821,4 @@
+  "gimli 0.34.0",
+  "itertools",
+- "libc",
+  "libloading",
+  "measureme",
+@@ -4012,4 +4022,11 @@
+ 
+ [[package]]
++name = "rustc_driver_rlib"
++version = "0.0.0"
++dependencies = [
++ "rustc_driver_impl",
++]
++
++[[package]]
+ name = "rustc_error_codes"
+ version = "0.0.0"
+@@ -4398,5 +4415,4 @@
+ dependencies = [
+  "cc",
+- "libc",
+  "shlex 1.3.0",
+ ]
+@@ -4798,5 +4814,4 @@
+ dependencies = [
+  "bitflags",
+- "libc",
+  "rustc_abi",
+  "rustc_attr_ir",
+@@ -6149,4 +6164,18 @@
+ ]
+ 
++[[package]]
++name = "unaos-abi"
++version = "0.1.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++
++[[package]]
++name = "unaos-dl"
++version = "0.1.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++dependencies = [
++ "dynobj_core",
++ "unaos-abi",
++]
++
+ [[package]]
+ name = "unic-langid"
+--- a/compiler/rustc/Cargo.toml
++++ b/compiler/rustc/Cargo.toml
+@@ -11,6 +11,7 @@
+ rustc_codegen_ssa = { path = "../rustc_codegen_ssa" }
+ 
+-rustc_driver = { path = "../rustc_driver" }
++rustc_driver = { path = "../rustc_driver", optional = true }
+ rustc_driver_impl = { path = "../rustc_driver_impl" }
++rustc_driver_rlib = { path = "../rustc_driver_rlib", optional = true }
+ 
+ rustc_public = { path = "../rustc_public" }
+@@ -36,4 +37,8 @@
+ # tidy-alphabetical-start
+ check_only = ['rustc_driver_impl/check_only']
++# Take the compiler from the `rustc_driver` dynamic library, which tools can share. bootstrap turns this
++# on for every target that has dynamic libraries and does not link programs statically. Without it the whole compiler is in the executable.
++driver_dylib = ['dep:rustc_driver']
++driver_rlib = ['dep:rustc_driver_rlib']
+ jemalloc = ['dep:tikv-jemalloc-sys', 'rustc_driver_impl/jemalloc']
+ llvm = ['rustc_driver_impl/llvm']
+--- a/compiler/rustc/src/main.rs
++++ b/compiler/rustc/src/main.rs
+@@ -4,4 +4,7 @@
+ use std::process::ExitCode;
+ 
++#[cfg(not(any(feature = "driver_dylib", feature = "driver_rlib")))]
++use rustc_driver_impl as rustc_driver;
++
+ // A note about jemalloc: rustc uses jemalloc when built for CI and
+ // distribution. The obvious way to do this is with the `#[global_allocator]`
+--- a/compiler/rustc_attr_parsing/src/attributes/doc.rs
++++ b/compiler/rustc_attr_parsing/src/attributes/doc.rs
+@@ -5,5 +5,5 @@
+     DocInline, HideOrShow,
+ };
+-use rustc_data_structures::fx::{FxHashSet, FxIndexMap, IndexEntry};
++use rustc_data_structures::fx::{FxHashSet, FxIndexMap, FxIndexSet, IndexEntry};
+ use rustc_errors::{Applicability, MultiSpan, msg};
+ use rustc_feature::AttributeStability;
+@@ -430,5 +430,5 @@
+                     let mut cfg_hide_show = CfgHideShow { kind, values: FxIndexMap::default() };
+ 
+-                    let mut cfg_names = FxHashSet::default();
++                    let mut cfg_names = FxIndexSet::default();
+                     let mut values = None;
+                     for item in list.mixed() {
+@@ -485,5 +485,4 @@
+ 
+                     let values = values.unwrap_or(DocCfgHideShow::new_with_only_key(item.span()));
+-                    #[allow(rustc::potential_query_instability)]
+                     for cfg_name in &cfg_names {
+                         match cfg_hide_show.values.entry(*cfg_name) {
+--- a/compiler/rustc_codegen_cranelift/Cargo.lock
++++ b/compiler/rustc_codegen_cranelift/Cargo.lock
+@@ -238,4 +238,9 @@
+ 
+ [[package]]
++name = "dynobj_core"
++version = "0.1.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++
++[[package]]
+ name = "equivalent"
+ version = "1.0.2"
+@@ -311,4 +316,5 @@
+ dependencies = [
+  "cfg-if",
++ "unaos-dl",
+  "windows-link",
+ ]
+@@ -495,4 +501,18 @@
+ 
+ [[package]]
++name = "unaos-abi"
++version = "0.1.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++
++[[package]]
++name = "unaos-dl"
++version = "0.1.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++dependencies = [
++ "dynobj_core",
++ "unaos-abi",
++]
++
++[[package]]
+ name = "unicode-ident"
+ version = "1.0.22"
+--- a/compiler/rustc_codegen_gcc/Cargo.lock
++++ b/compiler/rustc_codegen_gcc/Cargo.lock
+@@ -91,4 +91,5 @@
+  "libc",
+  "r-efi",
++ "unaos-abi",
+  "wasi",
+ ]
+@@ -248,4 +249,9 @@
+ 
+ [[package]]
++name = "unaos-abi"
++version = "0.1.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++
++[[package]]
+ name = "unicode-width"
+ version = "0.1.10"
+--- a/compiler/rustc_codegen_llvm/Cargo.toml
++++ b/compiler/rustc_codegen_llvm/Cargo.toml
+@@ -14,5 +14,4 @@
+ gimli = "0.34"
+ itertools = "0.15"
+-libc = "0.2"
+ libloading = { version = "0.9.0" }
+ measureme = "12.0.1"
+--- a/compiler/rustc_codegen_llvm/src/abi.rs
++++ b/compiler/rustc_codegen_llvm/src/abi.rs
+@@ -1,5 +1,5 @@
+ use std::cmp;
++use std::ffi::c_uint;
+ 
+-use libc::c_uint;
+ use rustc_abi::{
+     ArmCall, BackendRepr, CanonAbi, Float, HasDataLayout, Integer, InterruptKind, Primitive, Reg,
+--- a/compiler/rustc_codegen_llvm/src/allocator.rs
++++ b/compiler/rustc_codegen_llvm/src/allocator.rs
+@@ -1,3 +1,4 @@
+-use libc::c_uint;
++use std::ffi::c_uint;
++
+ use rustc_ast::expand::allocator::{
+     AllocatorMethod, AllocatorTy, NO_ALLOC_SHIM_IS_UNSTABLE, SpecialAllocatorMethod,
+--- a/compiler/rustc_codegen_llvm/src/back/lto.rs
++++ b/compiler/rustc_codegen_llvm/src/back/lto.rs
+@@ -214,5 +214,5 @@
+     modules: Vec<FatLtoInput<LlvmCodegenBackend>>,
+     mut serialized_modules: Vec<(SerializedModule<ModuleBuffer>, CString)>,
+-    symbols_below_threshold: &[*const libc::c_char],
++    symbols_below_threshold: &[*const std::ffi::c_char],
+ ) -> ModuleCodegen<ModuleLlvm> {
+     let _timer = prof.generic_activity("LLVM_fat_lto_build_monolithic_module");
+@@ -330,5 +330,5 @@
+                 llmod,
+                 symbols_below_threshold.as_ptr(),
+-                symbols_below_threshold.len() as libc::size_t,
++                symbols_below_threshold.len() as std::ffi::c_size_t,
+             );
+         }
+@@ -375,5 +375,5 @@
+     modules: Vec<ThinLtoInput<LlvmCodegenBackend>>,
+     serialized_modules: Vec<(SerializedModule<ModuleBuffer>, CString)>,
+-    symbols_below_threshold: &[*const libc::c_char],
++    symbols_below_threshold: &[*const std::ffi::c_char],
+ ) -> (Vec<ThinModule<LlvmCodegenBackend>>, Vec<WorkProduct>) {
+     let _timer = prof.generic_activity("LLVM_thin_lto_global_analysis");
+--- a/compiler/rustc_codegen_llvm/src/back/write.rs
++++ b/compiler/rustc_codegen_llvm/src/back/write.rs
+@@ -1,3 +1,3 @@
+-use std::ffi::{CStr, CString};
++use std::ffi::{CStr, CString, c_char, c_int, c_size_t as size_t, c_void};
+ use std::io::{self, Write};
+ use std::path::{Path, PathBuf};
+@@ -5,5 +5,4 @@
+ use std::{fs, ptr, slice, str};
+ 
+-use libc::{c_char, c_int, c_void, size_t};
+ use rustc_codegen_ssa::back::link::ensure_removed;
+ use rustc_codegen_ssa::back::versioned_llvm_target;
+--- a/compiler/rustc_codegen_llvm/src/builder.rs
++++ b/compiler/rustc_codegen_llvm/src/builder.rs
+@@ -1,3 +1,4 @@
+ use std::borrow::{Borrow, Cow};
++use std::ffi::{c_char, c_uint};
+ use std::iter;
+ use std::ops::Deref;
+@@ -7,5 +8,4 @@
+ pub(crate) mod gpu_offload;
+ 
+-use libc::{c_char, c_uint};
+ use rustc_abi::{self as abi, Align, CanonAbi, Size, WrappingRange};
+ use rustc_attr_ir::UnrollAttr;
+--- a/compiler/rustc_codegen_llvm/src/common.rs
++++ b/compiler/rustc_codegen_llvm/src/common.rs
+@@ -2,6 +2,6 @@
+ 
+ use std::borrow::Borrow;
++use std::ffi::c_uint;
+ 
+-use libc::c_uint;
+ use rustc_abi::Primitive::Pointer;
+ use rustc_abi::{self as abi, ExternAbi, HasDataLayout as _};
+--- a/compiler/rustc_codegen_llvm/src/debuginfo/di_builder.rs
++++ b/compiler/rustc_codegen_llvm/src/debuginfo/di_builder.rs
+@@ -1,5 +1,5 @@
++use std::ffi::c_uint;
+ use std::ptr;
+ 
+-use libc::c_uint;
+ use rustc_abi::Align;
+ 
+--- a/compiler/rustc_codegen_llvm/src/debuginfo/dwarf_const.rs
++++ b/compiler/rustc_codegen_llvm/src/debuginfo/dwarf_const.rs
+@@ -1,5 +1,5 @@
+ //! Definitions of various DWARF-related constants.
+ 
+-use libc::c_uint;
++use std::ffi::c_uint;
+ 
+ /// Helper macro to let us redeclare gimli's constants as our own constants
+--- a/compiler/rustc_codegen_llvm/src/debuginfo/metadata/enums/cpp_like.rs
++++ b/compiler/rustc_codegen_llvm/src/debuginfo/metadata/enums/cpp_like.rs
+@@ -1,5 +1,5 @@
+ use std::borrow::Cow;
++use std::ffi::c_uint;
+ 
+-use libc::c_uint;
+ use rustc_abi::{Align, Endian, FieldIdx, Size, TagEncoding, VariantIdx, Variants};
+ use rustc_codegen_ssa::debuginfo::type_names::compute_debuginfo_type_name;
+--- a/compiler/rustc_codegen_llvm/src/debuginfo/metadata/enums/native.rs
++++ b/compiler/rustc_codegen_llvm/src/debuginfo/metadata/enums/native.rs
+@@ -1,5 +1,5 @@
+ use std::borrow::Cow;
++use std::ffi::c_uint;
+ 
+-use libc::c_uint;
+ use rustc_abi::{Size, TagEncoding, VariantIdx, Variants};
+ use rustc_codegen_ssa::debuginfo::type_names::compute_debuginfo_type_name;
+--- a/compiler/rustc_codegen_llvm/src/debuginfo/metadata/type_map.rs
++++ b/compiler/rustc_codegen_llvm/src/debuginfo/metadata/type_map.rs
+@@ -1,5 +1,5 @@
+ use std::cell::RefCell;
++use std::ffi::c_uint;
+ 
+-use libc::c_uint;
+ use rustc_abi::{Align, Size, VariantIdx};
+ use rustc_data_structures::fingerprint::Fingerprint;
+--- a/compiler/rustc_codegen_llvm/src/debuginfo/metadata.rs
++++ b/compiler/rustc_codegen_llvm/src/debuginfo/metadata.rs
+@@ -1,3 +1,4 @@
+ use std::borrow::Cow;
++use std::ffi::{c_longlong, c_uint};
+ use std::fmt::{self, Write};
+ use std::hash::{Hash, Hasher};
+@@ -5,5 +6,4 @@
+ use std::{assert_matches, iter, ptr};
+ 
+-use libc::{c_longlong, c_uint};
+ use rustc_abi::{Align, Endian, Layout, NumScalableVectors, Size};
+ use rustc_ast::{IntTy, UintTy};
+--- a/compiler/rustc_codegen_llvm/src/debuginfo/mod.rs
++++ b/compiler/rustc_codegen_llvm/src/debuginfo/mod.rs
+@@ -2,9 +2,9 @@
+ 
+ use std::cell::{OnceCell, RefCell};
++use std::ffi::c_uint;
+ use std::ops::Range;
+ use std::sync::Arc;
+ use std::{iter, ptr};
+ 
+-use libc::c_uint;
+ use metadata::create_subroutine_type;
+ use rustc_abi::Size;
+--- a/compiler/rustc_codegen_llvm/src/lib.rs
++++ b/compiler/rustc_codegen_llvm/src/lib.rs
+@@ -6,4 +6,5 @@
+ 
+ // tidy-alphabetical-start
++#![feature(c_size_t)]
+ #![feature(extern_types)]
+ #![feature(file_buffered)]
+--- a/compiler/rustc_codegen_llvm/src/llvm/diagnostic.rs
++++ b/compiler/rustc_codegen_llvm/src/llvm/diagnostic.rs
+@@ -1,5 +1,6 @@
+ //! LLVM diagnostic reports.
+ 
+-use libc::c_uint;
++use std::ffi::c_uint;
++
+ use rustc_span::InnerSpan;
+ 
+--- a/compiler/rustc_codegen_llvm/src/llvm/enzyme_ffi.rs
++++ b/compiler/rustc_codegen_llvm/src/llvm/enzyme_ffi.rs
+@@ -1,5 +1,5 @@
+ #![expect(dead_code)]
+ 
+-use libc::{c_char, c_uchar, c_uint};
++use std::ffi::{c_char, c_uchar, c_uint};
+ 
+ use super::MetadataKindId;
+@@ -49,10 +49,10 @@
+         F: &Value,
+         Name: *const c_uchar, // See "PTR_LEN_STR".
+-        NameLen: libc::size_t,
++        NameLen: std::ffi::c_size_t,
+     ) -> bool;
+     pub(crate) fn LLVMRustRemoveFnAttribute(
+         F: &Value,
+         Name: *const c_uchar, // See "PTR_LEN_STR".
+-        NameLen: libc::size_t,
++        NameLen: std::ffi::c_size_t,
+     );
+     pub(crate) fn LLVMGetFirstFunction(M: &Module) -> Option<&Value>;
+@@ -68,5 +68,5 @@
+         F: &Value,
+         name: *const c_char,
+-        NameLen: libc::size_t,
++        NameLen: std::ffi::c_size_t,
+     ) -> Option<&Value>;
+ 
+--- a/compiler/rustc_codegen_llvm/src/llvm/ffi.rs
++++ b/compiler/rustc_codegen_llvm/src/llvm/ffi.rs
+@@ -13,4 +13,5 @@
+ #![allow(non_camel_case_types)]
+ 
++use std::ffi::{c_char, c_int, c_size_t as size_t, c_uchar, c_uint, c_ulonglong, c_void};
+ use std::fmt::{self, Debug};
+ use std::marker::PhantomData;
+@@ -19,5 +20,4 @@
+ 
+ use bitflags::bitflags;
+-use libc::{c_char, c_int, c_uchar, c_uint, c_ulonglong, c_void, size_t};
+ 
+ use super::RustString;
+--- a/compiler/rustc_codegen_llvm/src/llvm/metadata_kind.rs
++++ b/compiler/rustc_codegen_llvm/src/llvm/metadata_kind.rs
+@@ -1,3 +1,3 @@
+-use libc::c_uint;
++use std::ffi::c_uint;
+ 
+ pub(crate) use self::fixed_kinds::*;
+--- a/compiler/rustc_codegen_llvm/src/llvm/mod.rs
++++ b/compiler/rustc_codegen_llvm/src/llvm/mod.rs
+@@ -1,10 +1,9 @@
+ #![allow(non_snake_case)]
+ 
+-use std::ffi::{CStr, CString};
++use std::ffi::{CStr, CString, c_uint, c_void};
+ use std::num::NonZero;
+ use std::ptr;
+ use std::string::FromUtf8Error;
+ 
+-use libc::c_uint;
+ use rustc_abi::{AddressSpace, Align, Size, WrappingRange};
+ use rustc_llvm::RustString;
+@@ -385,4 +384,9 @@
+ 
+ pub(crate) fn last_error() -> Option<String> {
++    unsafe extern "C" {
++        // From the C library that LLVM is linked with: `LLVMRustGetLastError` gives a `strdup`.
++        fn free(ptr: *mut c_void);
++    }
++
+     unsafe {
+         let cstr = LLVMRustGetLastError();
+@@ -392,5 +396,5 @@
+             let err = CStr::from_ptr(cstr).to_bytes();
+             let err = String::from_utf8_lossy(err).to_string();
+-            libc::free(cstr as *mut _);
++            free(cstr as *mut _);
+             Some(err)
+         }
+--- a/compiler/rustc_codegen_llvm/src/llvm_util.rs
++++ b/compiler/rustc_codegen_llvm/src/llvm_util.rs
+@@ -1,4 +1,4 @@
+ use std::collections::VecDeque;
+-use std::ffi::{CStr, CString};
++use std::ffi::{CStr, CString, c_int};
+ use std::fmt::Write;
+ use std::path::Path;
+@@ -6,5 +6,4 @@
+ use std::{ptr, slice, str};
+ 
+-use libc::c_int;
+ use rustc_abi::Endian;
+ use rustc_codegen_ssa::back::versioned_llvm_target;
+--- a/compiler/rustc_codegen_llvm/src/type_.rs
++++ b/compiler/rustc_codegen_llvm/src/type_.rs
+@@ -1,7 +1,7 @@
+ use std::borrow::Borrow;
++use std::ffi::c_uint;
+ use std::hash::{Hash, Hasher};
+ use std::{fmt, ptr};
+ 
+-use libc::c_uint;
+ use rustc_abi::{AddressSpace, Align, Integer, Reg, Size};
+ use rustc_codegen_ssa::common::TypeKind;
+--- a/compiler/rustc_codegen_ssa/src/back/link.rs
++++ b/compiler/rustc_codegen_ssa/src/back/link.rs
+@@ -2220,6 +2220,6 @@
+ 
+     #[cfg(not(any(unix, windows)))]
+-    fn command_line_too_big(_: &io::Error) -> bool {
+-        false
++    fn command_line_too_big(err: &io::Error) -> bool {
++        err.kind() == io::ErrorKind::ArgumentListTooLong
+     }
+ 
+--- a/compiler/rustc_driver_impl/src/lib.rs
++++ b/compiler/rustc_driver_impl/src/lib.rs
+@@ -1666,5 +1666,5 @@
+ pub fn install_ctrlc_handler() {
+     #[cfg(all(not(miri), not(target_family = "wasm")))]
+-    ctrlc::set_handler(move || {
++    let installed = ctrlc::set_handler(move || {
+         // Indicate that we have been signaled to stop, then give the rest of the compiler a bit of
+         // time to check CTRL_C_RECEIVED and run its own shutdown logic, but after a short amount
+@@ -1674,6 +1674,11 @@
+         std::thread::sleep(std::time::Duration::from_millis(100));
+         std::process::exit(1);
+-    })
+-    .expect("Unable to install ctrlc handler");
++    });
++    #[cfg(all(not(miri), not(target_family = "wasm")))]
++    match installed {
++        // The system cannot tell a program of a Ctrl-C. There is no handler then, as on wasm.
++        Err(ctrlc::Error::System(error)) if error.kind() == io::ErrorKind::Unsupported => {}
++        installed => installed.expect("Unable to install ctrlc handler"),
++    }
+ }
+ 
+--- a/compiler/rustc_fs_util/src/lib.rs
++++ b/compiler/rustc_fs_util/src/lib.rs
+@@ -96,5 +96,6 @@
+     CString::new(p.as_bytes()).unwrap()
+ }
+-#[cfg(windows)]
++// Paths are UTF-8 on UnaOS.
++#[cfg(any(windows, target_os = "unaos"))]
+ pub fn path_to_c_string(p: &Path) -> CString {
+     CString::new(p.to_str().unwrap()).unwrap()
+--- a/compiler/rustc_llvm/Cargo.toml
++++ b/compiler/rustc_llvm/Cargo.toml
+@@ -6,5 +6,4 @@
+ [dependencies]
+ # tidy-alphabetical-start
+-libc = "0.2.73"
+ # tidy-alphabetical-end
+ 
+--- a/compiler/rustc_llvm/build.rs
++++ b/compiler/rustc_llvm/build.rs
+@@ -491,4 +491,5 @@
+         || target.contains("aix")
+         || target.contains("ohos")
++        || target.contains("unaos")
+     {
+         "c++"
+--- a/compiler/rustc_llvm/src/lib.rs
++++ b/compiler/rustc_llvm/src/lib.rs
+@@ -1,11 +1,11 @@
+ // tidy-alphabetical-start
++#![feature(c_size_t)]
+ #![feature(extern_types)]
+ // tidy-alphabetical-end
+ 
+ use std::cell::RefCell;
++use std::ffi::c_size_t as size_t;
+ use std::{ptr, slice};
+ 
+-use libc::size_t;
+-
+ unsafe extern "C" {
+     /// Opaque type that allows C++ code to write bytes to a Rust-side buffer,
+--- a/compiler/rustc_sanitizers/Cargo.toml
++++ b/compiler/rustc_sanitizers/Cargo.toml
+@@ -7,5 +7,4 @@
+ # tidy-alphabetical-start
+ bitflags = "2.5.0"
+-libc = "0.2"
+ rustc_abi = { path = "../rustc_abi" }
+ rustc_attr_ir = { path = "../rustc_attr_ir" }
+--- a/compiler/rustc_sanitizers/src/ignorelist/ffi.rs
++++ b/compiler/rustc_sanitizers/src/ignorelist/ffi.rs
+@@ -1,9 +1,7 @@
+ use std::cell::RefCell;
+-use std::ffi::c_char;
++use std::ffi::{c_char, c_size_t as size_t};
+ use std::ptr;
+ use std::string::FromUtf8Error;
+ 
+-use libc::size_t;
+-
+ #[repr(C)]
+ #[derive(Copy, Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+--- a/compiler/rustc_sanitizers/src/ignorelist/mod.rs
++++ b/compiler/rustc_sanitizers/src/ignorelist/mod.rs
+@@ -26,5 +26,5 @@
+         let c_paths: Vec<CString> =
+             paths.iter().map(|p| CString::new(p.as_str()).unwrap()).collect();
+-        let c_ptrs: Vec<*const libc::c_char> = c_paths.iter().map(|c| c.as_ptr()).collect();
++        let c_ptrs: Vec<*const std::ffi::c_char> = c_paths.iter().map(|c| c.as_ptr()).collect();
+ 
+         let mut inner = std::ptr::null_mut();
+--- a/compiler/rustc_sanitizers/src/lib.rs
++++ b/compiler/rustc_sanitizers/src/lib.rs
+@@ -4,4 +4,5 @@
+ //! compiler.
+ 
++#![feature(c_size_t)]
+ #![feature(extern_types)]
+ 
+--- a/compiler/rustc_session/src/filesearch.rs
++++ b/compiler/rustc_session/src/filesearch.rs
+@@ -263,4 +263,12 @@
+ }
+ 
++/// rustc is one static program here (`rustc_driver` is not a dynamic library), so whatever the
++/// function is, it is in the running executable. That is `$sysroot/bin/rustc`, as deep in the sysroot
++/// as `$sysroot/lib/*.dll`.
++#[cfg(target_os = "unaos")]
++pub unsafe fn dll_path(_function: *mut std::ffi::c_void) -> Result<PathBuf, String> {
++    env::current_exe().and_then(try_canonicalize).map_err(|e| e.to_string())
++}
++
+ fn current_dll_path() -> Result<PathBuf, String> {
+     use std::sync::OnceLock;
+--- a/compiler/rustc_target/src/spec/base/mod.rs
++++ b/compiler/rustc_target/src/spec/base/mod.rs
+@@ -36,4 +36,5 @@
+ pub(crate) mod teeos;
+ pub(crate) mod uefi_msvc;
++pub(crate) mod unaos;
+ pub(crate) mod unikraft_linux_musl;
+ pub(crate) mod vxworks;
+--- a/compiler/rustc_target/src/spec/mod.rs
++++ b/compiler/rustc_target/src/spec/mod.rs
+@@ -1546,4 +1546,6 @@
+     ("x86_64-unknown-hermit", x86_64_unknown_hermit),
+     ("x86_64-unknown-motor", x86_64_unknown_motor),
++    ("aarch64-unknown-unaos", aarch64_unknown_unaos),
++    ("x86_64-unknown-unaos", x86_64_unknown_unaos),
+ 
+     ("x86_64-unikraft-linux-musl", x86_64_unikraft_linux_musl),
+@@ -1892,4 +1894,5 @@
+         TvOs = "tvos",
+         Uefi = "uefi",
++        UnaOs = "unaos",
+         VexOs = "vexos",
+         VisionOs = "visionos",
+--- a/src/bootstrap/src/core/build_steps/check.rs
++++ b/src/bootstrap/src/core/build_steps/check.rs
+@@ -6,5 +6,6 @@
+ use crate::core::backend::CodegenBackendKind;
+ use crate::core::build_steps::compile::{
+-    ArtifactKeepMode, add_to_sysroot, run_cargo, rustc_cargo, std_cargo, std_crates_for_make_run,
++    ArtifactKeepMode, add_to_sysroot, is_other_rustc_driver, run_cargo, rustc_cargo,
++    rustc_driver_is_dylib, std_cargo, std_crates_for_make_run,
+ };
+ use crate::core::build_steps::tool;
+@@ -383,5 +384,9 @@
+         // to also check the tests/benches/examples for these crates, rather
+         // than just the leaf crate.
++        let driver_dylib = rustc_driver_is_dylib(builder, build_compiler, target);
+         for krate in &*self.crates {
++            if is_other_rustc_driver(krate, driver_dylib) {
++                continue;
++            }
+             cargo.arg("-p").arg(krate);
+         }
+--- a/src/bootstrap/src/core/build_steps/compile.rs
++++ b/src/bootstrap/src/core/build_steps/compile.rs
+@@ -1134,5 +1134,9 @@
+         // consistently applied by check/doc/test modes too.
+ 
++        let driver_dylib = rustc_driver_is_dylib(builder, build_compiler, target);
+         for krate in &*self.crates {
++            if is_other_rustc_driver(krate, driver_dylib) {
++                continue;
++            }
+             cargo.arg("-p").arg(krate);
+         }
+@@ -1158,5 +1162,10 @@
+             &stamp,
+             vec![],
+-            ArtifactKeepMode::Custom(Box::new(|filename| {
++            ArtifactKeepMode::Custom(Box::new(move |filename| {
++                // Without librustc_driver.so the object files are in the rlibs alone.
++                if !driver_dylib && filename.ends_with(".rlib") {
++                    return true;
++                }
++
+                 if filename.contains("jemalloc_sys")
+                     || filename.contains("rustc_public_bridge")
+@@ -1205,4 +1214,37 @@
+ }
+ 
++/// Whether `rustc_driver` is a dynamic library on `target`. On a target that has none, and on one whose
++/// programs are linked statically unless told otherwise, the whole compiler is in the `rustc`
++/// executable.
++pub fn rustc_driver_is_dylib(
++    builder: &Builder<'_>,
++    compiler: Compiler,
++    target: TargetSelection,
++) -> bool {
++    if builder.config.dry_run() {
++        return true;
++    }
++    let mut rustc = builder.rustc_cmd(compiler);
++    rustc.env("RUSTC_BOOTSTRAP", "1").arg("--target").arg(target.rustc_target_arg()).args([
++        "-Zunstable-options",
++        "--print=supported-crate-types",
++        "--print=cfg",
++    ]);
++    // `crt-static = true` is not passed on: it is about the C runtime of a compiler that may well be
++    // a dynamic library, as on MSVC. The question here is what the target does by itself.
++    if builder.crt_static(target) == Some(false) {
++        rustc.arg("-Ctarget-feature=-crt-static");
++    }
++    let answer = rustc.run_capture_stdout(builder).stdout();
++    let has = |line: &str| answer.lines().any(|l| l == line);
++    has("dylib") && !has("target_feature=\"crt-static\"")
++}
++
++/// Two packages have the crate `rustc_driver`: one makes the dynamic library, the other an rlib. Whether
++/// `package` is the one that this target does not have.
++pub fn is_other_rustc_driver(package: &str, driver_dylib: bool) -> bool {
++    package == if driver_dylib { "rustc_driver_rlib" } else { "rustc_driver" }
++}
++
+ pub fn rustc_cargo(
+     builder: &Builder<'_>,
+@@ -1213,7 +1255,12 @@
+ ) {
+     let kind = cargo.kind();
++    let mut features = builder.rustc_features(kind, target, crates);
++    if crates.is_empty() || crates.iter().any(|c| c == "rustc-main") {
++        let dylib = rustc_driver_is_dylib(builder, *build_compiler, target);
++        features.push_str(if dylib { " driver_dylib" } else { " driver_rlib" });
++    }
+     cargo
+         .arg("--features")
+-        .arg(builder.rustc_features(kind, target, crates))
++        .arg(features)
+         .arg("--manifest-path")
+         .arg(builder.src.join("compiler/rustc/Cargo.toml"));
+--- a/src/bootstrap/src/core/build_steps/llvm.rs
++++ b/src/bootstrap/src/core/build_steps/llvm.rs
+@@ -951,4 +951,6 @@
+         } else if target.contains("watchos") {
+             cfg.define("CMAKE_SYSTEM_NAME", "watchOS");
++        } else if target.contains("unaos") {
++            cfg.define("CMAKE_SYSTEM_NAME", "UnaOS");
+         } else if target.contains("none") {
+             // "none" should be the last branch
+--- a/src/bootstrap/src/core/builder/cargo.rs
++++ b/src/bootstrap/src/core/builder/cargo.rs
+@@ -30,4 +30,6 @@
+     (Some(Mode::ToolRustcPrivate), "rust_analyzer", None),
+     (Some(Mode::ToolStd), "rust_analyzer", None),
++    // Until the stage 0 compiler has this target.
++    (Some(Mode::Rustc), "target_os", Some(&["unaos"])),
+     // Any library specific cfgs like `target_os`, `target_arch` should be put in
+     // priority the `[lints.rust.unexpected_cfgs.check-cfg]` table
+--- a/src/bootstrap/src/core/sanity.rs
++++ b/src/bootstrap/src/core/sanity.rs
+@@ -38,4 +38,6 @@
+     // just a dummy comment so the list doesn't get onelined
+     "aarch64-unknown-qtee",
++    "aarch64-unknown-unaos",
++    "x86_64-unknown-unaos",
+ ];
+ 
+--- a/src/bootstrap/src/utils/helpers.rs
++++ b/src/bootstrap/src/utils/helpers.rs
+@@ -239,5 +239,6 @@
+         || target.contains("bpf")
+         || target.contains("switch")
+-        || target.contains("l4re"))
++        || target.contains("l4re")
++        || target.contains("unaos"))
+ }
+ 
+--- a/src/doc/rustc/src/SUMMARY.md
++++ b/src/doc/rustc/src/SUMMARY.md
+@@ -142,4 +142,5 @@
+     - [\*-unknown-openbsd](platform-support/openbsd.md)
+     - [\*-unknown-redox](platform-support/redox.md)
++    - [\*-unknown-unaos](platform-support/unaos.md)
+     - [\*-unknown-uefi](platform-support/unknown-uefi.md)
+     - [\*-pc-windows-msvc](platform-support/windows-msvc.md)
+--- a/src/doc/rustc/src/platform-support.md
++++ b/src/doc/rustc/src/platform-support.md
+@@ -291,4 +291,5 @@
+ [`aarch64-unknown-qtee`](platform-support/aarch64-unknown-qtee.md) | ? |  | ARM64 QTEE |
+ [`aarch64-unknown-trusty`](platform-support/trusty.md) | ✓ |  |
++[`aarch64-unknown-unaos`](platform-support/unaos.md) | ✓ |  | ARM64 UnaOS
+ [`aarch64-uwp-windows-msvc`](platform-support/uwp-windows-msvc.md) | ✓ |  |
+ [`aarch64-wrs-vxworks`](platform-support/vxworks.md) | ✓ |  | ARM64 VxWorks OS
+@@ -473,4 +474,5 @@
+ [`x86_64-unknown-openbsd`](platform-support/openbsd.md) | ✓ | ✓ | 64-bit OpenBSD
+ [`x86_64-unknown-trusty`](platform-support/trusty.md) | ✓ |  |
++[`x86_64-unknown-unaos`](platform-support/unaos.md) | ✓ |  | x86_64 UnaOS
+ `x86_64-uwp-windows-gnu` | ✓ |  |
+ [`x86_64-uwp-windows-msvc`](platform-support/uwp-windows-msvc.md) | ✓ |  |
+--- a/src/librustdoc/clean/cfg.rs
++++ b/src/librustdoc/clean/cfg.rs
+@@ -699,4 +699,5 @@
+         TvOs => "tvOS",
+         Uefi => "UEFI",
++        UnaOs => "UnaOS",
+         VexOs => "VEXos",
+         VisionOs => "visionOS",
+--- a/src/shim_utils/src/shared_helpers.rs
++++ b/src/shim_utils/src/shared_helpers.rs
+@@ -51,4 +51,6 @@
+     } else if target.contains("wasm") {
+         format!("{name}.wasm")
++    } else if target.contains("unaos") {
++        format!("{name}.ELF")
+     } else {
+         name.to_string()
+--- a/src/tools/cargo/Cargo.lock
++++ b/src/tools/cargo/Cargo.lock
+@@ -1168,4 +1168,9 @@
+ 
+ [[package]]
++name = "dynobj_core"
++version = "0.1.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++
++[[package]]
+ name = "either"
+ version = "1.16.0"
+@@ -2952,4 +2957,5 @@
+ dependencies = [
+  "cfg-if",
++ "unaos-dl",
+  "windows-link",
+ ]
+@@ -3494,4 +3500,5 @@
+  "redox_syscall",
+  "smallvec",
++ "unaos-abi",
+  "windows-link",
+ ]
+@@ -4892,4 +4899,18 @@
+ 
+ [[package]]
++name = "unaos-abi"
++version = "0.1.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++
++[[package]]
++name = "unaos-dl"
++version = "0.1.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++dependencies = [
++ "dynobj_core",
++ "unaos-abi",
++]
++
++[[package]]
+ name = "unarray"
+ version = "0.1.4"
+--- a/src/tools/clippy/clippy_test_deps/Cargo.lock
++++ b/src/tools/clippy/clippy_test_deps/Cargo.lock
+@@ -273,4 +273,5 @@
+  "redox_syscall",
+  "smallvec",
++ "unaos-abi",
+  "windows-link",
+ ]
+@@ -415,4 +416,9 @@
+ 
+ [[package]]
++name = "unaos-abi"
++version = "0.1.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++
++[[package]]
+ name = "unicode-ident"
+ version = "1.0.18"
+--- a/src/tools/clippy/src/main.rs
++++ b/src/tools/clippy/src/main.rs
+@@ -98,13 +98,7 @@
+ 
+     fn path() -> PathBuf {
+-        let mut path = env::current_exe()
++        env::current_exe()
+             .expect("current executable path invalid")
+-            .with_file_name("clippy-driver");
+-
+-        if cfg!(windows) {
+-            path.set_extension("exe");
+-        }
+-
+-        path
++            .with_file_name(format!("clippy-driver{}", env::consts::EXE_SUFFIX))
+     }
+ 
+--- a/src/tools/rust-analyzer/Cargo.lock
++++ b/src/tools/rust-analyzer/Cargo.lock
+@@ -1737,4 +1737,5 @@
+  "redox_syscall",
+  "smallvec",
++ "unaos-abi",
+  "windows-link",
+ ]
+@@ -2709,4 +2710,5 @@
+  "miow",
+  "tracing",
++ "unaos-abi",
+  "windows-sys 0.61.2",
+ ]
+@@ -3140,4 +3142,9 @@
+ 
+ [[package]]
++name = "unaos-abi"
++version = "0.1.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++
++[[package]]
+ name = "unarray"
+ version = "0.1.4"
+--- a/src/tools/rust-analyzer/crates/proc-macro-srv/src/dylib.rs
++++ b/src/tools/rust-analyzer/crates/proc-macro-srv/src/dylib.rs
+@@ -107,5 +107,5 @@
+ }
+ 
+-#[cfg(unix)]
++#[cfg(not(windows))]
+ fn ensure_file_with_lock_free_access(path: Utf8PathBuf) -> NamedTempFile {
+     NamedTempFile::from_path(path.into_std_path_buf())
+--- a/src/tools/rust-analyzer/crates/stdx/Cargo.toml
++++ b/src/tools/rust-analyzer/crates/stdx/Cargo.toml
+@@ -25,4 +25,7 @@
+ libc.workspace = true
+ 
++[target.'cfg(target_os = "unaos")'.dependencies]
++unaos-abi = "0.1"
++
+ [target.'cfg(windows)'.dependencies]
+ miow = "0.6.0"
+--- a/src/tools/rust-analyzer/crates/stdx/src/process.rs
++++ b/src/tools/rust-analyzer/crates/stdx/src/process.rs
+@@ -152,4 +152,58 @@
+ }
+ 
++#[cfg(target_os = "unaos")]
++mod imp {
++    use std::io;
++    use std::io::prelude::*;
++    use std::os::unaos::prelude::*;
++    use std::process::{ChildStderr, ChildStdout};
++    use unaos_abi::{FUTEX_FOREVER, POLL_READ, PollItem};
++
++    pub(crate) fn read2(
++        mut out_pipe: ChildStdout,
++        mut err_pipe: ChildStderr,
++        data: &mut dyn FnMut(bool, &mut Vec<u8>, bool),
++    ) -> io::Result<()> {
++        let mut out = Vec::new();
++        let mut err = Vec::new();
++        let mut out_done = false;
++        let mut err_done = false;
++        let item = |handle: RawHandle| PollItem {
++            handle,
++            want: POLL_READ,
++            ready: 0,
++        };
++        let mut buf = vec![0; 64 * 1024];
++        let mut read = |pipe: &mut dyn Read, to: &mut Vec<u8>| {
++            // This is the only reader, so after `poll` it does not wait.
++            let n = pipe.read(&mut buf)?;
++            to.extend_from_slice(&buf[..n]);
++            io::Result::Ok(n == 0)
++        };
++
++        while !out_done || !err_done {
++            let mut items = [
++                item(out_pipe.as_raw_handle()),
++                item(err_pipe.as_raw_handle()),
++            ];
++            // Without the pipe that has ended: that one is always ready.
++            let range = usize::from(out_done)..2 - usize::from(err_done);
++            let answer = unaos_abi::poll(&mut items[range], FUTEX_FOREVER);
++            if answer < 0 {
++                return Err(io::Error::from_raw_os_error(-answer as i32));
++            }
++            if items[1].ready != 0 {
++                err_done = read(&mut err_pipe, &mut err)?;
++                data(false, &mut err, err_done);
++            }
++            if items[0].ready != 0 {
++                out_done = read(&mut out_pipe, &mut out)?;
++                data(true, &mut out, out_done);
++            }
++        }
++        Ok(())
++    }
++}
++
+ #[cfg(windows)]
+ mod imp {
+--- a/src/tools/rustbook/Cargo.lock
++++ b/src/tools/rustbook/Cargo.lock
+@@ -1016,4 +1016,5 @@
+  "redox_syscall",
+  "smallvec",
++ "unaos-abi",
+  "windows-link",
+ ]
+@@ -1736,4 +1737,9 @@
+ 
+ [[package]]
++name = "unaos-abi"
++version = "0.1.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++
++[[package]]
+ name = "unicase"
+ version = "2.9.0"
+--- a/src/tools/rustc-perf/Cargo.lock
++++ b/src/tools/rustc-perf/Cargo.lock
+@@ -2074,4 +2074,5 @@
+ dependencies = [
+  "libc",
++ "unaos-abi",
+ ]
+ 
+@@ -2327,4 +2328,5 @@
+  "redox_syscall",
+  "smallvec",
++ "unaos-abi",
+  "windows-link",
+ ]
+@@ -3915,4 +3917,9 @@
+ 
+ [[package]]
++name = "unaos-abi"
++version = "0.1.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++
++[[package]]
+ name = "unicode-bidi"
+ version = "0.3.18"
+--- a/src/tools/rustfmt/src/cargo-fmt/main.rs
++++ b/src/tools/rustfmt/src/cargo-fmt/main.rs
+@@ -171,5 +171,5 @@
+         None => env::current_exe()
+             .expect("current executable path invalid")
+-            .with_file_name("rustfmt"),
++            .with_file_name(format!("rustfmt{}", env::consts::EXE_SUFFIX)),
+     };
+ 
+--- a/src/tools/tidy/src/deps.rs
++++ b/src/tools/tidy/src/deps.rs
+@@ -352,4 +352,5 @@
+     "dissimilar",
+     "dyn-clone",
++    "dynobj_core",
+     "either",
+     "elsa",
+@@ -491,4 +492,6 @@
+     "type-map",
+     "typenum",
++    "unaos-abi",
++    "unaos-dl",
+     "unic-langid",
+     "unic-langid-impl",
+@@ -603,4 +606,5 @@
+     "cranelift-srcgen",
+     "crc32fast",
++    "dynobj_core",
+     "equivalent",
+     "fnv",
+@@ -630,4 +634,6 @@
+     "syn",
+     "target-lexicon",
++    "unaos-abi",
++    "unaos-dl",
+     "unicode-ident",
+     "wasmtime-internal-core",
+--- a/tests/assembly-llvm/targets/targets-elf.rs
++++ b/tests/assembly-llvm/targets/targets-elf.rs
+@@ -116,4 +116,7 @@
+ //@ [aarch64_unknown_trusty] compile-flags: --target aarch64-unknown-trusty
+ //@ [aarch64_unknown_trusty] needs-llvm-components: aarch64
++//@ revisions: aarch64_unknown_unaos
++//@ [aarch64_unknown_unaos] compile-flags: --target aarch64-unknown-unaos
++//@ [aarch64_unknown_unaos] needs-llvm-components: aarch64
+ //@ revisions: aarch64_wrs_vxworks
+ //@ [aarch64_wrs_vxworks] compile-flags: --target aarch64-wrs-vxworks
+@@ -788,4 +791,7 @@
+ //@ [x86_64_unknown_trusty] compile-flags: --target x86_64-unknown-trusty
+ //@ [x86_64_unknown_trusty] needs-llvm-components: x86
++//@ revisions: x86_64_unknown_unaos
++//@ [x86_64_unknown_unaos] compile-flags: --target x86_64-unknown-unaos
++//@ [x86_64_unknown_unaos] needs-llvm-components: x86
+ //@ revisions: x86_64_wrs_vxworks
+ //@ [x86_64_wrs_vxworks] compile-flags: --target x86_64-wrs-vxworks
+--- a/tests/rustdoc-html/doc-cfg/all-targets.rs
++++ b/tests/rustdoc-html/doc-cfg/all-targets.rs
+@@ -83,5 +83,5 @@
+ //  and Play Station Vita and QNX SDP 7.x and QNX SDP 8.0+ and QuRT and Redox OS \
+ //  and RTEMS OS and Solaris and SOLID ASP3 and TEEOS and Trusty and tvOS and UEFI \
+-//  and VEXos and visionOS and VxWorks and WASI and watchOS and Windows and Xous \
++//  and UnaOS and VEXos and visionOS and VxWorks and WASI and watchOS and Windows and Xous \
+ //  and zero knowledge Virtual Machine only.'
+ #[doc(cfg(all(
+@@ -128,4 +128,5 @@
+     target_os = "tvos",
+     target_os = "uefi",
++    target_os = "unaos",
+     target_os = "vexos",
+     target_os = "visionos",
+--- a/tests/ui/check-cfg/cfg-crate-features.stderr
++++ b/tests/ui/check-cfg/cfg-crate-features.stderr
+@@ -25,5 +25,5 @@
+    |                   ^^^^^^^^^^^^^^^^^^^^^
+    |
+-   = note: expected values for `target_os` are: `aix`, `amdhsa`, `android`, `cuda`, `cygwin`, `dragonfly`, `emscripten`, `espidf`, `freebsd`, `fuchsia`, `haiku`, `helenos`, `hermit`, `horizon`, `hurd`, `hyperlight`, `illumos`, `ios`, `l4re`, `linux`, `lynxos178`, `macos`, `managarm`, `motor`, `netbsd`, `none`, `nto`, `nuttx`, `openbsd`, `ps3`, `psp`, `psx`, `qnx`, `qtee`, and `qurt` and 18 more
++   = note: expected values for `target_os` are: `aix`, `amdhsa`, `android`, `cuda`, `cygwin`, `dragonfly`, `emscripten`, `espidf`, `freebsd`, `fuchsia`, `haiku`, `helenos`, `hermit`, `horizon`, `hurd`, `hyperlight`, `illumos`, `ios`, `l4re`, `linux`, `lynxos178`, `macos`, `managarm`, `motor`, `netbsd`, `none`, `nto`, `nuttx`, `openbsd`, `ps3`, `psp`, `psx`, `qnx`, `qtee`, and `qurt` and 19 more
+    = note: see <https://doc.rust-lang.org/nightly/rustc/check-cfg.html> for more information about checking conditional configuration
+    = note: `#[warn(unexpected_cfgs)]` on by default
+--- a/tests/ui/check-cfg/well-known-values.stderr
++++ b/tests/ui/check-cfg/well-known-values.stderr
+@@ -233,5 +233,5 @@
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |
+-   = note: expected values for `target_os` are: `aix`, `amdhsa`, `android`, `cuda`, `cygwin`, `dragonfly`, `emscripten`, `espidf`, `freebsd`, `fuchsia`, `haiku`, `helenos`, `hermit`, `horizon`, `hurd`, `hyperlight`, `illumos`, `ios`, `l4re`, `linux`, `lynxos178`, `macos`, `managarm`, `motor`, `netbsd`, `none`, `nto`, `nuttx`, `openbsd`, `ps3`, `psp`, `psx`, `qnx`, `qtee`, `qurt`, `redox`, `rtems`, `solaris`, `solid_asp3`, `teeos`, `trusty`, `tvos`, `uefi`, `unknown`, `vexos`, `visionos`, `vita`, `vxworks`, `wasi`, `watchos`, `windows`, `xous`, and `zkvm`
++   = note: expected values for `target_os` are: `aix`, `amdhsa`, `android`, `cuda`, `cygwin`, `dragonfly`, `emscripten`, `espidf`, `freebsd`, `fuchsia`, `haiku`, `helenos`, `hermit`, `horizon`, `hurd`, `hyperlight`, `illumos`, `ios`, `l4re`, `linux`, `lynxos178`, `macos`, `managarm`, `motor`, `netbsd`, `none`, `nto`, `nuttx`, `openbsd`, `ps3`, `psp`, `psx`, `qnx`, `qtee`, `qurt`, `redox`, `rtems`, `solaris`, `solid_asp3`, `teeos`, `trusty`, `tvos`, `uefi`, `unaos`, `unknown`, `vexos`, `visionos`, `vita`, `vxworks`, `wasi`, `watchos`, `windows`, `xous`, and `zkvm`
+    = note: see <https://doc.rust-lang.org/nightly/rustc/check-cfg.html> for more information about checking conditional configuration
+ 
+@@ -306,5 +306,5 @@
+    |                   help: there is a expected value with a similar name: `"linux"`
+    |
+-   = note: expected values for `target_os` are: `aix`, `amdhsa`, `android`, `cuda`, `cygwin`, `dragonfly`, `emscripten`, `espidf`, `freebsd`, `fuchsia`, `haiku`, `helenos`, `hermit`, `horizon`, `hurd`, `hyperlight`, `illumos`, `ios`, `l4re`, `linux`, `lynxos178`, `macos`, `managarm`, `motor`, `netbsd`, `none`, `nto`, `nuttx`, `openbsd`, `ps3`, `psp`, `psx`, `qnx`, `qtee`, `qurt`, `redox`, `rtems`, `solaris`, `solid_asp3`, `teeos`, `trusty`, `tvos`, `uefi`, `unknown`, `vexos`, `visionos`, `vita`, `vxworks`, `wasi`, `watchos`, `windows`, `xous`, and `zkvm`
++   = note: expected values for `target_os` are: `aix`, `amdhsa`, `android`, `cuda`, `cygwin`, `dragonfly`, `emscripten`, `espidf`, `freebsd`, `fuchsia`, `haiku`, `helenos`, `hermit`, `horizon`, `hurd`, `hyperlight`, `illumos`, `ios`, `l4re`, `linux`, `lynxos178`, `macos`, `managarm`, `motor`, `netbsd`, `none`, `nto`, `nuttx`, `openbsd`, `ps3`, `psp`, `psx`, `qnx`, `qtee`, `qurt`, `redox`, `rtems`, `solaris`, `solid_asp3`, `teeos`, `trusty`, `tvos`, `uefi`, `unaos`, `unknown`, `vexos`, `visionos`, `vita`, `vxworks`, `wasi`, `watchos`, `windows`, `xous`, and `zkvm`
+    = note: see <https://doc.rust-lang.org/nightly/rustc/check-cfg.html> for more information about checking conditional configuration
+ 

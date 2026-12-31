@@ -1,0 +1,20 @@
+--- a/tk2.py
++++ b/tk2.py
+@@ -470,6 +470,17 @@
+     if n==95: return s64(host(t,9,0,b,c,0x22,M,0))
+     if n==96: return s64(host(t,11,a,b))
+     if n==97: return s64(host(t,10,a,b,c))
++    if n==98:
++        o=p.h.get(a)
++        if not isinstance(o,File) or o.kind: return -9
++        size=os.fstat(o.fd).st_size
++        if b&4095 or c==0 or b>=size: return -22
++        v=s64(host(t,9,0,c,3,0x22,M,0)); at=0
++        while at<c:
++            x=os.pread(o.fd,min(c-at,1<<26),b+at)
++            if not x: break
++            wr(p,v+at,x); at+=len(x)
++        host(t,10,v,c,d); return v
+     if n==100:
+         f=path(p,a,b)
+         if f is None or c&~63: return -22

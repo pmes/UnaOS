@@ -1,0 +1,21 @@
+[package]
+name = "rustc_driver_rlib"
+version = "0.0.0"
+edition = "2024"
+
+# `rustc_driver` for a target on which it is not a dynamic library. Cargo has no crate type per target,
+# so this is a package of its own, of the same source. The programs that link to the compiler (rustc,
+# rustdoc, clippy-driver, rustfmt, ...) find `extern crate rustc_driver` as everywhere, and each has
+# the compiler in its executable.
+[lib]
+name = "rustc_driver"
+path = "../rustc_driver/src/lib.rs"
+# The other package has the same documentation and tests.
+doc = false
+doctest = false
+test = false
+
+[dependencies]
+# tidy-alphabetical-start
+rustc_driver_impl = { path = "../rustc_driver_impl" }
+# tidy-alphabetical-end

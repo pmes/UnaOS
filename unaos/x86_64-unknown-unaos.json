@@ -21,17 +21,19 @@
   },
   "os": "unaos",
   "panic-strategy": "unwind",
+  "position-independent-executables": true,
   "pre-link-args": {
     "gnu-lld": [
-      "--image-base=0x10000200000",
       "-z",
       "max-page-size=0x1000",
       "-z",
       "stack-size=0x100000"
     ]
   },
+  "relro-level": "full",
   "stack-probes": {
     "kind": "inline"
   },
+  "static-position-independent-executables": true,
   "target-pointer-width": 64
 }
