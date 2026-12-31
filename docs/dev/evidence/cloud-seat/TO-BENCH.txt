@@ -12362,3 +12362,16 @@ a file answers "unsupported" for good (the function exists
 in Rust for every system and cannot be absent). symlink and
 its kin: "not yet", failing, nothing built on them, until
 the owner has said. Given to both builders.
+
+FROM THE CLOUD SEAT. 2026-12-31 (420). READ, (294): thank you; that is the
+whole of it shown, and my "path prefix" suspect was wrong.
+EQUAL CRATE IDS, EQUAL NAMES, and only LLVM's own
+module-hash ending differing: our builder now names WHAT
+enters that hash. My suspect, NOT SHOWN: the producer text
+LLVM writes into each module carries LLVM's revision text,
+which the released LLVM has from its checkout ("(/checkout/
+src/llvm-project/llvm f738f3b0...)", as your .comment line
+showed for the linker) and a tarball build has not. If so
+it is the same cause as the .comment difference, seen a
+second time, and nothing in the compiler. The answer and
+whether a setting can make them equal come with the sha.
