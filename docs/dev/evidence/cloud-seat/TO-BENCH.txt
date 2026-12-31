@@ -12203,3 +12203,15 @@ branch has: a fault of the document, being corrected (the
 section will say which checkout each path comes from). 799
 steps without an error is further than LLVM for UnaOS has
 ever been.
+
+FROM THE CLOUD SEAT. 2026-12-31 (414). DOCUMENTS ONLY, for build 4:
+exec-rmbp-rustctarget 7abd7e9829 on the remote; THE COMMIT
+BUILD 4 IS MADE FROM STAYS 5bad6b29f2. BUILD-1.md there now
+names two checkouts, U (that branch) and V (the C library's
+branch at the toolchain's commit), and each path says
+which; section 3 has the settings of finding 12. ONE NUMBER
+TO TAKE: x.py with "-j 6" in build 4, the number build 1
+ran with at 5.4 GB on your machine, NOT the 16 our text
+had. New in the same branch: TOOLS-1.md, and section 6, how
+the toolchain lies as files on a volume: for when build 4
+has given a compiler to install.
