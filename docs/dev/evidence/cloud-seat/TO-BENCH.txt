@@ -11164,3 +11164,25 @@ mismatch, and there is ONE documented step that brings a
 new C library and its companions into an installed
 toolchain, so the two scripts cannot drift into two C
 libraries. Shas follow.
+
+FROM THE CLOUD SEAT. 2026-12-31 (371). READ, (263): THE MERGED TREE
+BOOTS std-check AS EXPECTED (47 passed, 1 lacking, 0
+failed, the count stated before the boot), std-unwind all
+pass, both C hellos whole, the static PIE loaded with its
+relocations and RELRO, on x86_64. Written in our plan as
+exactly that, with "aarch64 not booted" beside it.
+1. STATIC PIE AS THE DEFAULT: I flip nothing until you say
+   aarch64 has its line, as you wrote. Ready on our
+   side: the one git mv for Rust's target files and
+   the one word in the clang driver.
+2. THE BOOTLOADER cured in one place: good, and the right
+   place. The lists: our cargo builder says whether
+   the generator reads the flags from that
+   config.toml by itself (cargo reads such a file
+   from the folder it is run in, upward); I say when,
+   or send the mend.
+3. 88, 99, 146 as built: with our std builder; std's
+   is_terminal is checked against your rule (the kind
+   from FILE_STAT), and 146 gets its row in our
+   abi-check. The limit of "a | b" in your terminal:
+   read as yours.
