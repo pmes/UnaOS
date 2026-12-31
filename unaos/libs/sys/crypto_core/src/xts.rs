@@ -32,6 +32,7 @@
 //! FIPS guidance forbids it. The one consumer (`unafs`) derives the two keys by HKDF and refuses equal halves.
 
 use crate::aes::{Aes, BLOCK};
+use crate::aes_hw::HwKeys;
 use crate::ct::Zeroize;
 use crate::Error;
 
@@ -44,6 +45,8 @@ pub const MAX_UNIT: usize = BLOCK << 20;
 pub struct Xts {
     data: Aes,
     tweak: Aes,
+    /// DISKCIPHER: Key1 for the processor's AES instructions, when they were on as the key was expanded.
+    hw: Option<HwKeys>,
 }
 
 /// `x ⊗ α` in GF(2^128), the standard's little-endian convention (§5.2): shift the 128-bit little-endian
@@ -54,6 +57,17 @@ fn mul_alpha(x: u128) -> u128 {
     (x << 1) ^ (carry.wrapping_neg() & 0x87)
 }
 
+/// XOR `T_j` into each block of `data`, from `t`; the tweak after the last block.
+fn whiten(mut t: u128, data: &mut [u8]) -> u128 {
+    for b in data.chunks_exact_mut(BLOCK) {
+        let mut x = [0u8; BLOCK];
+        x.copy_from_slice(b);
+        b.copy_from_slice(&(u128::from_le_bytes(x) ^ t).to_le_bytes());
+        t = mul_alpha(t);
+    }
+    t
+}
+
 impl Xts {
     /// `key` = Key1 ‖ Key2: 32 bytes (XTS-AES-128) or 64 bytes (XTS-AES-256), as IEEE 1619 §5.1 lays it
     /// out. `Error::Length` for any other size.
@@ -62,7 +76,7 @@ impl Xts {
             return Err(Error::Length);
         }
         let h = key.len() / 2;
-        Ok(Xts { data: Aes::new(&key[..h])?, tweak: Aes::new(&key[h..])? })
+        Self::from_halves(&key[..h], &key[h..])
     }
 
     /// From the two halves (each 16 or 32 bytes, the same size).
@@ -70,7 +84,7 @@ impl Xts {
         if key1.len() != key2.len() || (key1.len() != 16 && key1.len() != 32) {
             return Err(Error::Length);
         }
-        Ok(Xts { data: Aes::new(key1)?, tweak: Aes::new(key2)? })
+        Ok(Xts { data: Aes::new(key1)?, tweak: Aes::new(key2)?, hw: HwKeys::new(key1) })
     }
 
     /// `T_skip` for data unit `tweak`: AES-enc(Key2, tweak) then `skip` multiplications by α.
@@ -85,9 +99,22 @@ impl Xts {
         x
     }
 
-    /// Whole blocks (`data.len() % 16 == 0`) from tweak `*t`, four per bitsliced pass; `*t` advances past
-    /// them.
+    /// Does this key run on the processor's AES instructions?
+    pub fn hardware(&self) -> bool {
+        self.hw.is_some()
+    }
+
+    /// Whole blocks (`data.len() % 16 == 0`) from tweak `*t`, by the AES instructions or four per bitsliced pass; `*t`
+    /// advances past them.
     fn bulk(&self, t: &mut u128, data: &mut [u8], decrypt: bool) {
+        if let Some(hw) = &self.hw {
+            // C = E(P ^ T) ^ T: the tweaks are cheap to run through twice, so none is stored.
+            let first = *t;
+            whiten(first, data);
+            hw.blocks(data, decrypt);
+            *t = whiten(first, data);
+            return;
+        }
         let mut blocks = [[0u8; BLOCK]; 4];
         let mut ts = [[0u8; BLOCK]; 4];
         for chunk in data.chunks_mut(4 * BLOCK) {
@@ -232,6 +259,35 @@ pub fn unit_tweak(unit: u64) -> [u8; 16] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// DISKCIPHER: the AES instructions and the bitsliced cipher give the same bytes, both ways, for every key size and
+    /// for lengths that are not whole groups of eight blocks. On a processor without them there is nothing to compare.
+    #[test]
+    fn instructions_match_software() {
+        let bytes = |n: usize, k: usize| -> std::vec::Vec<u8> { (0..n).map(|i| (i.wrapping_mul(k) ^ (i >> 7)) as u8).collect() };
+        for klen in [32usize, 64] {
+            let key = bytes(klen, 73);
+            crate::aes_hw::disable();
+            let soft = Xts::new(&key).unwrap();
+            if !crate::aes_hw::enable(|f| f()) {
+                std::eprintln!("no AES instructions here: not compared");
+                return;
+            }
+            let hard = Xts::new(&key).unwrap();
+            crate::aes_hw::disable();
+            assert!(hard.hardware() && !soft.hardware());
+            for len in [16usize, 17, 112, 128, 144, 512, 527, 4096, 4096 + 16, 9000] {
+                let plain = bytes(len, 31);
+                let (mut a, mut b) = (plain.clone(), plain.clone());
+                soft.encrypt_unit(7, &mut a).unwrap();
+                hard.encrypt_unit(7, &mut b).unwrap();
+                assert_eq!(a, b, "encrypt {klen} {len}");
+                hard.decrypt_unit(7, &mut a).unwrap();
+                soft.decrypt_unit(7, &mut b).unwrap();
+                assert_eq!((&a, &b), (&plain, &plain), "decrypt {klen} {len}");
+            }
+        }
+    }
 
     #[test]
     fn alpha_matches_the_bytewise_definition() {

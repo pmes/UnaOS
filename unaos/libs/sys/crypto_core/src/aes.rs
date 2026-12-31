@@ -347,6 +347,42 @@ pub fn sbox(x: u8) -> u8 {
 
 const RCON: [u8; 10] = [0x01, 0x02, 0x04, 0x08, 0x10, 0x20, 0x40, 0x80, 0x1b, 0x36];
 
+/// The key schedule (FIPS 197 §5.2) as round keys, and the number of rounds: `rounds + 1` keys are filled. The caller
+/// wipes them.
+pub(crate) fn expand(key: &[u8]) -> Result<([[u8; BLOCK]; 15], usize), Error> {
+    let nk = match key.len() {
+        16 => 4,
+        24 => 6,
+        32 => 8,
+        _ => return Err(Error::Length),
+    };
+    let rounds = nk + 6;
+    let total = 4 * (rounds + 1);
+    let mut w = [[0u8; 4]; 60];
+    for i in 0..nk {
+        w[i].copy_from_slice(&key[4 * i..4 * i + 4]);
+    }
+    for i in nk..total {
+        let mut t = w[i - 1];
+        if i % nk == 0 {
+            t = [t[1], t[2], t[3], t[0]];
+            t = sub_word(t);
+            t[0] ^= RCON[i / nk - 1];
+        } else if nk > 6 && i % nk == 4 {
+            t = sub_word(t);
+        }
+        for b in 0..4 {
+            w[i][b] = w[i - nk][b] ^ t[b];
+        }
+    }
+    let mut keys = [[0u8; BLOCK]; 15];
+    for (i, x) in w.iter_mut().enumerate() {
+        keys[i / 4][4 * (i % 4)..4 * (i % 4) + 4].copy_from_slice(x);
+        x.zeroize();
+    }
+    Ok((keys, rounds))
+}
+
 /// An expanded AES key (AES-128: 10 rounds, AES-192: 12, AES-256: 14), round keys stored bitsliced and
 /// replicated across the four lanes. Zeroized on drop.
 #[derive(Clone)]
@@ -358,43 +394,11 @@ pub struct Aes {
 impl Aes {
     /// Expand a 16-, 24- or 32-byte key (FIPS 197 §5.2). `Error::Length` for any other size.
     pub fn new(key: &[u8]) -> Result<Self, Error> {
-        let nk = match key.len() {
-            16 => 4,
-            24 => 6,
-            32 => 8,
-            _ => return Err(Error::Length),
-        };
-        let rounds = nk + 6;
-        let total = 4 * (rounds + 1);
-        let mut w = [[0u8; 4]; 60];
-        for i in 0..nk {
-            w[i].copy_from_slice(&key[4 * i..4 * i + 4]);
-        }
-        for i in nk..total {
-            let mut t = w[i - 1];
-            if i % nk == 0 {
-                t = [t[1], t[2], t[3], t[0]];
-                t = sub_word(t);
-                t[0] ^= RCON[i / nk - 1];
-            } else if nk > 6 && i % nk == 4 {
-                t = sub_word(t);
-            }
-            for b in 0..4 {
-                w[i][b] = w[i - nk][b] ^ t[b];
-            }
-        }
+        let (mut keys, rounds) = expand(key)?;
         let mut rk = [[0u64; 8]; 15];
-        for r in 0..=rounds {
-            let mut b = [0u8; 16];
-            for c in 0..4 {
-                b[4 * c..4 * c + 4].copy_from_slice(&w[4 * r + c]);
-            }
-            let blocks = [b, b, b, b];
-            rk[r] = pack(&blocks);
+        for (planes, b) in rk.iter_mut().zip(keys.iter_mut()).take(rounds + 1) {
+            *planes = pack(&[*b, *b, *b, *b]);
             b.zeroize();
-        }
-        for x in w.iter_mut() {
-            x.zeroize();
         }
         Ok(Aes { rk, rounds })
     }

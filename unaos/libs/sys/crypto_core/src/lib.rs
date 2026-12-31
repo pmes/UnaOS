@@ -73,6 +73,7 @@ pub mod chacha20;
 pub mod poly1305;
 pub mod chacha20poly1305;
 pub mod aes;
+pub mod aes_hw; // DISKCIPHER: AES-NI / ARMv8 AES under `xts`, off until `enable`
 pub mod gcm;
 pub mod xts; // XTS (rmbp-ledger B689): IEEE 1619 XTS-AES over `aes::Aes` — the UnaFS volume cipher
 pub mod prf80211; // WPA2CRYPTO (rmbp-ledger B882): the IEEE 802.11 PRF-n over HMAC-SHA-1
