@@ -37,6 +37,7 @@ fn program(b: &[u8], window: u64) -> Result<String, String> {
     let mut segs = [elf_core::Seg::default(); elf_core::MAX_SEGS];
     let (n, stack) = elf_core::read_phdrs(b, &mut segs).ok_or("not an ELF64 program with at most 8 segments")?;
     let lo = segs[..n].iter().map(|s| s.vaddr).min().ok_or("no PT_LOAD segments")?;
+    reloc::place(b, window).map_err(why)?; // all that the loaders ask
     let count = reloc::relocate(b, 0, &mut |_, _| true).map_err(why)?;
     let ro = reloc::relro(b).map_err(why)?;
     match rd(b, 16, 2) {

@@ -10,8 +10,9 @@
 //! A native program that is not linked at its run address is an `ET_DYN` linked at 0 (a static PIE). The loader
 //! picks its base and, for every entry of its `DT_RELA` table, writes `base + r_addend` at `base + r_offset`:
 //! `R_X86_64_RELATIVE` and `R_AARCH64_RELATIVE`, the only kinds a program without imports carries. Anything else
-//! (another kind, another table, a library, a constructor list nothing would run) is refused by name, and so is
-//! an entry that would write outside a writable segment. `PT_GNU_RELRO` is returned as a range the loader maps
+//! (another kind, another table, a shared library, an interpreter) is refused by name, and so is an entry that would
+//! write outside a writable segment. What the program's own start code does is left to it: the constructor and
+//! destructor lists (`DT_INIT_ARRAY` and its kin, whose entries are relocated like any other word) and `PT_TLS`. `PT_GNU_RELRO` is returned as a range the loader maps
 //! read-only, from the page it begins in; its end must be a page's end, as every linker makes it.
 
 use crate::{Range, PAGE, PF_W, PT_LOAD};
@@ -26,6 +27,7 @@ pub const R_X86_64_RELATIVE: u64 = 8;
 pub const R_AARCH64_RELATIVE: u64 = 1027;
 
 const PT_DYNAMIC: u64 = 2;
+const PT_INTERP: u64 = 3;
 const PT_GNU_RELRO: u64 = 0x6474_E552;
 
 /// Why a program's relocations were refused.
@@ -34,6 +36,8 @@ pub enum RelocErr {
     Type,
     Malformed,
     Machine,
+    /// It names an interpreter: a dynamic linker is to load it, and there is none.
+    Interp,
     /// A dynamic entry the loader does not serve (its tag).
     Tag(u64),
     /// A relocation the loader does not apply (its `r_info`: the kind, and the symbol above bit 32).
@@ -51,6 +55,7 @@ impl RelocErr {
             RelocErr::Type => "not ET_EXEC or ET_DYN",
             RelocErr::Malformed => "NATIVEPIE: the relocation table is malformed",
             RelocErr::Machine => "NATIVEPIE: not this machine's program",
+            RelocErr::Interp => "NATIVEPIE: the program asks for an interpreter",
             RelocErr::Tag(_) => "NATIVEPIE: the program asks for dynamic linking the loader does not do",
             RelocErr::Kind(_) => "NATIVEPIE: a relocation kind the loader does not apply",
             RelocErr::Target(_) => "NATIVEPIE: a relocation outside the writable segments",
@@ -109,6 +114,9 @@ pub fn relro(b: &[u8]) -> Result<Range, RelocErr> {
 /// A fixed program (`ET_EXEC`) runs where it is linked; a position-independent one is put at `window`, and all of its
 /// relocations are checked here, before the loader maps a page.
 pub fn place(b: &[u8], window: u64) -> Result<(u64, Range), RelocErr> {
+    if phdrs(b, PT_INTERP).next().is_some() {
+        return Err(RelocErr::Interp);
+    }
     match rd(b, 16, 2)? as u16 {
         ET_EXEC => Ok((0, Range::EMPTY)),
         ET_DYN => {
@@ -141,8 +149,8 @@ pub fn relocate(b: &[u8], base: u64, put: &mut dyn FnMut(u64, u64) -> bool) -> R
             7 => at = v,
             8 => size = v,
             9 => ent = v,
-            // NEEDED, PLTRELSZ, REL, TEXTREL, JMPREL, INIT_ARRAY, PREINIT_ARRAY, RELR; INIT
-            t @ (1 | 2 | 12 | 17 | 22 | 23 | 25 | 32 | 36) => return Err(RelocErr::Tag(t)),
+            // NEEDED, PLTRELSZ, REL, TEXTREL, JMPREL, RELR
+            t @ (1 | 2 | 17 | 22 | 23 | 36) => return Err(RelocErr::Tag(t)),
             _ => {}
         }
     }
@@ -268,7 +276,7 @@ mod tests {
 
     #[test]
     fn dynamic_linking_and_bad_tables_are_refused() {
-        for t in [1, 2, 12, 17, 22, 23, 25, 32, 36] {
+        for t in [1, 2, 17, 22, 23, 36] {
             assert_eq!(run(&pie(EM_X86_64, &[(t, 1), (0, 0)], &[], (0, 0))).0, Err(RelocErr::Tag(t)));
         }
         let bad = |d: &[(u64, u64)]| run(&pie(EM_X86_64, d, &[], (0, 0))).0;
@@ -281,6 +289,22 @@ mod tests {
         cut.truncate(0x410);
         assert_eq!(run(&cut).0, Err(RelocErr::Malformed));
         assert_eq!(run(&[]).0, Err(RelocErr::Malformed));
+    }
+
+    #[test]
+    fn what_the_start_code_does_is_accepted_and_an_interpreter_is_not() {
+        // INIT, FINI, INIT_ARRAY, FINI_ARRAY, their sizes, PREINIT_ARRAY and its size, beside a list whose entry is relocated
+        let mut d = std::vec![(12, 0x10), (13, 0x20), (25, 0x2000), (26, 0x2008), (27, 8), (28, 8), (32, 0x2010), (33, 8)];
+        d.extend(table(1));
+        let mut b = pie(EM_X86_64, &d, &[[0x2000, 8, 0x30]], (0x2000, 0x1000));
+        assert_eq!(run(&b), (Ok(1), std::vec![(0x2000, 0x1_0000_0030)]));
+        let last = 64 + 3 * 56; // the PT_GNU_RELRO header, made another type
+        b[last..last + 4].copy_from_slice(&7u32.to_le_bytes()); // PT_TLS
+        assert_eq!(place(&b, 0x20_0000), Ok((0x20_0000, Range::EMPTY)));
+        b[last..last + 4].copy_from_slice(&3u32.to_le_bytes()); // PT_INTERP
+        assert_eq!(place(&b, 0x20_0000), Err(RelocErr::Interp));
+        b[16] = 2;
+        assert_eq!(place(&b, 0x20_0000), Err(RelocErr::Interp));
     }
 
     #[test]
