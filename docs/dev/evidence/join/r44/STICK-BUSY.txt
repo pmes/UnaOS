@@ -100,3 +100,8 @@ The picture in the tree: docs/dev/evidence/join/r44/road/m2-cut-1-refused.png
 THE CUT LEG WENT ON: the stick started again after the cut (serial-road-m2-cut-again.txt) paused too, at 09:11:38,
 9 s after its desktop was built. That boot signs in, it makes no account; its install ended and its disk starts alone.
 COUNT NOW: 5 of 7 boots from the stick with an install typed. The boot of `later stick` (no install) did not pause.
+
+THE BLANK CUT LEG (kernel 2499fd2ef, the lane of 09d974936): both its boots from the stick paused, each time the log's flush:
+  serial-road-m2-cut-blank-1.txt      09:16:27, 4 s after `install ssd --dry-run` was typed; writes open again 09:16:38; no dialog
+  serial-road-m2-cut-blank-again.txt  09:19:33, 10 s after the install had ended; the capture ends without "open again"
+COUNT NOW: 7 of 9 boots from the stick with an install typed.
