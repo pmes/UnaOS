@@ -44,6 +44,7 @@ fn boot(mib: u64) {
     arch::memory::KPML4.set((k.as_ptr() as u64 + 4095) & !4095).unwrap();
     arch::memory::POOL.set((a, a + mib * MB)).unwrap();
     frames::init();
+    assert!(fd::out_room());
 }
 
 /// The other tasks of the core run: who was asked to end is gone, time passes, the sweep runs.
@@ -55,6 +56,8 @@ pub fn others() {
     }
 }
 
+/// What the terminal got.
+fn said() -> String { let mut b = vec![0; 4096]; let n = fd::out_take(&mut b); b.truncate(n); String::from_utf8(b).unwrap() }
 fn used() -> u64 { vm::POOL_PAGES_USED.load(Relaxed) }
 fn ended() -> u64 { oom::ENDED.load(Relaxed) }
 fn asked(i: &Arc<ProcInfo>) -> bool { i.kill.is_requested() }
@@ -130,6 +133,7 @@ tests! {
     f01_a_line_without_an_end_is_cut {
         for byte in [b'x', 0xffu8] {
             let (mut pend, mut shown, mut most) = (String::new(), 0usize, 0usize);
+            assert!(fd::out_room());
             for _ in 0..2048 {
                 fd::out_push(&[byte; 4096]);
                 lines::drain_out(&mut pend, &mut |s| shown += s.chars().count(), false);
@@ -139,6 +143,24 @@ tests! {
             assert_eq!(shown, 8 << 20, "byte {byte:#x}: characters shown");
             assert!(most <= 64 << 10, "byte {byte:#x}: the kernel held {most} bytes for one line");
         }
+    }
+
+    /// What is kept of the terminal's text is bounded, the newest of it, and characters are not cut in two.
+    f01_the_terminal_keeps_whole_characters {
+        assert!(fd::out_room());
+        let (mut pend, mut got) = (String::new(), String::new());
+        for k in 0..5_000 {
+            fd::out_push(format!("é{k}€\r\n").as_bytes());
+            if k % 700 == 0 { lines::drain_out(&mut pend, &mut |s| { got.push_str(s); got.push('|') }, false) }
+        }
+        lines::drain_out(&mut pend, &mut |s| { got.push_str(s); got.push('|') }, true);
+        assert_eq!(got, (0..5_000).map(|k| format!("é{k}€|")).collect::<String>());
+        let before = heap_out();
+        (0..100).for_each(|_| fd::out_push(&[b'y'; 100_000]));
+        fd::out_push(b"last");
+        assert_eq!(heap_out(), before);
+        lines::drain_out(&mut pend, &mut |s| got = s.into(), true);
+        assert!(got.ends_with("yylast"));
     }
 
     /// Finding 2: the child that gets a dead child's top table is itself, not the dead one.
@@ -373,7 +395,7 @@ tests! {
         let r = touch(&big, at);
         DRY.store(false, Relaxed);
         assert!(!r && asked(&big));
-        let said = String::from_utf8(fd::out_take()).unwrap();
+        let said = said();
         assert!(said.contains("big was stopped: the memory for programs is full. It held "), "{said:?}");
     }
 

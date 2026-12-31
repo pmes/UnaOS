@@ -140,19 +140,49 @@ pub fn stdin_take_line(max: usize) -> Vec<u8> {
     })
 }
 
+/// The most of it that is kept: past that the older half goes.
+const OUT_MOST: usize = 256 * 1024;
+
+/// Its room, taken once, before a program starts: [`out_push`] asks the heap for nothing (SR10931, and SR10930's finding 16). `false` =
+/// there is none, and the program does not start.
+pub fn out_room() -> bool {
+    x86_64::instructions::interrupts::without_interrupts(|| {
+        let mut o = OUT.lock();
+        let n = o.len();
+        o.try_reserve_exact(OUT_MOST - n).is_ok()
+    })
+}
+
 pub fn out_push(bytes: &[u8]) {
     x86_64::instructions::interrupts::without_interrupts(|| {
         let mut o = OUT.lock();
-        o.extend_from_slice(bytes);
-        let n = o.len();
-        if n > 256 * 1024 {
-            o.drain(..n - 128 * 1024);
+        let most = OUT_MOST.min(o.capacity());
+        let bytes = &bytes[bytes.len().saturating_sub(most / 2)..];
+        if o.len() + bytes.len() > most {
+            let old = o.len() - o.len().min(most / 2);
+            o.drain(..old);
         }
+        o.extend_from_slice(bytes);
     });
 }
 
-pub fn out_take() -> Vec<u8> {
-    x86_64::instructions::interrupts::without_interrupts(|| core::mem::take(&mut *OUT.lock()))
+/// The oldest of it into `to`, whole characters: how many bytes.
+pub fn out_take(to: &mut [u8]) -> usize {
+    x86_64::instructions::interrupts::without_interrupts(|| {
+        let mut o = OUT.lock();
+        let mut n = o.len().min(to.len());
+        let cut = n;
+        while n < o.len() && o[n] & 0xC0 == 0x80 && n + 3 > cut && n > 1 {
+            n -= 1;
+        }
+        to[..n].copy_from_slice(&o[..n]);
+        o.drain(..n);
+        n
+    })
+}
+
+pub fn out_clear() {
+    x86_64::instructions::interrupts::without_interrupts(|| OUT.lock().clear());
 }
 
 /// Lock that never spins against a PREEMPTED holder on this core (IF can be open after a `yield_now` inside a syscall): on contention,

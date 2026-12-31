@@ -9,18 +9,38 @@
 use super::fd;
 use alloc::string::String;
 
+/// A line that does not end is shown in pieces of this many bytes (SR10931): what the kernel keeps of one is bounded, as a terminal's is.
+const LINE: usize = 4096;
+
+/// Give `out` every line that is complete, and the one that is not with `flush`. `pend` keeps the rest: less than [`LINE`].
 pub fn drain_out(pend: &mut String, out: &mut dyn FnMut(&str), flush: bool) {
-    let b = fd::out_take();
-    if !b.is_empty() {
-        pend.push_str(&String::from_utf8_lossy(&b));
+    if pend.try_reserve(LINE + 4 - pend.len().min(LINE)).is_err() {
+        return; // it stays in `fd::OUT`, which is bounded, for the next time
     }
-    while let Some(i) = pend.find('\n') {
-        let line: String = String::from(pend[..i].trim_end_matches('\r'));
-        out(&line);
-        pend.drain(..=i);
+    let mut b = [0u8; 1024];
+    loop {
+        let n = fd::out_take(&mut b);
+        for part in b[..n].utf8_chunks() {
+            let bad = (!part.invalid().is_empty()).then_some(char::REPLACEMENT_CHARACTER);
+            for c in part.valid().chars().chain(bad) {
+                if c == '\n' {
+                    out(pend.trim_end_matches('\r'));
+                    pend.clear();
+                    continue;
+                }
+                if pend.len() >= LINE {
+                    out(pend);
+                    pend.clear();
+                }
+                pend.push(c);
+            }
+        }
+        if n == 0 {
+            break;
+        }
     }
     if flush && !pend.is_empty() {
-        let l = core::mem::take(pend);
-        out(&l);
+        out(pend);
+        pend.clear();
     }
 }

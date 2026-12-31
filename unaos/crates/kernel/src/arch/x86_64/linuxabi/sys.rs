@@ -460,7 +460,9 @@ fn console_out(v: &[u8]) -> usize {
         while end < v.len() && v[end] & 0xC0 == 0x80 && end > at + 4092 {
             end -= 1;
         }
-        serial_print!("{}", String::from_utf8_lossy(&v[at..end]));
+        for part in v[at..end].utf8_chunks() { // SR10931: no copy of it on the heap
+            serial_print!("{}{}", part.valid(), if part.invalid().is_empty() { "" } else { "\u{FFFD}" });
+        }
         fd::out_push(&v[at..end]);
         at = end;
     }

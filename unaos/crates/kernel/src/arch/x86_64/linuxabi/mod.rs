@@ -444,6 +444,7 @@ fn pump_keys(edit: &mut String, pend: &mut String, out: &mut dyn FnMut(&str)) ->
                     } else {
                         pend.push_str(edit);
                         fd::stdin_push(core::mem::take(edit).as_bytes());
+                        drain_out(pend, out, false); // its bound (SR10931)
                     }
                 }
                 b'\n' | b'\r' => {
@@ -476,7 +477,7 @@ fn run_inner(path: &str, argv: &[&str], deadline_ms: u64, interactive: bool, out
         return Err(String::from(CLOSED));
     }
     // PATHAUTH3 R1a (SR10269): captured here, once; every door of the session's processes acts as it
-    let Some(mut asp) = AddrSpace::new() else { return Err(String::from("not enough memory to start a program (-ENOMEM)")) };
+    let Some(mut asp) = fd::out_room().then(AddrSpace::new).flatten() else { return Err(String::from("not enough memory to start a program (-ENOMEM)")) };
     asp.vm.who = principal.clone();
     // PATHAUTH3 R2.4 (SR10269): bind the image object as the captured principal before anything is built from it.
     let pin = match exec::bind(&dynfull, &principal) {
@@ -545,7 +546,7 @@ fn run_inner(path: &str, argv: &[&str], deadline_ms: u64, interactive: bool, out
     let _ = fd::stdin_eof_take();
     ENOSYS_LIST.lock().clear();
     proc::reset_session();
-    let _ = fd::out_take();
+    fd::out_clear();
     let kill = Arc::new(crate::arch::sched::KillSwitch::new());
     let pid = proc::new_pid();
     proc::ROOT_PID.store(pid, Ordering::Release);
