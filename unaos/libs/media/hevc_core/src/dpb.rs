@@ -91,6 +91,12 @@ pub struct Dpb {
     /// HEVCCONCEALFORWARD (SR754): the PicOrderCntVal of every picture [`Dpb::conceal_from`] concealed, until
     /// [`Dpb::conceal_forward`] refines it at each later picture end from that picture's motion; HEVCCONCEALFORWARDDEPTH (SR1073): with one refine count per 8x8 block, kept while it is in the DPB and some block's count < [`CONCEAL_FORWARD_DEPTH`].
     pub forward: Vec<(i32, Vec<u8>)>,
+    /// SR10875: a picture was lost, and no IDR, BLA or first CRA picture came since: a reference that is not there is a lost one, and what needs it is
+    /// lost. Without a loss it is generated (8.3.3.2, and concealed).
+    pub(crate) gap: bool,
+    /// The PicOrderCntVal of the lost pictures that would wait for output: they go out in turn with the others, as nothing, so that a good
+    /// picture before them is not held back by the gap.
+    absent: Vec<i32>,
     /// What is held beside these pictures while one is decoded: it, what it needs, the frames that wait to be taken.
     pub(crate) beside: u64,
     /// The work of the whole film (SR2080).
@@ -102,7 +108,7 @@ pub struct Dpb {
 impl Dpb {
     /// An empty DPB whose pictures `budget` holds.
     pub fn new(budget: crate::Budget) -> Dpb {
-        Dpb { pics: Vec::new(), generated: Vec::new(), concealed: Vec::new(), conceal_misfit: 0, forward: Vec::new(), beside: 0, film: FilmWork::new(&budget), meter: Meter::new(budget) }
+        Dpb { pics: Vec::new(), generated: Vec::new(), concealed: Vec::new(), conceal_misfit: 0, forward: Vec::new(), gap: false, absent: Vec::new(), beside: 0, film: FilmWork::new(&budget), meter: Meter::new(budget) }
     }
 
     pub fn len(&self) -> usize {
@@ -115,6 +121,7 @@ impl Dpb {
 
     pub fn clear(&mut self) {
         self.pics.clear();
+        self.absent.clear();
     }
 
     /// Mark every picture "unused for reference".
@@ -167,11 +174,16 @@ impl Dpb {
         let find_lt = |pics: &[DpbPic], (p, msb): (i32, bool)| {
             pics.iter().position(|d| d.is_ref() && if msb { d.pic.poc == p } else { d.pic.poc & (max_lsb - 1) == p })
         };
+        let (gap, mut needs_lost) = (self.gap, false);
         let mut keep_lt = Vec::new();
         let mut lt_curr_poc = Vec::new();
         for &e in lt_curr.iter() {
             let i = match find_lt(&self.pics, e) {
                 Some(i) => i,
+                None if gap => {
+                    needs_lost = true;
+                    continue;
+                }
                 None => self.ask_missing(sps).map(|_| self.generate_missing(e.0, true, sps, geo))?,
             };
             keep_lt.push(i);
@@ -189,6 +201,10 @@ impl Dpb {
         for &p in before.iter().chain(after.iter()) {
             keep_st.push(match find_st(&self.pics, p) {
                 Some(i) => i,
+                None if gap => {
+                    needs_lost = true;
+                    continue;
+                }
                 None => self.ask_missing(sps).map(|_| self.generate_missing(p, false, sps, geo))?,
             });
         }
@@ -203,6 +219,9 @@ impl Dpb {
             } else if !keep_st.contains(&i) {
                 d.marking = Marking::Unused;
             }
+        }
+        if needs_lost {
+            return Err(Error::Invalid("a picture that needs a lost one")); // the marking above is done: what comes next goes by it
         }
         Ok(Rps { st_curr_before: before, st_curr_after: after, lt_curr: lt_curr_poc, curr: None })
     }
@@ -238,15 +257,19 @@ impl Dpb {
     }
 
     fn over(&self, reorder: u32, latency: u32) -> bool {
-        self.waiting() as u32 > reorder || (latency != 0 && self.pics.iter().any(|p| p.output_needed && p.latency >= latency))
+        (self.waiting() + self.absent.len()) as u32 > reorder || (latency != 0 && self.pics.iter().any(|p| p.output_needed && p.latency >= latency))
     }
 
     /// C.5.2.4 "bumping": output the picture with the smallest PicOrderCntVal that waits for output (and drop it when
     /// it is no reference). False when nothing waits.
     pub fn bump(&mut self, out: &mut Out) -> bool {
-        let Some(i) = (0..self.pics.len()).filter(|&i| self.pics[i].output_needed).min_by_key(|&i| self.pics[i].pic.poc) else {
-            return false;
-        };
+        let next = (0..self.pics.len()).filter(|&i| self.pics[i].output_needed).min_by_key(|&i| self.pics[i].pic.poc);
+        let absent = (0..self.absent.len()).min_by_key(|&k| self.absent[k]);
+        if let Some(k) = absent.filter(|&k| next.is_none_or(|i| self.absent[k] < self.pics[i].pic.poc)) {
+            self.absent.swap_remove(k);
+            return true;
+        }
+        let Some(i) = next else { return false };
         out.push(&self.meter, || self.bytes(), || self.pics[i].pic.to_frame());
         self.pics[i].output_needed = false;
         if !self.pics[i].is_ref() {
@@ -271,6 +294,15 @@ impl Dpb {
                 break;
             }
         }
+    }
+
+    /// C.5.2.3 for a lost picture that was to be shown: the others go out as they would beside it.
+    pub(crate) fn store_lost(&mut self, poc: i32, reorder: u32, latency: u32, out: &mut Out) {
+        for p in self.pics.iter_mut().filter(|p| p.output_needed) {
+            p.latency += 1;
+        }
+        self.absent.push(poc); // bounded: the loop below leaves at most `reorder` of them, 16
+        while self.over(reorder, latency) && self.bump(out) {}
     }
 
     /// C.5.2.3: store the decoded current picture (marked "used for short-term reference", waiting for output when

@@ -1,0 +1,200 @@
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// Copyright (C) 2026 The Architect & Una
+//
+//! SR10875: a film with a lost picture goes on. The lost one and what needs it are not shown, everything else is, with its own samples.
+
+mod common;
+use common::{CabacEnc, InterSps, PpsCfg, SliceCfg, SpsCfg, nal, picture, pps, slice_header, sps_rbsp_ext, vps};
+use hevc_core::{Budget, Decoder, Error};
+
+/// `n` of the four 16x16 blocks of an intra picture, every luma sample `v`.
+fn intra(ty: u8, poc: u32, v: u8, n: usize) -> Vec<u8> {
+    let c = SliceCfg { nal_type: ty, slice_type: 2, poc_lsb: poc, deblocking_disabled: true, ..Default::default() };
+    let mut e = CabacEnc::new(slice_header(&c), 0, 26);
+    for k in 0..n {
+        e.split_cu(0, false);
+        e.pcm_samples_fmt(4, 8, 8, &[v as u16; 256], &[90; 64], &[90; 64], (2, 2));
+        if k + 1 < n {
+            e.terminate(0);
+        }
+    }
+    nal(ty, &e.finish().out)
+}
+
+/// `n` skipped blocks: a copy of the first reference.
+fn inter(ty: u8, poc: u32, neg: &[i32], pos: &[i32], n: usize) -> Vec<u8> {
+    let set = |s: &[i32]| s.iter().map(|&d| (d, true)).collect();
+    let c = SliceCfg { nal_type: ty, slice_type: if pos.is_empty() { 1 } else { 0 }, poc_lsb: poc, neg: set(neg), pos: set(pos), five_minus_max_num_merge_cand: 4, deblocking_disabled: true, ..Default::default() };
+    picture(&c, |mut e| {
+        for (k, inc) in [0usize, 1, 1, 2].into_iter().take(n).enumerate() {
+            e.split_cu(0, false);
+            e.cu_skip(inc, true);
+            if k + 1 < n {
+                e.terminate(0);
+            }
+        }
+        e.finish().out
+    })
+}
+
+fn sets(reorder: u32) -> Vec<u8> {
+    let cfg = SpsCfg { width: 32, height: 32, log2_ctb: 4, log2_max_tb: 4, pcm: Some((8, 8, 3, 4, true)), ..Default::default() };
+    [vps(false), nal(33, &sps_rbsp_ext(&cfg, &InterSps { max_dec_pic_buffering_minus1: 4, max_num_reorder_pics: reorder, ..Default::default() })), pps(&PpsCfg { init_qp: 26, deblocking_disabled: true, ..Default::default() })].concat()
+}
+
+fn sample(annexb: &[u8]) -> Vec<u8> {
+    hevc_core::nal::annexb_units(annexb).iter().flat_map(|u| [&(u.len() as u32).to_be_bytes()[..], u].concat()).collect()
+}
+
+fn decoder(reorder: u32) -> Decoder {
+    let mut d = Decoder::new(Budget::for_host_of(64 << 20));
+    d.decode_annexb(&sets(reorder)).unwrap();
+    d
+}
+
+/// The film, a picture a sample: what is shown (the picture's place in the film as given, its luma) and which calls failed.
+fn play(d: &mut Decoder, film: &[(i64, Vec<u8>)]) -> (Vec<(i64, u8)>, Vec<i64>) {
+    let (mut shown, mut failed) = (Vec::new(), Vec::new());
+    let mut take = |d: &mut Decoder| shown.extend(d.take_frames().iter().map(|f| (f.tag, if f.planes[0].iter().all(|&v| v == f.planes[0][0]) { f.planes[0][0] } else { 0 })));
+    for (tag, data) in film {
+        d.set_tag(*tag);
+        if d.decode_sample(&sample(data)).is_err() {
+            failed.push(*tag);
+        }
+        take(d);
+    }
+    d.flush();
+    take(d);
+    (shown, failed)
+}
+
+/// Groups of an IDR and nine pictures, each a copy of the one before it.
+fn film(groups: i64) -> Vec<(i64, Vec<u8>)> {
+    (0..groups * 10).map(|k| (k, if k % 10 == 0 { intra(19, 0, 50 + k as u8, 4) } else { inter(1, k as u32 % 10, &[-1], &[], 4) })).collect()
+}
+
+fn whole(places: impl Iterator<Item = i64>) -> Vec<(i64, u8)> {
+    places.map(|k| (k, 50 + (k / 10 * 10) as u8)).collect()
+}
+
+#[test]
+fn a_torn_picture_costs_its_run_and_no_more() {
+    let torn = |k: i64| if k % 10 == 0 { intra(19, 0, 9, 2) } else { inter(1, k as u32 % 10, &[-1], &[], 2) };
+    // (what, the torn picture, the lost ones)
+    for (what, at, lost) in [("mid-group", 13, 13..20), ("an IDR", 10, 10..20), ("the first of all", 0, 0..10), ("the last of a group", 19, 19..20), ("the last of all", 29, 29..30)] {
+        let mut f = film(3);
+        f[at as usize].1 = torn(at);
+        let mut d = decoder(0);
+        let (shown, failed) = play(&mut d, &f);
+        assert_eq!(shown, whole((0..30).filter(|k| !lost.contains(k))), "{what}");
+        assert_eq!(failed, lost.clone().collect::<Vec<_>>(), "{what}: every lost picture's call says so");
+        assert_eq!((d.lost_pictures(), d.goes_on()), (lost.count() as u64, true), "{what}");
+    }
+    // an IDR whose header cannot be read, and a sample whose lengths are wrong where one was: no picture before it stands for it
+    for bad in [nal(19, &[0x80]), vec![]] {
+        let mut f = film(3);
+        f[10].1 = bad.clone();
+        let mut d = decoder(0);
+        let shown = if bad.is_empty() {
+            let mut shown = play(&mut d, &f[..10]).0;
+            assert!(d.decode_sample(&[0, 0, 0, 9, 1]).is_err());
+            shown.extend(play(&mut d, &f[11..]).0);
+            shown
+        } else {
+            play(&mut d, &f).0
+        };
+        assert_eq!(shown, whole((0..10).chain(20..30)));
+        assert_eq!(d.lost_pictures(), 10);
+    }
+}
+
+/// Pictures decoded 0 4 2 1 3 8 6 5 7: what needs none of the lost ones is shown, and what was good before the gap is not held back by it.
+#[test]
+fn only_what_needs_a_lost_picture_is_lost() {
+    let group = |torn: i64| {
+        let n = |k| if k == torn { 2 } else { 4 };
+        vec![
+            (0, intra(19, 0, 50, n(0))),
+            (4, inter(1, 4, &[-4], &[], n(4))),
+            (2, inter(1, 2, &[-2], &[2], n(2))),
+            (1, inter(1, 1, &[-1], &[1, 3], n(1))),
+            (3, inter(1, 3, &[-1], &[1], n(3))),
+            (8, inter(1, 8, &[-4], &[], n(8))),
+            (6, inter(1, 6, &[-2], &[2], n(6))),
+            (5, inter(1, 5, &[-1], &[1, 3], n(5))),
+            (7, inter(1, 7, &[-1], &[1], n(7))),
+        ]
+    };
+    for (torn, want) in [(9, vec![0, 1, 2, 3, 4, 5, 6, 7, 8]), (1, vec![0, 2, 3, 4, 5, 6, 7, 8]), (2, vec![0, 4, 8, 6, 5, 7]), (8, vec![0, 1, 2, 3, 4]), (4, vec![0])] {
+        let mut want: Vec<i64> = want;
+        want.sort();
+        let mut d = decoder(2);
+        let (shown, _) = play(&mut d, &group(torn));
+        // 1 and 3 need 2
+        assert_eq!(shown.iter().map(|s| s.0).collect::<Vec<_>>(), want, "torn {torn}");
+        assert!(shown.iter().all(|s| s.1 == 50), "torn {torn}: {shown:?}");
+    }
+    // 4 waits for its turn; the gap behind it lets it out as the pictures of the gap would have
+    let mut d = decoder(2);
+    let mut f = group(8);
+    f.truncate(5);
+    f.extend((8..12).map(|k| (k, inter(1, k as u32, &[-1], &[], 2))));
+    for (tag, data) in &f {
+        d.set_tag(*tag);
+        let _ = d.decode_sample(&sample(data));
+    }
+    assert_eq!(d.take_frames().iter().map(|f| f.tag).collect::<Vec<_>>(), [0, 1, 2, 3, 4], "before any flush");
+}
+
+/// A CRA picture ends the gap: its leading pictures that need the lost one are lost, those that need only it are shown (the standard's RADL).
+#[test]
+fn a_cra_ends_the_gap() {
+    let film = |torn: usize| {
+        vec![
+            (0, intra(19, 0, 50, 4)),
+            (1, inter(1, 1, &[-1], &[], torn)),
+            (4, intra(21, 4, 70, 4)),
+            (2, inter(8, 2, &[-1], &[2], 4)),
+            (3, inter(6, 3, &[], &[1], 4)),
+            (5, inter(1, 5, &[-1], &[], 4)),
+        ]
+    };
+    assert_eq!(play(&mut decoder(2), &film(4)).0, [(0, 50), (1, 50), (2, 60), (3, 70), (4, 70), (5, 70)]); // 2 is the mean of 1 and 4
+    let mut d = decoder(2);
+    assert_eq!(play(&mut d, &film(2)), (vec![(0, 50), (3, 70), (4, 70), (5, 70)], vec![1, 2]));
+    assert_eq!(d.lost_pictures(), 2);
+}
+
+/// Every picture torn: nothing is shown, nothing is kept, and past the bound the film is said to be over. A good IDR behind it is still shown.
+#[test]
+fn a_film_torn_all_through_has_an_end() {
+    let mut d = decoder(0);
+    let mut held = 0;
+    for k in 0..=hevc_core::LOST_RUN {
+        assert!(d.goes_on(), "{k}");
+        let data = if k % 10 == 0 { intra(19, 0, 9, 2) } else { inter(1, k as u32 % 10, &[-1], &[], 2) };
+        assert!(d.decode_sample(&sample(&data)).is_err());
+        assert!(d.take_frames().is_empty());
+        if k == 20 {
+            held = d.held_bytes();
+        }
+    }
+    assert_eq!((d.goes_on(), d.lost_pictures()), (false, hevc_core::LOST_RUN + 1));
+    assert_eq!(d.held_bytes(), held);
+    assert_eq!(d.decode_sample(&sample(&intra(19, 0, 80, 4))), Ok(()));
+    assert_eq!((d.take_frames().len(), d.goes_on()), (1, true));
+}
+
+/// With no loss a reference that is not there is made up as before (8.3.3.2): a film may begin behind its first picture.
+#[test]
+fn a_reference_that_never_was_is_still_made_up() {
+    let mut d = decoder(0);
+    assert_eq!(d.decode_sample(&sample(&inter(1, 1, &[-1], &[], 4))), Ok::<(), Error>(()));
+    assert_eq!((d.take_generated_refs(), d.lost_pictures()), (vec![0], 0));
+    // after a loss it is not, and a seek forgets the loss
+    let _ = d.decode_sample(&sample(&inter(1, 2, &[-1], &[], 2)));
+    assert!(d.decode_sample(&sample(&inter(1, 3, &[-1], &[], 4))).is_err());
+    d.reset();
+    assert_eq!(d.decode_sample(&sample(&inter(1, 1, &[-1], &[], 4))), Ok(()));
+    assert_eq!(d.lost_pictures(), 2);
+}

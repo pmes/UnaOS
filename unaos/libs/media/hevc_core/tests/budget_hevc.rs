@@ -43,8 +43,13 @@ fn unlike_what_is_held(both: bool) -> Vec<u8> {
     let cfg = SpsCfg { width: 1024, height: 1024, log2_ctb: 5, ..Default::default() };
     let x = common::InterSps { max_dec_pic_buffering_minus1: 4, long_term_refs: true, ..Default::default() };
     let mut e = CabacEnc::new(common::idr_slice_header(false, false, false, false), 0, 26);
-    e.split_cu(0, false);
-    e.dc_cu(1);
+    for k in 0..1024 {
+        if k > 0 {
+            e.terminate(0);
+        }
+        e.split_cu(0, false);
+        e.dc_cu(1);
+    }
     let mut b = BitWriter::default();
     b.bit(1);
     b.ue(0);
@@ -750,11 +755,11 @@ fn a_slice_of_another_picture_is_not_joined() {
 }
 
 #[test]
-fn a_picture_behind_a_dropped_one_has_a_missing_reference() {
+fn a_picture_that_needs_a_dropped_one_is_lost() {
     let cfg = SpsCfg { width: 32, height: 32, log2_ctb: 4, log2_max_tb: 4, ..Default::default() };
     let sets = [vps(false), sps(&cfg), pps(&PpsCfg { init_qp: 26, deblocking_disabled: true, ..Default::default() })].concat();
     let p = common::picture(&common::p_slice(1, vec![(-1, true)]), common::skip_picture);
-    for (blocks, made, shown) in [(4, vec![], vec![0, 1]), (3, vec![0], vec![1])] {
+    for (blocks, shown) in [(4, vec![0, 1]), (3, vec![])] {
         let mut e = CabacEnc::new(common::slice_header(&common::SliceCfg { nal_type: 1, slice_type: 2, deblocking_disabled: true, ..Default::default() }), 0, 26);
         for k in 0..blocks {
             e.split_cu(0, false);
@@ -764,9 +769,9 @@ fn a_picture_behind_a_dropped_one_has_a_missing_reference() {
             }
         }
         let mut d = Decoder::new(Budget::for_host_of(64 << 20));
-        assert_eq!(d.decode_annexb(&[&sets[..], &nal(1, &e.finish().out), &p].concat()).is_ok(), made.is_empty());
+        assert_eq!(d.decode_annexb(&[&sets[..], &nal(1, &e.finish().out), &p].concat()).is_ok(), blocks == 4);
         d.flush();
         assert_eq!(d.take_frames().iter().map(|f| f.poc).collect::<Vec<_>>(), shown);
-        assert_eq!(d.take_generated_refs(), made);
+        assert!(d.take_generated_refs().is_empty(), "none is made up for a lost one");
     }
 }

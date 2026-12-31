@@ -57,6 +57,10 @@ struct CurPic {
 /// Said of a picture that ended without all its blocks and without a unit that failed.
 const HOLE: &str = "a picture without all its slices";
 
+/// The most pictures lost one after another that a film goes on over ([`Decoder::goes_on`], SR10875): 10 s at 60 a second, 25 s at 24. Counted in
+/// pictures, for this crate has no clock and a file's times may lie.
+pub const LOST_RUN: u64 = 600;
+
 impl CurPic {
     /// Every coding tree block was decoded.
     fn is_whole(&self) -> bool {
@@ -120,6 +124,17 @@ pub struct Decoder {
     chroma_420_only: bool,
     /// Why a picture was dropped at its end: the decoder's next answer.
     lost: Option<Error>,
+    /// The pictures lost since the decoder was made, and those since the last good one (SR10875).
+    lost_all: u64,
+    lost_run: u64,
+    /// The picture begun and not yet stored: its PicOrderCntVal, and whether it was to be shown.
+    begun: Option<(i32, bool)>,
+    /// The picture whose slices come now is counted lost already.
+    dropped: bool,
+    /// A picture was lost that may have been an IDR or BLA one, before its header was read: nothing held before it is a reference behind it.
+    cut: bool,
+    /// The call going on met a slice of the base layer, read or not.
+    sliced: bool,
     /// The unit under decoding was not looked into yet.
     unread: bool,
     /// The picture under decoding has all its slices, and waits for the work its end costs (SR10777).
@@ -189,6 +204,12 @@ impl Decoder {
             bump: (0, 0, 1),
             chroma_420_only: false,
             lost: None,
+            lost_all: 0,
+            lost_run: 0,
+            begun: None,
+            dropped: false,
+            cut: false,
+            sliced: false,
             unread: false,
             whole: false,
             rbsp_bytes: 0,
@@ -230,6 +251,43 @@ impl Decoder {
         self.lost.take().or(out)
     }
 
+    /// How many pictures were lost so far: refused, torn, or in need of a lost one. [`Self::reset`] does not set it back.
+    pub fn lost_pictures(&self) -> u64 {
+        self.lost_all
+    }
+
+    /// SR10875, the one rule for a film with a lost picture: it goes on. The lost one is neither shown nor referred to; every later picture whose
+    /// reference picture set needs one that is not there is lost with it, and its call answers so; the first that needs none of them is decoded
+    /// and shown, an IDR or BLA one at the latest, or a CRA one with those of its leading pictures that need none. So an error of the kinds
+    /// [`Error::Invalid`] and [`Error::Truncated`] costs pictures and not the film, and a player holds the last picture. Not so (false) when more
+    /// than [`LOST_RUN`] in a row were lost: the last error is then the film's end.
+    pub fn goes_on(&self) -> bool {
+        self.lost_run <= LOST_RUN
+    }
+
+    /// A picture is lost: the one under decoding if none is left there, or one of NAL unit type `ty` (`None`: not known) that did not begin.
+    fn lose(&mut self, ty: Option<u8>) {
+        self.lost_all += 1;
+        self.lost_run += 1;
+        self.dropped = true;
+        self.dpb.gap = true;
+        match if self.cur.is_none() { self.begun.take() } else { None } {
+            Some((poc, true)) => self.dpb.store_lost(poc, self.bump.0, self.bump.1, &mut self.out),
+            Some(_) => {}
+            None => self.cut |= ty.is_none_or(|t| (16..=20).contains(&t)),
+        }
+    }
+
+    /// A unit of the call that is not looked into any more: the picture it begins is lost.
+    fn pass_over(&mut self, u: &[u8]) {
+        if let Some((ty, first)) = slice_of(u) {
+            self.sliced = true;
+            if first {
+                self.lose(Some(ty));
+            }
+        }
+    }
+
     fn settle(&self) {
         self.dpb.meter.release_to(self.held_bytes());
     }
@@ -254,6 +312,7 @@ impl Decoder {
         self.skip_rasl = false;
         self.prev_tid0_poc = 0;
         self.lost = None;
+        (self.lost_run, self.begun, self.dropped, self.cut, self.dpb.gap) = (0, None, false, false, false);
         self.settle();
     }
 
@@ -284,10 +343,18 @@ impl Decoder {
         self.dpb.meter.begin(self.held_bytes())?;
         let units = nal::annexb_units(data);
         let mut lost = None;
+        self.sliced = false;
         for (i, u) in units.iter().enumerate() {
             let r = self.nal(u);
-            if r.is_err() && i + 1 < units.len() && !self.whole && self.cur.as_ref().is_some_and(|c| !c.is_whole()) {
-                self.cur = None;
+            if r.is_err() {
+                if i + 1 < units.len() && !self.whole && self.cur.as_ref().is_some_and(|c| !c.is_whole()) {
+                    self.cur = None;
+                    self.lose(None);
+                }
+                units[i + 1..].iter().for_each(|u| self.pass_over(u));
+                if !self.sliced {
+                    self.lose(None); // whatever these units were, none can be read as a picture's
+                }
             }
             self.settle();
             let l = self.take_lost();
@@ -304,12 +371,17 @@ impl Decoder {
     /// Decode one length-prefixed sample (one access unit, ISO/IEC 14496-15) and finish its picture.
     pub fn decode_sample(&mut self, data: &[u8]) -> Result<()> {
         self.dpb.meter.begin(self.held_bytes())?;
-        self.dpb.meter.prepay(data.len(), limits::PREFIX)?;
-        nal::each_length_prefixed(data, self.nal_length_size, |_| {})?; // every length is right before the first unit is decoded
+        // every length is right before the first unit is decoded
+        let asked = self.dpb.meter.prepay(data.len(), limits::PREFIX).map_err(Error::from);
+        if let Err(e) = asked.and_then(|()| Ok(nal::each_length_prefixed(data, self.nal_length_size, |_| {})?)) {
+            self.lose(None);
+            return Err(e);
+        }
+        self.sliced = false;
         let (mut first_err, mut over) = (None, false);
         nal::each_length_prefixed(data, self.nal_length_size, |u| {
             if over {
-                return;
+                return self.pass_over(u);
             }
             if let Err(e) = self.unit(u) {
                 // a unit past the work, or that the caller stopped, is the last one looked at
@@ -321,6 +393,9 @@ impl Decoder {
                 }
             }
         })?;
+        if first_err.is_some() && !self.sliced {
+            self.lose(None);
+        }
         self.end_access_unit();
         let lost = self.take_lost(); // told now or not at all: it is not the next sample's (SR10761)
         first(first_err, lost)
@@ -329,6 +404,7 @@ impl Decoder {
     /// The current access unit is complete: finish its picture.
     pub fn end_access_unit(&mut self) {
         self.finish_picture();
+        self.dropped = false;
         self.settle();
     }
 
@@ -340,6 +416,7 @@ impl Decoder {
         if core::mem::take(&mut self.whole) {
             self.cur = None;
             self.lost = Some(Error::Refused(Refused::Work));
+            self.lose(None);
         }
         self.bump_all();
         self.settle();
@@ -426,6 +503,16 @@ impl Decoder {
         }
         if !self.whole {
             self.tear(&r);
+        }
+        if let Some((ty, first)) = slice_of(data) {
+            self.sliced = true;
+            if r.is_err() && (first || (self.cur.is_none() && !self.dropped)) {
+                self.lose(Some(ty));
+            } else if first {
+                self.dropped = false;
+            }
+        } else if data.first().is_some_and(|b| b >> 1 & 63 == AUD_NUT) {
+            self.dropped = false;
         }
         r
     }
@@ -647,6 +734,13 @@ impl Decoder {
         let o = sps.highest_ordering();
         let latency = if o.max_latency_increase_plus1 != 0 { o.max_num_reorder_pics.saturating_add(o.max_latency_increase_plus1 - 1) } else { 0 };
         self.bump = (o.max_num_reorder_pics.min(MAX_DPB), latency, o.max_dec_pic_buffering_minus1.min(MAX_DPB) + 1);
+        self.begun = Some((poc, pic.output));
+        let anew = nal.is_irap() && self.skip_rasl;
+        if core::mem::take(&mut self.cut) && !anew {
+            self.bump_all();
+            self.dpb.clear();
+        }
+        self.dpb.gap &= !anew; // nothing before it is needed from here on
         // 7.4.2.4.2: another SPS may be activated only where the DPB is emptied. A stream that changes its size, format or depth
         // elsewhere refers to pictures that cannot stand for its own: they are shown, and none is kept (SR2080).
         if self.dpb.pics.iter().any(|d| !d.pic.same_shape(&pic)) {
@@ -737,12 +831,13 @@ impl Decoder {
 
     /// The picture under decoding has its last slice: it is filtered and stored. One rule for every road here: a picture that has not all its blocks is
     /// dropped and counted lost, whatever the cause (a slice that never came, an address that skips some, a parameter set among its slices): it would be
-    /// shown, and referred to, with a hole. What refers to it gets what a missing reference gets. One that has them all is kept, whatever came between
+    /// shown, and referred to, with a hole. What needs it is lost too (SR10875). One that has them all is kept, whatever came between
     /// its slices (SR10871, SR10872).
     fn finish_picture(&mut self) {
         if let Some(c) = self.cur.take_if(|c| !c.is_whole()) {
             self.whole = false;
             self.lost = Some(c.torn.unwrap_or(Error::Invalid(HOLE)));
+            self.lose(None);
             return;
         }
         if self.whole && self.cur.is_some() && self.dpb.meter.prepay(0, 0) == Err(Refused::Work) {
@@ -752,6 +847,7 @@ impl Decoder {
         let Some(mut cur) = self.cur.take() else { return };
         if let Err(e) = self.filter(&mut cur) {
             self.lost = Some(e);
+            self.lose(None);
             return;
         }
         // HEVCCONF (SR321): D.3.19 over the filtered, uncropped sample arrays.
@@ -760,12 +856,21 @@ impl Decoder {
         }
         // C.5.2.3: every picture is stored (a reference even when not output), then bumped as the DPB requires.
         let (reorder, latency, _) = self.bump;
+        (self.begun, self.lost_run) = (None, 0);
         self.dpb.store(cur.pic, reorder, latency, &mut self.out); self.dpb.conceal_forward();
     }
 
     /// C.5.2.4 "bumping" until nothing waits for output.
     fn bump_all(&mut self) {
         self.dpb.bump_all(&mut self.out);
+    }
+}
+
+/// The type of a slice of the base layer, and whether it is the first of its picture.
+fn slice_of(data: &[u8]) -> Option<(u8, bool)> {
+    match nal::parse_header(data) {
+        Ok(NalHeader { nal_type: t @ (0..=9 | 16..=21), layer_id: 0, .. }) => Some((t, data.get(2).is_some_and(|b| b & 0x80 != 0))),
+        _ => None,
     }
 }
 

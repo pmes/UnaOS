@@ -110,7 +110,7 @@ pub mod slice;
 pub mod tables;
 pub mod transform;
 
-pub use decoder::Decoder;
+pub use decoder::{Decoder, LOST_RUN};
 pub use h264_core::budget::{self, Budget, Refused};
 pub use h264_core::{ChromaFormat, Frame};
 pub use limits::picture_work;

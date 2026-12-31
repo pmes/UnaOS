@@ -2076,10 +2076,10 @@ fn wp_offset_range_10bit_high_precision() {
 
 /// SR1043: a refused slice is a lost slice. IDR0 (the gradient), P1 (the gradient moved by (8, 4), a unit table), P2
 /// (luma_offset_l0 128 at 8 bits: refused by name before its picture starts), P3 (skip-only, references POC 2 alone):
-/// POC 2 is generated and concealed from POC 1 through the existing lost-picture road, and every output frame equals
-/// the same stream with P2 dropped.
+/// P3 is lost with it (SR10875). In the same stream without P2 nobody knows of a loss: POC 2 is generated and concealed
+/// from POC 1.
 #[test]
-fn wp_offset_refused_slice_conceals_as_lost() {
+fn wp_offset_refused_slice_loses_its_picture_and_what_needs_it() {
     let i0 = gradient();
     let unit = Some((6, vec![None]));
     let head = {
@@ -2090,12 +2090,16 @@ fn wp_offset_refused_slice_conceals_as_lost() {
     };
     let bad = picture(&SliceCfg { weights: Some((6, vec![Some((0, 128))])), ..p_slice(2, vec![(-1, true)]) }, skip_picture);
     let p3 = picture(&SliceCfg { weights: unit, ..p_slice(3, vec![(-1, true)]) }, skip_picture);
-    let mut runs = Vec::new();
     for with_bad in [true, false] {
         let mut d = Decoder::new(hevc_core::Budget::for_host_of(64 << 20));
         d.decode_annexb(&head).expect("the head, the IDR and P1 decode");
         if with_bad {
             assert_eq!(d.decode_annexb(&bad), Err(LUMA_OFF), "P2's out-of-range luma_offset refuses the slice");
+            assert!(d.decode_annexb(&p3).is_err());
+            d.flush();
+            assert!(d.take_generated_refs().is_empty());
+            assert_eq!(d.take_frames().iter().map(|f| f.poc).collect::<Vec<_>>(), vec![0, 1]);
+            continue;
         }
         d.decode_annexb(&p3).expect("decode past the refused picture");
         d.flush();
@@ -2104,9 +2108,7 @@ fn wp_offset_refused_slice_conceals_as_lost() {
         let f = d.take_frames();
         assert_eq!(f.iter().map(|f| f.poc).collect::<Vec<_>>(), vec![0, 1, 3], "with P2 {with_bad}");
         assert_frame(by_poc(&f, 3), &shifted(&shifted(&i0, 8, 4), 8, 4), "P from the picture concealed from POC 1, advanced by its motion");
-        runs.push(f.iter().map(|f| f.planes.clone()).collect::<Vec<_>>());
     }
-    assert_eq!(runs[0], runs[1], "the refused slice decodes as the lost one");
 }
 
 // ---- HEVCCONCEALWEIGHTEDDISTANCE (LEDGER SR1056): the source weights scaled by the POC distance ratio (named tail block) ----
