@@ -1,0 +1,24 @@
+tests/time_faults.rs at e565e58a3's code: cargo test --offline -j 4 -p unafs --test time_faults -- --test-threads=1
+test a01_an_attribute_moves_the_mtime_of_an_output_past_a_later_edit ... FAILED
+test a02_touch_of_a_file_without_room_goes_back ... FAILED
+test a03_an_older_build_drops_ns_of_a_source_it_only_renamed ... FAILED
+test a04_the_fallback_looks_at_the_wrong_file ... FAILED
+test a05_a_fresh_volume_without_a_clock_has_no_order ... FAILED
+test a06_each_mount_gives_two_more_roundings ... FAILED
+test a07_three_saves_without_room_in_one_second ... ok
+test a08_a_contended_clock_brings_a_corrected_date_back ... FAILED
+test a09_one_wild_reading_of_an_unsure_clock_is_kept_for_ever ... FAILED
+test a10_the_volume_s_own_rounding_sets_off_the_day_exception ... FAILED
+test a11_a_program_s_time_within_two_seconds_ahead_becomes_the_mark ... FAILED
+test a12_migrate_drops_times ... ok
+test b01_the_mark_can_be_lost_without_a_word ... FAILED
+test b02_a_hostile_mark ... FAILED
+test b03_one_bad_ns_shuts_the_file_and_the_checker ... FAILED
+test b04_a_slot_write_that_errs_between_record_and_mark ... FAILED
+test b05_truncate_of_an_empty_file_is_no_change ... FAILED
+test b06_pieces_do_take_the_room ... FAILED
+test b07_a_failed_change_after_a_day_back ... FAILED
+test c01_held_trailer_forms_never_panic ... ok
+test c02_held_order_over_random_clocks_with_room ... ok
+test d01_lookup ... ok
+test result: FAILED. 5 passed; 17 failed; 0 ignored; 0 measured; 0 filtered out; finished in 9.39s
