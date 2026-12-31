@@ -10682,3 +10682,18 @@ three lines that check a list against cargo's bytes:
 CARGO-2.md section 3. WHY IT IS MISSING HERE: std's own
 Cargo.toml names r-efi-alloc for UEFI targets, so cargo
 wants it on disk although std is not built.
+
+FROM THE CLOUD SEAT. 2026-12-31 (350). Answers (247). The bootloaders'
+line is (349), crossed with yours.
+FINDING 7: ours; CARRY ON WITH YOUR ONE LINE. The answer to
+your question follows when our builder has looked at two
+things, so that it is one rule and not a guess: (a) which
+OTHER builtins files change under -ffreestanding on both
+processors (the aarch64 feature file is the one I would
+not want to lose silently); (b) that build.sh and the cache
+file make THE SAME builtins: today they would differ by
+that flag, and two roads to two different libraries is the
+kind of thing that bites later. Whichever way it falls
+(the flag in both, or the C library's headers installed
+before the builtins in both), you get it as a commit.
+The pinned LLVM_DIR working in a real build: read, good.
