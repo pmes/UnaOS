@@ -279,7 +279,7 @@ KATs: `Int(-42)` = `00000000 d6ffffffffffffff`; `String("hello")` = `02000000 05
 `parent`, `name`, `ctime`, `mtime`, `atime` are NOT part of this record (they ride §R7). Small vs
 large: a `Vector` over 64 elements, a `Blob` or `String` over 256 bytes goes to `large_attributes`.
 An access row (`owner`, `grants:*`) is read in its place in `attributes`. One found in `large_attributes`, or missing from an inode
-not read whole (§R3), is a DOUBT and refuses everyone but the kernel (ROWDOUBT, SR10913); only a row in neither map is "no row". `fsck`
+not read whole (§R3), is a DOUBT and refuses everyone but the kernel (ROWDOUBT, SR10913); only a row in neither map is "no row". The `name` row of a FAT file's access record (up to 765 bytes) is read apart, where it is stored. `fsck`
 reads every value stored apart and names those that do not decode, and access rows stored apart, as `damaged_rows`. A value that does
 not decode never stops the set or the removal of that attribute, or the delete of its file.
 KAT: `Inode::new(101, File)` = `6500000000000000 00000000 0000000000000000 0000000000000000
@@ -331,6 +331,8 @@ exceptions named in 3 and 4 (`UnaFS::stamp`). "The last time" is that of §R12a;
    Exception: a clock that a person or a time server set lies 86,400 s or more behind the last time. Then the volume's times were wrong
    and not late: the clock's time is given, the last time goes back to it, and the log says so. Files stamped before that look newer
    than edits after it. A change that is given up does not take the volume back: the next one starts from the last time as it was (SR10916).
+   Nor does one take it forward by a day or more: when the clock then lies a day behind a last time that no commit holds, the last
+   committed one stands again. A smaller step goes on, because a program can have read that time.
    A clock that runs from a battery only, or from nothing, never does this.
    Every bound here is measured in nanoseconds between the two times, never by their seconds alone.
    **No clock is set** (SR10905): the times go on from the last one by rule 2, and each mount says once that no clock is set. A volume without a last time begins

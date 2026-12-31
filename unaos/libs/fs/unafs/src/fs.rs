@@ -1972,6 +1972,7 @@ impl<D: BlockDevice> UnaFS<D> {
         {
             (self.last, self.lead) = (b, lead_of(b));
         }
+        self.drop_unlanded();
         self.settle_flush()
     }
 
@@ -2202,6 +2203,7 @@ impl<D: BlockDevice> UnaFS<D> {
     ///   system was made ([`crate::clock::set_floor`]). Never 0.
     /// * a clock without nanoseconds: its seconds as they are, in no order.
     pub fn stamp(&mut self) -> Stamp {
+        self.drop_unlanded();
         let now = crate::clock::read();
         self.look_first(now, None);
         self.stamp_at(now)
@@ -2232,6 +2234,19 @@ impl<D: BlockDevice> UnaFS<D> {
         }
         if shown > self.last && shown >= crate::clock::floor() {
             self.last = shown;
+        }
+    }
+
+    /// SR10916, forward: a last time that no commit holds and that lies a day or more past the clock is of a change given up while
+    /// the clock was wrong. It goes with that change. A smaller step stays: a program can have read that time.
+    fn drop_unlanded(&mut self) {
+        if self.last <= self.root.last || self.txn_depth != 0 || self.has_staged() {
+            return;
+        }
+        let now = crate::clock::read();
+        if now.fine && now.is_reading() && self.last.since(now.at) >= A_DAY + self.lead as u64 * SECOND {
+            crate::warnlog::warn("[UNAFS] :: a change made while the clock was far ahead was given up: the times go on from the last saved one");
+            (self.last, self.lead) = (self.root.last, lead_of(self.root.last));
         }
     }
 

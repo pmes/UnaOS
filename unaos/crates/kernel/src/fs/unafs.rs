@@ -1551,8 +1551,10 @@ fn native_acl_row_of(fs: &mut KernelUnaFS, id: u64, dir_lba: u64, dir_off: u32) 
         Some(AttributeValue::String(s)) => s.as_bytes().to_vec(),
         _ => return Ok(None),
     };
-    let name = match ino.row("name").map_err(|_| AclUnreadable::failed("row"))? {
-        Some(AttributeValue::String(s)) => s.clone(),
+    // A name over 256 bytes is stored apart and read there (SR10913); of an inode not read whole it stays a doubt.
+    let name = if ino.unread { Err(()) } else { fs.get_attribute(id, "name").map_err(|_| ()) };
+    let name = match name.map_err(|_| AclUnreadable::failed("row"))? {
+        Some(AttributeValue::String(s)) => s,
         _ => return Ok(None),
     };
     let first_cluster = match ino.row("fc").map_err(|_| AclUnreadable::failed("row"))? {

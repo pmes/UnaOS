@@ -509,7 +509,10 @@ fn fat_truncate(pin: &Pin, len: u64) -> Result<(), VfsError> {
         return Err(VfsError::IsADirectory);
     }
     if len == size as u64 {
-        let _ = fat_put(pin, 0, &[], Some(size)); // a new time (SR10908); the size is right whatever comes of it (SR10914)
+        // A new time (SR10908); the size is right whatever comes of it (SR10914).
+        if let Err(e) = fat_put(pin, 0, &[], Some(size)) {
+            serial_println!("[openobj] fat truncate to the same size: no new time path={} ({:?})", pin.path, e);
+        }
         return Ok(());
     }
     if len > size as u64 {

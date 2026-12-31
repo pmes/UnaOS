@@ -770,3 +770,37 @@ fn e12b_a_touch_that_takes_the_volume_back_stays() {
     HELD.store(false, SeqCst);
     assert_eq!(p(m(&mut fs, f)), "T+0.000000001");
 }
+
+/// REPORT-3, R8: a change made while a clock nobody set stood in 2099 is given up. Its time is on no disk, so the next file does not
+/// go on from it once the clock reads right again (SR10916). A step of less than a day goes on: a program can have read it.
+#[test]
+fn e12c_a_forward_change_given_up_takes_its_mark_with_it() {
+    let _g = turn();
+    for go in ["reload", "only asked"] {
+        for (ahead, back) in [(70 * 365 * 86_400 * S1, true), (3600 * S1, false)] {
+            start(0, false);
+            let (mut fs, r) = vol();
+            let f = fs.create_file(r, "f".into()).unwrap();
+            set(ahead);
+            if go == "reload" {
+                fs.set_autocommit(false);
+                fs.write_data(f, 0, b"never lands").unwrap();
+                fs.reload().unwrap();
+                fs.set_autocommit(true);
+            } else {
+                fs.stamp();
+            }
+            set(10 * S1);
+            fs.write_data(f, 0, b"edit").unwrap();
+            println!("e12c {go} {ahead}: {}", p(m(&mut fs, f)));
+            assert_eq!(p(m(&mut fs, f)) == "T+10.000000000", back, "{go}");
+            // One that landed stands: the volume holds that time.
+            set(ahead);
+            fs.write_data(f, 0, b"lands").unwrap();
+            let landed = m(&mut fs, f);
+            set(20 * S1);
+            fs.write_data(f, 0, b"later").unwrap();
+            assert!(m(&mut fs, f) > landed, "{go}");
+        }
+    }
+}

@@ -287,7 +287,11 @@ impl<D: BlockDevice> UnaFS<D> {
     /// stored count disagrees with the multi-root truth; only `repair == true`
     /// (which rebuilds true per-root counts) corrects magnitude drift.
     pub fn fsck(&mut self, repair: bool) -> Result<FsckReport, FileSystemError> {
-        self.fsck_with(repair, &[])
+        let report = self.fsck_with(repair, &[])?;
+        if !repair && let Some(why) = report.why() {
+            crate::warnlog::warn(&alloc::format!("[UNAFS] :: fsck: not clean: {why}")); // the installer goes by the verdict alone
+        }
+        Ok(report)
     }
 
     /// FSCKFREE (SR10912): a repair with what a person has decided about the records it cannot judge ([`Ways`]). The decisions land

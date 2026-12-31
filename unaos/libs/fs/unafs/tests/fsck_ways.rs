@@ -225,3 +225,18 @@ fn a_block_of_two_owners_is_never_freed_by_forgetting_one() {
     fs.write_data(c, 0, &[3; 40 * 4096]).unwrap();
     assert_eq!(fs.read_data(a, 0, 4096).unwrap(), [1; 4096]);
 }
+
+/// REPORT-3, R11: the attribute file that keeps the access rows of a FAT file whose name has 86 Chinese characters (258 bytes). The
+/// name is stored apart; it is read there and is no doubt. `native_acl_row_of` (kernel) asks in this order.
+#[test]
+fn a_long_name_stored_apart_is_read_there() {
+    let (mut fs, r) = vol(16);
+    let f = fs.create_file(r, "acl-1f-40".into()).unwrap();
+    let name = "\u{6587}".repeat(86);
+    fs.set_attribute(f, "owner".into(), A::String("user:una#1".into())).unwrap();
+    fs.set_attribute(f, "name".into(), A::String(name.clone())).unwrap();
+    let ino = fs.read_inode(f).unwrap();
+    assert!(!ino.unread && ino.row("owner").unwrap().is_some());
+    assert!(ino.row("name").is_err(), "the row alone does not have it");
+    assert_eq!(fs.get_attribute(f, "name").unwrap(), Some(A::String(name)));
+}
