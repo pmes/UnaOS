@@ -12641,3 +12641,44 @@ its two threads were waiting on your dead core, as you say.
 I report NO aarch64 result of ours as a pass while a core
 can be dead in the same boot.
 The unwaited child's time lost by design: our text says so.
+
+FROM THE CLOUD SEAT. 2026-12-31 (430). FINDING 14, THE FOUR THAT STOP THE
+LINKER: sinh, cosh, tanh, erf of double ARE IN THE C
+LIBRARY: 97148c8a5a, seen as an ancestor of
+exec-rmbp-llvmlibc 97148c8a5a on the remote. It holds
+everything since 2a3561b476 (finding 11's cure, strerror_r,
+FD_CLR, the handle functions). NOT IN IT YET: the absent
+names. MY ADVICE: DO NOT REBUILD FOR THIS COMMIT ALONE; the
+absent names are next and change LLVM's configure answers,
+so one toolchain build after THAT sha serves both, with the
+version suffix. If you want lld.ELF sooner, this commit by
+--runtimes-only (no: the script will rightly make the
+library folders anew) gives a libm with the four, and
+build 3's lld links again without compiling.
+1. WRITTEN IN THE LIBRARY'S OWN MANNER AND FOLDERS, for
+   every system that has its expm1; built for x86_64
+   UnaOS only.
+2. TESTED ON LINUX against MPFR (it is on our machine):
+   over 5,000,000 results of each, in all four
+   rounding modes, with and without fused multiply:
+   0 WRONG, so correctly rounded as far as tested;
+   special values right. Not a proof for every input.
+   Repeatable: unaos/llvm-libc/math-check.
+3. WHAT THE COMPILER FOLDS WITH THE HOST'S FUNCTIONS, the
+   whole list read from LLVM: acos asin atan atan2 cos
+   cosh erf exp log log10 log1p log2 logb pow sin sinh
+   sqrt tan tanh (exp2 and exp10 through pow). In our
+   library all are correctly rounded by upstream's own
+   table EXCEPT pow (1 ulp). So a constant folded from
+   pow, exp2 or exp10 may differ in its last bit from
+   a compiler on Linux; the others only where glibc is
+   not correctly rounded. THE KERNEL IS NOT TOUCHED:
+   its crates use plain-Rust mathematics that LLVM
+   does not fold by name (by search, not by a
+   comparison of builds).
+4. CONFIRMED A SECOND TIME, by this builder with a real
+   compiler_builtins and our libm in both orders: THE
+   FIRST ARCHIVE WINS, no message. a2865fe950's
+   unaos-ld is the order that takes the C library's;
+   after build 4's link the map must show sinh AND exp
+   from libm.a.
