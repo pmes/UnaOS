@@ -105,17 +105,7 @@ pub fn write_ext(x: &mut Ext, v: &[u8], nb: bool) -> i64 {
         Ext::Epoll { .. } => -EINVAL,
         Ext::Dev(_) => v.len() as i64,
         Ext::Sock { tx, .. } => {
-            if tx.readers.load(Ordering::Acquire) == 0 {
-                return -EPIPE;
-            }
-            let mut b = fd::lk(&tx.buf);
-            let space = PIPE_CAP - b.len();
-            if space == 0 {
-                return if nb { -EAGAIN } else { sys::RETRY };
-            }
-            let n = space.min(v.len());
-            b.extend(v[..n].iter().copied());
-            n as i64
+            tx.push(v, nb)
         }
     }
 }
@@ -169,16 +159,23 @@ pub fn fd_ioctl(p: &mut LinuxProc, fdn: u64, req: u32, arg: u64) -> Option<i64> 
             0
         }
         0x541B => {
-            let n = match &*fd::lk(&d.k) {
+            let mut file = None; // the disk is asked when the descriptor's lock is given back (SR10940)
+            let mut n = match &*fd::lk(&d.k) {
                 Kind::Console => x86_64::instructions::interrupts::without_interrupts(|| fd::STDIN.lock().len()) as u64,
                 Kind::PipeR(pp) | Kind::PipeW(pp) => fd::lk(&pp.buf).len() as u64,
                 Kind::Ext(Ext::Sock { rx, .. }) => fd::lk(&rx.buf).len() as u64,
-                Kind::File { pin, pos, .. } => match sys::obj_size(pin) {
-                    Ok(n) => n.saturating_sub(*pos),
-                    Err(e) => return Some(e),
-                },
+                Kind::File { pin, pos, .. } => {
+                    file = Some((pin.clone(), *pos));
+                    0
+                }
                 _ => return Some(-ENOTTY),
             };
+            if let Some((pin, pos)) = file {
+                n = match sys::obj_size(&pin) {
+                    Ok(n) => n.saturating_sub(pos),
+                    Err(e) => return Some(e),
+                };
+            }
             if p.asp.copy_out(arg, &(n.min(i32::MAX as u64) as i32).to_le_bytes(), false) { 0 } else { -EFAULT }
         }
         _ => return None,
@@ -333,6 +330,9 @@ fn put(pin: &crate::fs::openobj::Pin, at: u64, bytes: &[u8]) -> i64 {
 fn rewrite(pin: &crate::fs::openobj::Pin, len: u64) -> i64 {
     use crate::fs::vfs::{ReplaceOpts, ReplaceOutcome, VfsError};
     let mut keep: Vec<u8> = Vec::new();
+    if !super::vm::heap_has(len as usize) || keep.try_reserve_exact(len as usize).is_err() {
+        return una_abi::ENOMEM; // all of it at once, or none (SR10974)
+    }
     while (keep.len() as u64) < len {
         if crate::fs::diskwait::pause() {
             return -EINTR;
@@ -508,6 +508,9 @@ fn epoll_ctl(p: &mut LinuxProc, ep: u64, op: u64, fdn: u64, ev_va: u64) -> i64 {
     match (op, at) {
         (1, Some(_)) => -EEXIST,
         (1, None) => {
+            if items.try_reserve(1).is_err() {
+                return una_abi::ENOMEM;
+            }
             items.push((fdn as i32, events, data));
             0
         }
@@ -585,8 +588,7 @@ fn socketpair(p: &mut LinuxProc, domain: u64, ty: u64, sv: u64) -> i64 {
     if !p.asp.writable_range(sv, 8) {
         return -EFAULT;
     }
-    let mk = || Arc::new(Pipe { buf: crate::sync::Mutex::new(alloc::collections::VecDeque::new()), readers: AtomicUsize::new(1), writers: AtomicUsize::new(1) });
-    let (ab, ba) = (mk(), mk());
+    let (Some(ab), Some(ba)) = (p.asp.books.keep(PIPE_CAP).map(Pipe::new), p.asp.books.keep(PIPE_CAP).map(Pipe::new)) else { return una_abi::ENOMEM };
     let fl = if ty & SOCK_NONBLOCK != 0 { fd::O_NONBLOCK } else { 0 };
     let cx = ty & O_CLOEXEC != 0;
     let a = Desc::new(Kind::Ext(Ext::Sock { rx: ba.clone(), tx: ab.clone() }), fl);

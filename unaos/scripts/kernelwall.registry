@@ -121,13 +121,13 @@ file arch/x86_64/acpi_power.rs KERNEL size=18462 mods=0 mentions=0 tokens=0 -- A
 file arch/x86_64/apic.rs KERNEL size=7946 mods=0 mentions=0 tokens=0 -- the local APIC driver (interrupts and the tick)
 file arch/x86_64/gdt.rs KERNEL size=3988 mods=0 mentions=0 tokens=0 -- the GDT and TSS (boot path, privilege boundary)
 file arch/x86_64/ioapic.rs KERNEL size=15693 mods=0 mentions=0 tokens=0 -- the IO-APIC driver (interrupts)
-file arch/x86_64/linuxabi/cow.rs KERNEL size=3838 mods=0 mentions=0 tokens=0 ledger=SR10887 -- Linux personality copy-on-write (memory)
-file arch/x86_64/linuxabi/elf.rs KERNEL size=6317 mods=0 mentions=0 tokens=0 -- Linux personality static ELF loader (program loading at the syscall boundary)
-file arch/x86_64/linuxabi/fd.rs KERNEL size=3261 mods=0 mentions=0 tokens=0 ledger=SR10880 -- Linux personality file descriptions and pipes (the syscall boundary)
+file arch/x86_64/linuxabi/cow.rs KERNEL size=4970 mods=0 mentions=0 tokens=0 ledger=SR10944 -- Linux personality copy-on-write (memory)
+file arch/x86_64/linuxabi/elf.rs KERNEL size=5463 mods=0 mentions=0 tokens=0 ledger=SR10958 -- Linux personality static ELF loader (program loading at the syscall boundary)
+file arch/x86_64/linuxabi/fd.rs KERNEL size=4838 mods=0 mentions=0 tokens=0 ledger=SR10945 -- Linux personality file descriptions and pipes (the syscall boundary)
 file arch/x86_64/linuxabi/fpu.rs KERNEL size=3354 mods=0 mentions=0 tokens=0 -- Linux personality FPU state (scheduling)
-file arch/x86_64/linuxabi/remap.rs KERNEL size=6477 mods=0 mentions=0 tokens=0 -- Linux personality mremap (memory)
-file arch/x86_64/linuxabi/signal.rs KERNEL size=8098 mods=0 mentions=0 tokens=0 -- Linux personality signal delivery (the syscall boundary)
-file arch/x86_64/linuxabi/thread.rs KERNEL size=11744 mods=0 mentions=0 tokens=1 -- Linux personality threads (scheduling)
+file arch/x86_64/linuxabi/remap.rs KERNEL size=7000 mods=0 mentions=0 tokens=0 ledger=SR10956 -- Linux personality mremap (memory)
+file arch/x86_64/linuxabi/signal.rs KERNEL size=9349 mods=0 mentions=0 tokens=0 ledger=SR10970 -- Linux personality signal delivery (the syscall boundary)
+file arch/x86_64/linuxabi/thread.rs KERNEL size=13037 mods=0 mentions=0 tokens=1 ledger=SR10982 -- Linux personality threads (scheduling)
 file arch/x86_64/memory.rs KERNEL size=67357 mods=0 mentions=0 tokens=0 -- x86 page tables and the frame allocator (memory); its mentions are syscall hand-offs
 file arch/x86_64/mod.rs KERNEL size=3426 mods=18 mentions=0 tokens=0 -- the x86 arch module root
 file arch/x86_64/pci.rs KERNEL size=19173 mods=0 mentions=0 tokens=1 -- x86 PCI configuration access (bus driver)
@@ -175,7 +175,7 @@ file drivers/hda_stream.rs KERNEL size=12835 mods=0 mentions=0 tokens=0 -- the H
 file drivers/diskcmd.rs KERNEL size=5815 mods=1 mentions=0 tokens=0 ledger=SR10860 -- what every SSD command shares: its time, who holds the disk, what a miss costs (driver)
 file drivers/diskslow.rs KERNEL size=10506 mods=0 mentions=0 tokens=0 ledger=SR10866 -- `tests diskslow` and `tests diskrun` over the disk drivers (driver)
 file fs/diskflush.rs KERNEL size=5725 mods=0 mentions=0 tokens=0 ledger=SR10864 -- the one name for "is it on the disk" (filesystem)
-file drivers/mod.rs KERNEL size=1330 mods=28 mentions=0 tokens=0 ledger=SR10855 -- the driver module root
+file drivers/mod.rs KERNEL size=1372 mods=29 mentions=0 tokens=0 ledger=SR10957 -- the driver module root
 file drivers/mt7925.rs KERNEL size=76073 mods=0 mentions=0 tokens=0 -- the MT7925 Wi-Fi radio driver
 file drivers/nvme.rs KERNEL size=26486 mods=0 mentions=0 tokens=4 ledger=SR10862 -- the NVMe driver (block)
 file drivers/pci.rs KERNEL size=11121 mods=0 mentions=0 tokens=0 -- PCI enumeration (bus driver)
@@ -253,8 +253,8 @@ file wifi/status.rs KERNEL size=3879 mods=0 mentions=0 tokens=0 -- the bring-up 
 #    file (split owed) also carries mentions= and tokens=, which only go down with no row form ──
 file aether.rs APP-DEBT ceiling=11060 owner=AETHER queue=KWOUT-AETHER ruled:R142 -- Aether's ring-3 witness fixture
 file arch/x86_64/linuxabi/ldso.rs APP-DEBT ceiling=5980 owner=AULE queue=KWOUT-AULE ruled:R142 -- dynamic linking run in ring 0 (the ring-3 loader's job)
-file arch/x86_64/linuxabi/mod.rs APP-DEBT ceiling=25255 owner=AULE queue=KWOUT-AULE ruled:R142 mentions=7 tokens=7 -- mixed by the mention rule: names app code (shell.rs 4, arch/x86_64/linuxabi/ldso.rs 4, arch/x86_64/linuxabi/selfbuild.rs 1) (split owed: the kernel part stays)
-file arch/x86_64/linuxabi/proc.rs APP-DEBT ceiling=10887 owner=AULE queue=KWOUT-AULE ruled:R142 mentions=4 tokens=4 -- mixed by the mention rule: names app code (arch/x86_64/linuxabi/ldso.rs 4) (split owed: the kernel part stays)
+file arch/x86_64/linuxabi/mod.rs APP-DEBT ceiling=24433 owner=AULE queue=KWOUT-AULE ruled:R142 mentions=7 tokens=7 -- mixed by the mention rule: names app code (shell.rs 4, arch/x86_64/linuxabi/ldso.rs 4, arch/x86_64/linuxabi/selfbuild.rs 1) (split owed: the kernel part stays)
+file arch/x86_64/linuxabi/proc.rs APP-DEBT ceiling=8652 owner=AULE queue=KWOUT-AULE ruled:R142 mentions=4 tokens=4 -- mixed by the mention rule: names app code (arch/x86_64/linuxabi/ldso.rs 4) (split owed: the kernel part stays)
 file arch/x86_64/linuxabi/selfbuild.rs APP-DEBT ceiling=3646 owner=AULE queue=KWOUT-AULE ruled:R142 -- test fixtures exercising apps (compilers run by `tests`)
 file arch/x86_64/linuxabi/selfbuild2.rs APP-DEBT ceiling=4400 owner=AULE queue=KWOUT-AULE ruled:R142 -- test fixtures exercising apps (compilers run by `tests`)
 file arch/x86_64/linuxabi/selfbuild3.rs APP-DEBT ceiling=4817 owner=AULE queue=KWOUT-AULE ruled:R142 -- test fixtures exercising apps (compilers run by `tests`)
@@ -451,7 +451,7 @@ file fs/jobs.rs APP-DEBT ceiling=20726 owner=MICA queue=KWOUT-MICA ruled:R142 --
 file arch/aarch64/ga10b_fw.rs APP-DEBT ceiling=8757 owner=MIDDEN queue=KWOUT-MIDDEN ruled:R142 mentions=1 tokens=1 -- mixed by the mention rule: names app code (shell.rs 1) (split owed: the kernel part stays)
 file arch/aarch64/ga10b_ignite.rs APP-DEBT ceiling=41246 owner=MIDDEN queue=KWOUT-MIDDEN ruled:R142 mentions=1 tokens=1 -- mixed by the mention rule: names app code (shell.rs 1) (split owed: the kernel part stays)
 file arch/x86_64/elf.rs APP-DEBT ceiling=15604 owner=MIDDEN queue=KWOUT-MIDDEN ruled:R142 mentions=6 tokens=1 -- mixed by the mention rule: names app code (prefs.rs 1; midden_core 5) (split owed: the kernel part stays)
-file arch/x86_64/linuxabi/exec.rs APP-DEBT ceiling=4380 owner=MIDDEN queue=KWOUT-MIDDEN ruled:R142 mentions=1 tokens=1 -- mixed by the mention rule: names app code (shell.rs 3) (split owed: the kernel part stays)
+file arch/x86_64/linuxabi/exec.rs APP-DEBT ceiling=4380 owner=MIDDEN queue=KWOUT-MIDDEN ruled:R142 mentions=0 tokens=0 -- mixed by the mention rule: names app code (shell.rs 3) (split owed: the kernel part stays)
 file arch/x86_64/linuxabi/sys.rs APP-DEBT ceiling=20940 owner=MIDDEN queue=KWOUT-MIDDEN ruled:R142 mentions=2 tokens=3 -- mixed by the mention rule: names app code (shell.rs 11, arch/x86_64/linuxabi/ldso.rs 1) (split owed: the kernel part stays)
 file arch/x86_64/linuxabi/sys2.rs APP-DEBT ceiling=2634 owner=MIDDEN queue=KWOUT-MIDDEN ruled:R142 mentions=0 tokens=0 -- mixed by the mention rule: names app code (shell.rs 2) (split owed: the kernel part stays)
 file arch/x86_64/linuxabi/sys3.rs APP-DEBT ceiling=11512 owner=MIDDEN queue=KWOUT-MIDDEN ruled:R142 mentions=0 tokens=4 -- mixed by the mention rule: names app code (shell.rs 3) (split owed: the kernel part stays)
@@ -461,7 +461,7 @@ file fs/attrsys.rs APP-DEBT ceiling=8240 owner=MIDDEN queue=KWOUT-MIDDEN ruled:R
 file fs/bootlog.rs APP-DEBT ceiling=4762 owner=MIDDEN queue=KWOUT-MIDDEN ruled:R142 mentions=1 tokens=1 -- mixed by the mention rule: names app code (shell.rs 1) (split owed: the kernel part stays)
 file fs/fat.rs APP-DEBT ceiling=104880 owner=MIDDEN queue=KWOUT-MIDDEN ruled:R142 mentions=2 tokens=3 -- mixed by the mention rule: names app code (shell.rs 1, video/prtscr.rs 1) (split owed: the kernel part stays)
 file drivers/masklock.rs KERNEL size=2904 mods=1 mentions=0 tokens=0 ledger=SR10380 -- the lock the six block registries are held by: interrupts masked for the hold, so a holder is never switched out
-file fs/diskwait.rs KERNEL size=2514 mods=0 mentions=0 tokens=0 ledger=SR10381 -- the one bounded, killable wait for a busy disk under a file read or write
+file fs/diskwait.rs KERNEL size=2867 mods=0 mentions=0 tokens=0 ledger=SR10983 -- the one bounded, killable wait for a busy disk under a file read or write
 file arch/x86_64/linuxabi/filewait.rs KERNEL size=3701 mods=1 mentions=0 tokens=0 ledger=SR10382 -- the Linux ABI page fill's file reads, and the fixture that refuses them
 file fs/fixture.rs KERNEL size=7953 mods=0 mentions=0 tokens=0 ledger=SR10357 -- a test fixture's fresh folder and its exists-check (removes only what the run made)
 file fs/nameindex.rs APP-DEBT ceiling=8570 owner=MIDDEN queue=KWOUT-MIDDEN ruled:R142 mentions=3 tokens=3 -- mixed by the mention rule: names app code (shell.rs 3) (split owed: the kernel part stays)
@@ -597,7 +597,6 @@ raise video/textedit.rs ceiling=20574 ledger=SR10358 -- r39 +87, exec-fixturesaf
 raise arch/x86_64/linuxabi/vm.rs ceiling=24256 ledger=SR10809 -- r27 +513, r26 +12, r25 +243, r17 +166, r15 +56, r14 +343, the tree before it +43, exec-kernelhangs +4729: a page of a file that could not be read or saved is never mapped, dropped or lost in silence (SR10336); madvise keeps changes that did not reach the file; exec-selfhost +3539: kept file pages (SR10795), pages from the whole machine and given back
 raise shellux.rs ceiling=6586 ledger=SR10441 -- r14 +38: the history list belongs to a login
 raise net_sntp_client.rs ceiling=7557 ledger=SR10447 -- r14 +1200: a failed time request is tried again and an answer is matched to its request
-raise arch/x86_64/linuxabi/proc.rs ceiling=16246 ledger=SR10805 -- r32 +191, r31 +434, r30 +197, r27: names the kernel call a closing session hangs in; exec-selfhost +1275: arguments up to 384 KiB, record locks given back at the end, a script's first line (SR10881)
 raise arch/x86_64/linuxabi/sys.rs ceiling=34193 ledger=SR10804 -- r30 +134, r27 +379, r14 +5465: fsync and fdatasync write the mapped pages they are asked for; exec-selfhost +7275: honest refusals (SR10804), one answer for file times (SR10807), fsync asks the disk (SR10880), long reads and writes in pieces
 raise window2.rs ceiling=6452 ledger=SR10359 -- exec-fixturesafe +60: a test fixture works in a folder it made, or skips when its name is taken, and never deletes a person's file
 raise fs/jobs.rs ceiling=20840 ledger=SR10468 -- r15 +114: an answer asked for before a Log Out goes to the wire alone
@@ -641,7 +640,7 @@ raise video/settingsfiles.rs ceiling=2401 ledger=SR10415 -- exec-quarryprincipal
 raise video/shotmask.rs ceiling=13590 ledger=SR10416 -- exec-quarryprincipal +36, exec-unafsreplace +312: the file roads of the desktop act as the person logged in (SR10298); a file is replaced in one step and keeps its earlier versions; a full disk leaves the old file (SR10262)
 raise video/termsel.rs ceiling=21516 ledger=SR10417 -- the-join +40: the join: the kernel names no app at a logout, the app registers (SR10298)
 raise install/unafsmirror.rs ceiling=4071 ledger=SR10418 -- exec-unafsreplace +2: a file is replaced in one step and keeps its earlier versions; a full disk leaves the old file (SR10262)
-raise keyring.rs ceiling=38846 ledger=SR10419 -- r39 +9598, exec-unafsreplace +40: a file is replaced in one step and keeps its earlier versions; a full disk leaves the old file (SR10262)
+raise keyring.rs ceiling=38841 ledger=SR10419 -- r39 +9598, exec-unafsreplace +40: a file is replaced in one step and keeps its earlier versions; a full disk leaves the old file (SR10262)
 raise video/panicscreen.rs ceiling=13292 ledger=SR10420 -- r39 +20, r15 +251, r14 +676, exec-unafsreplace +8: a file is replaced in one step and keeps its earlier versions; a full disk leaves the old file (SR10262)
 raise smolnet.rs ceiling=54527 ledger=SR10454 -- r14 +1303, past the silent headroom by 294, the bench join +546, one owner rule for sockets: a lock whose waiters sleep, a claim on a socket, frames left to a waiter, the test rungs off the usb-pump loop
 raise smolnet.rs ceiling=69189 ledger=SR10745 -- exec-sockclose +14662: sockets: closing connections kept until the peer is told, the limits per program and per machine, and their test programs
@@ -857,10 +856,8 @@ mitem arch/x86_64/linuxabi/vm.rs::Refuse kernel -- why a page of a file could no
 mitem fs/vfs.rs::is_disk kernel -- is this refusal the disk's (LNXZEROPAGE SR10336)
 mitem drivers/block.rs::park_keep kernel -- the block layer: a wait whose task is not reaped (AHCIREGLOCK SR10337)
 mitem drivers/block.rs::park_keeps kernel -- the block layer: a wait whose task is not reaped (AHCIREGLOCK SR10337)
-mitem drivers/block.rs::park_plain kernel -- the block layer: the plain sleep of a busy wait (LNXZEROPAGE SR10336)
 mitem drivers/block.rs::park_renew kernel -- the block layer: a nested wait shares its owner's clock (LNXZEROPAGE SR10336)
 mitem fs/volumes.rs::SHOWN_R89 kernel -- the name the native volume is shown under, for the storage notices (UNWINDPOISON SR10338)
-mitem arch/x86_64/linuxabi/vm.rs::told_reset kernel -- the end of a run: its lost-file list is emptied (LNXZEROPAGE SR10336)
 mitem arch/x86_64/linuxabi/vm.rs::fsync kernel -- the changed pages of a mapped file, written before fsync answers (SR10442)
 mitem arch/x86_64/linuxabi/proc.rs::InCall kernel -- the kernel call a task is in (SR10522)
 mitem arch/x86_64/linuxabi/proc.rs::PAGE_FAULT kernel -- the number a page fault has there (SR10522)
@@ -870,7 +867,6 @@ mitem arch/x86_64/linuxabi/proc.rs::is_left kernel -- is this killed process sti
 mitem arch/x86_64/linuxabi/proc.rs::left_any kernel -- is any killed process still listed (SR10528)
 mitem arch/x86_64/linuxabi/proc.rs::left_in_call kernel -- is any killed process still in a kernel call (SR10533)
 mitem arch/x86_64/linuxabi/proc.rs::left_settle kernel -- a killed process whose call has returned gives its files back (SR10528)
-mitem arch/x86_64/linuxabi/sys3.rs::flock_reset kernel -- no Linux process is left, so no file lock has an owner (SR10530)
 mitem fs/removable.rs::not_clean kernel -- a volume with lost space gets no clean mark (SR10532)
 mitem arch/x86_64/linuxabi/proc.rs::snapshot kernel -- the processes now, for the self-test (SR10523)
 mitem arch/x86_64/linuxabi/vm.rs::STEP kernel -- the memory filled between two looks at the kill (SR10523)
@@ -1219,7 +1215,7 @@ mitem fs/unafs.rs::batch_write kernel -- the held mount: several changes in one 
 
 # ── owner groups (the sum of their files' ceilings) and the total ──
 group AETHER ceiling=11060
-group AULE ceiling=100970
+group AULE ceiling=97913
 group CAMERA ceiling=28020
 group COMSCAN ceiling=261501
 group DESKTOP ceiling=4822437
@@ -1242,7 +1238,7 @@ group TESTS ceiling=320681
 group VEIN ceiling=10796
 group VUG ceiling=17424
 group ZIRCON ceiling=173373
-total app-debt-size=8505919
+total app-debt-size=8502862
 
 # ── includes reaching outside crates/kernel/src (data: a row each; code: only the seeded ones, size-ratcheted) ──
 include unaos/crates/kernel/src/arch/aarch64/syscall.rs :: concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/user_blob.bin") -- the ring-3 test blob the aarch64 kernel carries (data, built by arroyo before the kernel)
@@ -1319,8 +1315,8 @@ raise video/softy/mod.rs ceiling=5575 ledger=SR10563 -- r39 +58: exec-platform: 
 raise video/softy/startmenu.rs ceiling=23275 ledger=SR10564 -- r39 +17: exec-platform: notifications are drawn by a ring-3 program (SR10297)
 raise video/text.rs ceiling=43405 ledger=SR10470 -- r39 +303: the join of exec-wcverify, exec-striacut and exec-platform (SR10268, SR10297, SR10301)
 raise video/wm.rs ceiling=474493 ledger=SR10276 -- r40 +527, r39 +37273: the join of exec-wcverify, exec-striacut and exec-platform (SR10268, SR10297, SR10301)
-file frames.rs KERNEL size=18553 mods=0 mentions=0 tokens=0 ledger=SR10566 -- frames kept for one program and given back at its end: physical memory
-file usermem.rs KERNEL size=19473 mods=0 mentions=0 tokens=0 ledger=SR10268 -- what each program holds of memory, what it may still take, and the words when it runs out
+file frames.rs KERNEL size=20581 mods=0 mentions=0 tokens=0 ledger=SR10950 -- frames kept for one program and given back at its end: physical memory
+file usermem.rs KERNEL size=23880 mods=0 mentions=0 tokens=0 ledger=SR10951 -- what each program holds of memory, what it may still take, and the words when it runs out
 file video/layers.rs KERNEL size=12078 mods=0 mentions=0 tokens=0 ledger=SR10567 -- the desktop program's surfaces as window rows: window server
 mitem video/wm.rs::layers kernel -- the window table and its surfaces (window server)
 mitem video/wm.rs::surface kernel -- the window table and its surfaces (window server)
@@ -1357,12 +1353,12 @@ repair fs/users.rs mentions=+1 tokens=+1 ledger=SR10687 -- Log Out ends the desk
 repair main.rs mentions=+2 tokens=+4 ledger=SR10688 -- one call that registers the callouts, at two boot roads, and the dialog pass on the login road
 repair tests.rs mentions=+2 tokens=+2 ledger=SR10689 -- the fixtures of the desktop program
 repair video/wm.rs mentions=+6 tokens=+1 ledger=SR10690 -- layers, big windows and what lies behind a layer
-raise drivers/block.rs ceiling=113481 ledger=SR10850 -- exec-storage +5226: the disk's own flush under one name (SR10842), a short USB read found (SR10845), a run of sectors in one command (SR10848)
+raise drivers/block.rs ceiling=111834 ledger=SR10850 -- exec-storage +5226: the disk's own flush under one name (SR10842), a short USB read found (SR10845), a run of sectors in one command (SR10848)
 raise fs/unafs.rs ceiling=181942 ledger=SR10851 -- exec-storage +1495: the commit's flush says what the disk said (SR10842), and the volume is read and written in runs (SR10848)
 raise fs/removable.rs ceiling=28770 ledger=SR10852 -- exec-storage +1195: Eject says what is true (SR10843), and a clean mark that cannot be read is not clean (SR10846)
 raise tests.rs ceiling=320101 ledger=SR10853 -- exec-storage +1000: the rows that run `tests diskslow`, `diskrun`, `diskflush`, `ejectsaid`, `sdhold` and `usbshort`, and the new words of `tests unplug`
 raise video/quarry/sidebar.rs ceiling=7602 ledger=SR10854 -- exec-storage +47: the sentence after Eject is the one that is true (SR10843)
-raise drivers/block.rs ceiling=113805 ledger=SR10841 -- exec-storage +324: the count of resets that may have cost writes (SR10861)
+raise drivers/block.rs ceiling=111834 ledger=SR10841 -- exec-storage +324: the count of resets that may have cost writes (SR10861)
 raise fs/unafs.rs ceiling=185140 ledger=SR10859 -- exec-storage +3198: a commit is refused after such a reset, the read-ahead is emptied, and the fixture for both (SR10861)
 raise fs/removable.rs ceiling=30576 ledger=SR10867 -- exec-storage +1806: a stick with an unreadable mark is marked dirty, a write that failed part-way is owed a flush, and the fixture (SR10864)
 raise fs/vfs.rs ceiling=133027 ledger=SR10868 -- exec-storage +143: busy at a barrier is busy (SR10863)
@@ -1373,27 +1369,25 @@ mitem fs/unafs.rs::disksick_leg kernel -- the native volume: a flush after a res
 mitem fs/unafs.rs::disksick_sector kernel -- the native volume: a sector the root's grant covers (SR10862)
 mitem fs/removable.rs::mark_leg kernel -- the eject fixture: a mark that could not be read (SR10864)
 raise arch/x86_64/linuxabi/exec.rs ceiling=5843 ledger=SR10881 -- exec-selfhost +1463: a script is run by its first line
-raise arch/x86_64/linuxabi/sys2.rs ceiling=3336 ledger=SR10890 -- exec-selfhost +702: limits that cannot be kept are refused
-raise arch/x86_64/linuxabi/sys3.rs ceiling=14298 ledger=SR10791 -- exec-selfhost +2786: fcntl and ioctl of a program's files (SR10791), pieces without the descriptor's lock
-raise arch/x86_64/linuxabi/mod.rs ceiling=31500 ledger=SR10889 -- exec-selfhost +6245: the new modules, their tests, the run's limits (SR10809)
+raise arch/x86_64/linuxabi/sys2.rs ceiling=3299 ledger=SR10890 -- exec-selfhost +702: limits that cannot be kept are refused
+raise arch/x86_64/linuxabi/sys3.rs ceiling=14200 ledger=SR10791 -- exec-selfhost +2786: fcntl and ioctl of a program's files (SR10791), pieces without the descriptor's lock
 file arch/x86_64/linuxabi/calls.rs KERNEL size=1380 mods=0 mentions=0 tokens=0 ledger=SR10792 -- the last failed file calls of a Linux program, for a test that fails
 file arch/x86_64/linuxabi/cost.rs KERNEL size=2515 mods=0 mentions=0 tokens=0 ledger=SR10891 -- where a Linux program's time goes, by phase and by call
 file arch/x86_64/linuxabi/dev.rs KERNEL size=1958 mods=0 mentions=0 tokens=0 ledger=SR10800 -- /dev names, the execute bit and the clocks of the Linux personality
 file arch/x86_64/linuxabi/keptpages.rs KERNEL size=3333 mods=0 mentions=0 tokens=0 ledger=SR10892 -- the Linux personality's own self-test: a write ends the kept pages
-file arch/x86_64/linuxabi/linuxmem.rs KERNEL size=4002 mods=0 mentions=0 tokens=0 ledger=SR10895 -- the Linux personality's own self-test: programs that fill memory
-file arch/x86_64/linuxabi/memcard.rs KERNEL size=3143 mods=0 mentions=0 tokens=0 ledger=SR10896 -- what a person is told before a Linux program ends for want of memory
+file arch/x86_64/linuxabi/linuxmem.rs KERNEL size=4340 mods=0 mentions=0 tokens=0 ledger=SR10895 -- the Linux personality's own self-test: programs that fill memory
+file arch/x86_64/linuxabi/memcard.rs KERNEL size=4506 mods=0 mentions=0 tokens=0 ledger=SR10946 -- what a person is told before a Linux program ends for want of memory
 file arch/x86_64/linuxabi/meta.rs KERNEL size=6898 mods=0 mentions=0 tokens=0 ledger=SR10796 -- the Linux personality's file times, links and volume figures
 file arch/x86_64/linuxabi/names.rs KERNEL size=1834 mods=0 mentions=0 tokens=0 ledger=SR10893 -- the Linux personality's kept answers about names
-file arch/x86_64/linuxabi/oom.rs KERNEL size=1497 mods=0 mentions=0 tokens=0 ledger=SR10897 -- which Linux program ends when memory is full
-file arch/x86_64/linuxabi/pages.rs KERNEL size=5106 mods=0 mentions=0 tokens=0 ledger=SR10894 -- the Linux personality's kept file pages
-file arch/x86_64/linuxabi/reclock.rs KERNEL size=2492 mods=0 mentions=0 tokens=0 ledger=SR10803 -- the Linux personality's fcntl record locks
+file arch/x86_64/linuxabi/oom.rs KERNEL size=6171 mods=0 mentions=0 tokens=0 ledger=SR10947 -- which Linux program ends when memory is full
+file arch/x86_64/linuxabi/pages.rs KERNEL size=5440 mods=0 mentions=0 tokens=0 ledger=SR10948 -- the Linux personality's kept file pages
+file arch/x86_64/linuxabi/reclock.rs KERNEL size=2511 mods=0 mentions=0 tokens=0 ledger=SR10949 -- the Linux personality's fcntl record locks
 file arch/x86_64/linuxabi/selfbuild7.rs KERNEL size=7311 mods=0 mentions=0 tokens=0 ledger=SR10794 -- the Linux personality's own self-test: rustc and cargo of the pin
 file arch/x86_64/linuxabi/selfbuild8.rs KERNEL size=3541 mods=0 mentions=0 tokens=0 ledger=SR10884 -- the Linux personality's own self-test: UnaOS builds its own crates
 file arch/x86_64/linuxabi/writeyield.rs KERNEL size=2627 mods=0 mentions=0 tokens=0 ledger=SR10885 -- the Linux personality's own self-test: other tasks run beside a long write
 mitem arch/x86_64/linuxabi/sys.rs::losses kernel -- the Linux ABI at the syscall boundary (exec-selfhost, SR10790 to SR10885)
 mitem arch/x86_64/linuxabi/sys.rs::hide kernel -- the Linux ABI at the syscall boundary (exec-selfhost, SR10790 to SR10885)
 mitem arch/x86_64/linuxabi/sys.rs::sleep_left kernel -- the Linux ABI at the syscall boundary (exec-selfhost, SR10790 to SR10885)
-mitem arch/x86_64/linuxabi/vm.rs::frame kernel -- the Linux ABI at the syscall boundary (exec-selfhost, SR10790 to SR10885)
 mitem arch/x86_64/linuxabi/exec.rs::script kernel -- the Linux ABI at the syscall boundary (exec-selfhost, SR10790 to SR10885)
 mitem arch/x86_64/linuxabi/sys.rs::no_run kernel -- the Linux ABI at the syscall boundary (exec-selfhost, SR10790 to SR10885)
 mitem arch/x86_64/linuxabi/sys.rs::resolve_str kernel -- the Linux ABI at the syscall boundary (exec-selfhost, SR10790 to SR10885)
@@ -1415,7 +1409,6 @@ mitem arch/x86_64/linuxabi/vm.rs::HEAP_LEAST kernel -- the Linux ABI at the sysc
 mitem arch/x86_64/linuxabi/vm.rs::POOL_PAGES_USED kernel -- the Linux ABI at the syscall boundary (exec-selfhost, SR10790 to SR10885)
 mitem arch/x86_64/linuxabi/sys.rs::AT_FDCWD kernel -- the Linux ABI at the syscall boundary (exec-selfhost, SR10790 to SR10885)
 mitem arch/x86_64/linuxabi/sys.rs::resolve kernel -- the Linux ABI at the syscall boundary (exec-selfhost, SR10790 to SR10885)
-mitem arch/x86_64/linuxabi/vm.rs::limit_pages kernel -- the Linux ABI at the syscall boundary (exec-selfhost, SR10790 to SR10885)
 mitem arch/x86_64/linuxabi/vm.rs::pool_alloc kernel -- the Linux ABI at the syscall boundary (exec-selfhost, SR10790 to SR10885)
 mitem arch/x86_64/linuxabi/vm.rs::pool_total kernel -- the Linux ABI at the syscall boundary (exec-selfhost, SR10790 to SR10885)
 mitem arch/x86_64/linuxabi/vm.rs::PEAK_RESIDENT kernel -- the Linux ABI at the syscall boundary (exec-selfhost, SR10790 to SR10885)
@@ -1423,3 +1416,42 @@ mitem arch/x86_64/linuxabi/vm.rs::POOL_PEAK kernel -- the Linux ABI at the sysca
 mitem arch/x86_64/linuxabi/sys.rs::PIECE_MAX_US kernel -- the Linux ABI at the syscall boundary (exec-selfhost, SR10790 to SR10885)
 mitem arch/x86_64/linuxabi/sys.rs::WRITE_MAX_US kernel -- the Linux ABI at the syscall boundary (exec-selfhost, SR10790 to SR10885)
 mitem arch/x86_64/linuxabi/sys.rs::WRITE_WHOLE kernel -- the Linux ABI at the syscall boundary (exec-selfhost, SR10790 to SR10885)
+file arch/x86_64/linuxabi/space.rs KERNEL size=10746 mods=0 mentions=0 tokens=0 ledger=SR10941 -- a Linux program's address space and its size
+file arch/x86_64/linuxabi/table.rs KERNEL size=14332 mods=0 mentions=0 tokens=0 ledger=SR10942 -- the table of Linux programs, and what an ended one leaves
+file arch/x86_64/linuxabi/holders.rs KERNEL size=6369 mods=0 mentions=0 tokens=0 ledger=SR10976 -- which Linux address spaces hold each frame
+file arch/x86_64/linuxabi/lines.rs KERNEL size=828 mods=0 mentions=0 tokens=0 ledger=SR10943 -- a Linux program's output cut into the terminal's lines
+raise arch/x86_64/linuxabi/vm.rs ceiling=25289 ledger=SR10952 -- exec-linuxmem +1033: ranges asked for before they are made, pages by a hint, what counts as free (SR10935, SR10937, SR10939)
+raise arch/x86_64/linuxabi/sys.rs ceiling=34532 ledger=SR10953 -- exec-linuxmem +339: writes, pipes and folders that may be refused (SR10936)
+raise arch/x86_64/linuxabi/ldso.rs ceiling=7797 ledger=SR10954 -- exec-linuxmem +51: the loader asks for the room of a range (SR10935)
+raise video/wm.rs ceiling=474563 ledger=SR10955 -- exec-linuxmem +70: a surface looks again after kept pages went back (SR10938)
+mitem arch/x86_64/linuxabi/proc.rs::leave kernel -- a Linux program's own end (SR10933)
+mitem arch/x86_64/linuxabi/proc.rs::killed kernel -- the end of a Linux task that was asked to end (SR10933)
+mitem arch/x86_64/linuxabi/vm.rs::Vm kernel -- the list of a space's ranges (SR10930)
+mitem arch/x86_64/linuxabi/vm.rs::flush kernel -- forget this core's translations
+mitem arch/x86_64/linuxabi/vm.rs::frame kernel -- a frame for a page or a page table
+mitem arch/x86_64/linuxabi/vm.rs::told_reset kernel -- the end of a run: its lost-file list is emptied (LNXZEROPAGE SR10336)
+mitem arch/x86_64/linuxabi/proc.rs::MAX_PROCS kernel -- the most Linux programs at once
+mitem arch/x86_64/linuxabi/sys3.rs::flock_reset kernel -- no Linux process is left, so no file lock has an owner (SR10530)
+file drivers/parktab.rs KERNEL size=2113 mods=0 mentions=0 tokens=0 ledger=SR10984 -- who waits for a busy disk, a slot each
+raise arch/x86_64/linuxabi/exec.rs ceiling=5877 ledger=SR10985 -- exec-linuxmem +34: the image's pieces reckoned, no map of its pages
+raise arch/x86_64/linuxabi/proc.rs ceiling=8749 ledger=SR10986 -- exec-linuxmem +97: ending is a state, and tasks are counted
+raise arch/x86_64/sched.rs ceiling=152898 ledger=SR10987 -- exec-linuxmem +186: a task says that it has left; the tree before it +5331
+raise arch/x86_64/linuxabi/proc.rs ceiling=8771 ledger=SR10971 -- exec-linuxmem +22: output in turns, orphans, the shown size
+raise arch/x86_64/linuxabi/sys.rs ceiling=34987 ledger=SR10974 -- exec-linuxmem +455: one check with the taking of heap memory
+raise arch/x86_64/linuxabi/sys3.rs ceiling=14303 ledger=SR10988 -- exec-linuxmem +103: one check with the taking of heap memory
+raise arch/x86_64/linuxabi/vm.rs ceiling=25599 ledger=SR10989 -- exec-linuxmem +310: one check with the taking of heap memory
+mitem arch/x86_64/linuxabi/vm.rs::heap_has kernel -- may a Linux program make the kernel keep more (SR10974)
+mitem arch/x86_64/linuxabi/vm.rs::past_share kernel -- the most pages of one program where there is no frame pool (SR10975)
+mitem arch/x86_64/linuxabi/proc.rs::end_run kernel -- the end of a run: every process is asked to end (SR10970)
+mitem arch/x86_64/linuxabi/proc.rs::Procs kernel -- the records of Linux processes at one moment (table.rs), for the choice of who ends
+raise arch/x86_64/linuxabi/mod.rs ceiling=24444 ledger=SR10980 -- exec-linuxmem +11: who holds each frame
+raise arch/x86_64/linuxabi/vm.rs ceiling=26024 ledger=SR10978 -- exec-linuxmem +425: rests in the last long walks
+raise arch/x86_64/linuxabi/mod.rs ceiling=24523 ledger=SR10979 -- exec-linuxmem +79: ended threads, pipes and what came back
+raise arch/x86_64/linuxabi/sys.rs ceiling=35089 ledger=SR10977 -- exec-linuxmem +102: the turn to list a folder has a time limit
+raise arch/x86_64/linuxabi/mod.rs ceiling=24808 ledger=SR11023 -- exec-linuxmem +285: the task of a run is not dropped where it stands
+raise arch/x86_64/linuxabi/sys.rs ceiling=35548 ledger=SR11022 -- exec-linuxmem +459: a large folder in windows
+raise arch/x86_64/linuxabi/vm.rs ceiling=26246 ledger=SR11024 -- exec-linuxmem +222: smaller pieces to the disk
+file arch/x86_64/linuxabi/folder.rs KERNEL size=1177 mods=0 mentions=0 tokens=0 ledger=SR11027 -- a folder's names in windows, and the turn to read them
+raise arch/x86_64/linuxabi/mod.rs ceiling=24818 ledger=SR11031 -- exec-linuxmem +10: the choice of who ends
+raise arch/x86_64/linuxabi/proc.rs ceiling=8784 ledger=SR11032 -- exec-linuxmem +13: execve begins a node
+file arch/x86_64/linuxabi/choice.rs KERNEL size=3695 mods=0 mentions=0 tokens=0 ledger=SR11030 -- who ends when Linux programs have no memory left

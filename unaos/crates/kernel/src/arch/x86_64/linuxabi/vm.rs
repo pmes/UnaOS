@@ -28,7 +28,6 @@
 //! EOF (pages wholly beyond EOF read as zeroes); lazy `execve` images (the ELF is still read whole and mapped eagerly).
 
 use alloc::string::String;
-use alloc::sync::Arc;
 use alloc::vec::Vec;
 use crate::fs::{diskwait::Wait, vfs::is_busy};
 use core::cell::Cell;
@@ -58,6 +57,7 @@ const EACCES: i64 = 13;
 const EFAULT: i64 = 14;
 const EEXIST: i64 = 17;
 const EINVAL: i64 = 22;
+const EINTR: i64 = 4;
 const ENODEV: i64 = 19;
 const EIO: i64 = 5;
 const EAGAIN: i64 = 11;
@@ -99,8 +99,8 @@ impl Vma {
 
 /// The VMA list of one address space: one vector sorted by `start`, never overlapping. A page is looked up by halving, a range by two
 /// halvings and the entries between them. Private memory without a file that touches the like is one entry (LEDGER SR10809): musl's
-/// malloc has 43,684 maps at one time in the `rustc` that builds `core`, and they are 3,859 entries. The list grows only in [`grow`](Self::grow).
-#[derive(Clone, Default)]
+/// malloc has 43,684 maps at one time in the `rustc` that builds `core`, and they are 3,859 entries. The list grows only in [`room`](Self::room) and [`grow`](Self::grow).
+#[derive(Default)]
 pub struct Vm {
     pub vmas: Vec<Vma>,
     /// The resident-limit refusal line is printed once per address space.
@@ -119,10 +119,33 @@ impl Vm {
         self.vmas.get(i).filter(|v| v.start <= va)
     }
 
-    /// Room for what one call may add (two cuts and an entry); `false` = no memory, nothing changed.
+    /// Room for one entry of the loader's; `false` = no memory, nothing changed.
     #[must_use]
     pub fn grow(&mut self) -> bool {
-        self.vmas.try_reserve(3).is_ok()
+        self.vmas.try_reserve(1).is_ok()
+    }
+
+    /// Room for what a call does to `[lo, hi)`: a cut at each end, `add` new entries, and with `drops` the entries inside go. `false` = the
+    /// list would pass [`VMAS_MOST`] or the kernel's memory is low: nothing changed, and the call answers -ENOMEM. A call after which
+    /// there are no more entries than before is refused only when there is no memory for its cuts, so what is mapped can always go (SR10935).
+    #[must_use]
+    pub fn room(&mut self, lo: u64, hi: u64, add: usize, drops: bool) -> bool {
+        let cuts = [lo, hi].into_iter().filter(|a| self.find(*a).is_some_and(|v| v.start < *a)).count();
+        let after = self.vmas.len() + cuts + add - if drops { self.over(lo, hi).len() } else { 0 };
+        // The list doubles when it is full.
+        let more = if after > self.vmas.capacity() { 2 * after * core::mem::size_of::<Vma>() } else { 0 };
+        (after <= self.vmas.len() || (after <= VMAS_MOST && heap_has(more))) && self.vmas.try_reserve(cuts + add).is_ok()
+    }
+
+    /// The same list for a fork's child; `None` = no memory for it.
+    pub fn copy(&self) -> Option<Vm> {
+        let mut vmas = Vec::new();
+        if !heap_has(self.vmas.len() * core::mem::size_of::<Vma>()) {
+            return None;
+        }
+        vmas.try_reserve_exact(self.vmas.len()).ok()?;
+        vmas.extend(self.vmas.iter().cloned());
+        Some(Vm { vmas, refused: self.refused.clone(), disk: self.disk.clone(), who: self.who.clone() })
     }
 
     /// The entries that have a page in `[lo, hi)`.
@@ -194,19 +217,13 @@ impl Vm {
     }
 
     /// The sub-ranges of `[lo, hi)` no VMA covers.
-    fn holes(&self, lo: u64, hi: u64) -> Vec<(u64, u64)> {
-        let mut out = Vec::new();
+    fn holes(&self, lo: u64, hi: u64) -> impl Iterator<Item = (u64, u64)> + '_ {
         let mut cur = lo;
-        for v in self.over(lo, hi) {
-            if v.start > cur {
-                out.push((cur, v.start));
-            }
-            cur = cur.max(v.end);
-        }
-        if cur < hi {
-            out.push((cur, hi));
-        }
-        out
+        self.over(lo, hi).iter().map(|v| (v.start, v.end)).chain([(hi, hi)]).filter_map(move |(a, b)| {
+            let hole = (cur, a);
+            cur = cur.max(b);
+            (hole.0 < hole.1).then_some(hole)
+        })
     }
 
     fn protect(&mut self, lo: u64, hi: u64, r: bool, w: bool, x: bool) {
@@ -257,6 +274,9 @@ pub fn pool_alloc() -> Option<u64> {
     um::commit(g);
     let used = POOL_PAGES_USED.fetch_add(1, Ordering::Relaxed) + 1;
     POOL_PEAK.fetch_max(used, Ordering::Relaxed);
+    if used % 256 == 0 {
+        super::oom::look_early();
+    }
     if !POOL_LOGGED.swap(true, Ordering::AcqRel) {
         serial_println!("[linuxabi] frame pool: first frame {:#x} (pool {} pages = {} MiB past the heap)", f, pool_total(), pool_total() / 256);
     }
@@ -268,14 +288,20 @@ pub fn pool_alloc() -> Option<u64> {
 pub(super) fn no_room(len: u64) -> bool {
     // The page tables are asked for too: 8 bytes a page.
     let tables = len / 512 + 16 * PAGE;
-    pool_total() != 0 && len.saturating_add(tables) > crate::usermem::room_linux().saturating_add(super::pages::kept_bytes())
+    pool_total() != 0 && len.saturating_add(tables) > crate::usermem::room_linux().saturating_add(super::pages::idle_bytes())
 }
 
 /// Is the kernel heap so low that a program may make the kernel keep nothing more? Then the call answers -ENOMEM.
 pub fn heap_low() -> bool {
-    let n = crate::allocator::heap_free();
-    HEAP_LEAST.fetch_min(n, Ordering::Relaxed);
-    n < HEAP_FLOOR
+    !heap_has(0)
+}
+
+/// May a Linux program make the kernel keep `n` bytes more? Asked where they are taken, with no rest between the two: programs that all
+/// asked first and took later passed the floor together (SR10974).
+pub(super) fn heap_has(n: usize) -> bool {
+    let free = crate::allocator::heap_free();
+    HEAP_LEAST.fetch_min(free, Ordering::Relaxed);
+    free >= HEAP_FLOOR.saturating_add(n)
 }
 
 /// The least [`heap_low`] has seen (`tests linuxmem`).
@@ -314,6 +340,7 @@ pub fn free_frame(f: u64) {
     if super::cow::unshare(f) {
         return; // SELFBUILD4: another address space still holds this frame (copy-on-write fork)
     }
+    super::holders::freed(f);
     if pool_contains(f) {
         if crate::frames::free_page(f) {
             crate::usermem::release_what(crate::usermem::SLOT_NONE, crate::usermem::Pool::Frames, crate::usermem::What::Linux, PAGE); // MEMROOM (REVIEW 6)
@@ -323,6 +350,12 @@ pub fn free_frame(f: u64) {
         unsafe { alloc::alloc::dealloc(f as *mut u8, l) };
         crate::usermem::release_what(crate::usermem::SLOT_NONE, crate::usermem::Pool::Heap, crate::usermem::What::Linux, PAGE); // MEMROOM: the heap frame leaves ring 3's H
     }
+}
+
+/// Has a process with `have` pages all it may have? Only on a machine without a pool. Where there is one, the room that all Linux programs
+/// have is the limit: a page that is mapped several times is one frame (SR10975).
+pub(super) fn past_share(have: usize) -> bool {
+    pool_total() == 0 && have >= HEAP_SHARE
 }
 
 /// The most pages a process can hold: the whole pool (what all programs together may take of it is `usermem`'s).
@@ -408,7 +441,7 @@ impl AddrSpace {
     pub(super) fn take_frame(&self, va: u64) -> Result<u64, Refuse> {
         let have = self.pages();
         let limit = limit_pages();
-        let f = if have >= limit { None } else { frame() };
+        let f = if past_share(have) { None } else { frame() };
         match f {
             Some(f) => Ok(f),
             None => {
@@ -416,7 +449,7 @@ impl AddrSpace {
                 if !self.vm.refused.replace(true) {
                     serial_println!(
                         "[linuxabi] resident limit: resident={} pages tables={} limit={} pages ({} MiB; pool in use {}) va={:#x} -> refused",
-                        have, self.tables.get(), limit, limit / 256, POOL_PAGES_USED.load(Ordering::Relaxed), va
+                        have, self.books.tables.load(Ordering::Relaxed), limit, limit / 256, POOL_PAGES_USED.load(Ordering::Relaxed), va
                     );
                 }
                 Err(Refuse::Budget)
@@ -432,7 +465,7 @@ impl AddrSpace {
             return false;
         };
         unsafe { *slot = (f & ADDR) | OWN | bits };
-        let held = self.held.fetch_add(1, Ordering::Relaxed) + 1;
+        let held = self.book(f & ADDR);
         PEAK_RESIDENT.fetch_max(held as u64, Ordering::Relaxed);
         #[cfg(feature = "witness")]
         if held % 4096 == 0 {
@@ -539,6 +572,11 @@ impl AddrSpace {
 
     /// LNXZEROPAGE (SR10336): [`Self::populate`] for a kernel-side caller (a syscall, the loader): a busy disk is waited for.
     pub(super) fn populate_wait(&self, va: u64, write: bool) -> Result<(u64, u64), Refuse> {
+        self.populate_or(va, write, true)
+    }
+
+    /// [`populate_wait`](Self::populate_wait); without `must` no program ends for the page: full memory is the answer `Budget` (SR10937).
+    pub(super) fn populate_or(&self, va: u64, write: bool, must: bool) -> Result<(u64, u64), Refuse> {
         let mut w = Wait::new();
         loop {
             if crate::arch::sched::current_kill_armed() {
@@ -546,7 +584,7 @@ impl AddrSpace {
             }
             match self.populate(va, write, false) {
                 Err(Refuse::Busy) if w.again() => {}
-                Err(Refuse::Budget) if super::oom::again(&mut w) => {}
+                Err(Refuse::Budget) if must && super::oom::again(&mut w, Some(self)) => {}
                 r => return r,
             }
         }
@@ -566,7 +604,7 @@ impl AddrSpace {
         let slot = self.leaf_at(va)?;
         unsafe { *slot = 0 };
         (e & OWN != 0).then(|| {
-            self.held.fetch_sub(1, Ordering::Relaxed);
+            self.unbook(e & ADDR);
             e & ADDR
         })
     }
@@ -605,21 +643,35 @@ impl AddrSpace {
         if who.is_empty() {
             return Home::default();
         }
-        let shared: Vec<Vma> = self.vm.over(lo, hi).iter().filter(|v| v.shared && v.file.as_ref().is_some_and(|f| only.is_none_or(|k| f.key == *k))).cloned().collect();
+        let shared = self.vm.over(lo, hi).iter().filter(|v| v.shared && v.file.as_ref().is_some_and(|f| only.is_none_or(|k| f.key == *k)));
         let mut n = 0u64;
         let mut home = Home::default();
         // F66 (SR10523): a program's own call (`msync`, `munmap`) stops when the program is being ended. The Log Out does not.
         let own = wait.is_some() && super::proc::cur_info().is_some();
-        let ended = |i: usize| own && (crate::arch::sched::current_kill_armed() || (i % 256 == 255 && crate::fs::diskwait::pause()));
+        let ended = || own && crate::arch::sched::current_kill_armed();
+        // The core is let go after each write and each look at some thousand pages (SR10978). `true` = as `ended`.
+        let rest = || if own { crate::fs::diskwait::pause() } else { crate::fs::diskwait::breathe(); false };
         for v in shared {
             let Some(pin) = v.file.as_ref() else { continue };
             let (mut from, till) = (lo.max(v.start), hi.min(v.end));
             let mut stop = None; // what the pages after this one are told without an ask
             // Some thousand changed pages at a time, so that the list of them is small whatever the file's length (SR10809).
             loop {
-            let dirty: Vec<(u64, u64)> = self.leaves(from, till).filter(|(_, e)| e & DIRTY != 0).take(16 * HOME_RUN).collect();
-            let Some((last, _)) = dirty.last() else { break };
+            let (mut dirty, mut last) = (Vec::new(), None);
+            for (va, e) in self.leaves(from, till).take(16 * HOME_RUN) {
+                last = Some(va);
+                if e & DIRTY != 0 {
+                    dirty.push((va, e));
+                }
+            }
+            let Some(last) = last else { break };
             from = last + PAGE;
+            if rest() {
+                stop = Some(Miss::Busy); // the changed ones among the rest are counted, and stay
+            }
+            if dirty.is_empty() {
+                continue;
+            }
             if home.busy {
                 home.miss(Miss::Busy, dirty.len(), &pin.path);
                 continue;
@@ -644,7 +696,7 @@ impl AddrSpace {
             flush();
             let mut i = 0;
             while i < dirty.len() {
-                if ended(i) {
+                if ended() {
                     stop = Some(Miss::Busy); // they stay changed, and the Log Out writes them
                 }
                 let va = dirty[i].0;
@@ -654,20 +706,27 @@ impl AddrSpace {
                 }
                 // SELFBUILD7 (SR10795): pages that follow one another go home in one write: each write is a commit of the
                 // volume, and a linker's output is a thousand pages.
-                let run = 1 + dirty[i..].windows(2).take(HOME_RUN - 1).take_while(|w| w[1].0 == w[0].0 + PAGE).count();
-                let len = (size - off).min(run as u64 * PAGE) as usize;
+                let mut run = 1 + dirty[i..].windows(2).take(HOME_RUN - 1).take_while(|w| w[1].0 == w[0].0 + PAGE).count();
+                let mut bytes = Vec::new();
+                // A heap that has no room for them all may have it for a few (SR11024).
+                let mut len = (size - off).min(run as u64 * PAGE) as usize;
+                let mut room = stop.is_some() || bytes.try_reserve_exact(len).is_ok();
+                while !room && run > 1 {
+                    run /= 2;
+                    len = len.min(run * PAGE as usize);
+                    room = bytes.try_reserve_exact(len).is_ok();
+                }
                 let run = len.div_ceil(PAGE as usize);
                 let r = match stop {
                     Some(why) => Err(why),
                     None => {
-                        let mut bytes = Vec::with_capacity(len);
-                        for (_, e) in &dirty[i..i + run] {
+                        for (_, e) in dirty[i..i + run].iter().filter(|_| room) {
                             let n = (len - bytes.len()).min(PAGE as usize);
                             // SAFETY: the entry's frame is this space's own while `self` is borrowed (nothing unmaps it), whole
                             // and readable through the identity map; `n` is at most one page.
                             bytes.extend_from_slice(unsafe { core::slice::from_raw_parts((e & ADDR) as *const u8, n) });
                         }
-                        super::filewait::home_write(pin, off, &bytes, wait.as_deref_mut())
+                        if room { super::filewait::home_write(pin, off, &bytes, wait.as_deref_mut()) } else { Err(Miss::Busy) }
                     }
                 };
                 if let Err(why) = r {
@@ -683,6 +742,8 @@ impl AddrSpace {
                     }
                 } else {
                     n += run as u64;
+                    self.books.wrote.store(crate::arch::ms(), Ordering::Relaxed);
+                    rest();
                 }
                 i += run;
             }
@@ -860,7 +921,7 @@ pub fn fault(cr2: u64, err: u64) -> bool {
             // SR10809: the largest Linux program is ended for this page; when that is this one, it ends just below.
             Ask::Full if {
                 mark.get_or_insert_with(super::thread::FaultMark::new);
-                super::oom::again(&mut w)
+                super::oom::again(&mut w, None)
             } => {}
             Ask::Full => {
                 drop((w, mark));
@@ -978,9 +1039,6 @@ pub fn mmap(p: &mut LinuxProc, addr: u64, len: u64, prot: u64, flags: u64, fd: u
         return -EINVAL;
     }
     let Some(len) = page_up(len) else { return -ENOMEM };
-    if p.asp.vm.vmas.len() >= VMAS_MOST || !p.asp.vm.grow() {
-        return -ENOMEM;
-    }
     let (r, w, x) = (prot & 1 != 0, prot & 2 != 0, prot & 4 != 0);
     if w && x {
         return -EACCES; // W^X
@@ -1018,14 +1076,17 @@ pub fn mmap(p: &mut LinuxProc, addr: u64, len: u64, prot: u64, flags: u64, fd: u
         if flags & 0x10 == 0 && p.asp.vm.overlaps(addr, end) {
             return -EEXIST;
         }
+        if !p.asp.vm.room(addr, end, 1, true) {
+            return -ENOMEM;
+        }
         if !unmap_range(p, addr, end) {
             return -EIO;
         }
         addr
     } else {
         match p.asp.vm.gap(len, MMAP_BASE, MMAP_LIMIT).or_else(|| p.asp.vm.gap(len, MMAP2_BASE, MMAP2_LIMIT)) {
-            Some(b) => b,
-            None => return -ENOMEM,
+            Some(b) if p.asp.vm.room(b, b, 1, false) => b,
+            _ => return -ENOMEM,
         }
     };
     let r = r || w || x; // x86: write and execute imply read
@@ -1034,7 +1095,7 @@ pub fn mmap(p: &mut LinuxProc, addr: u64, len: u64, prot: u64, flags: u64, fd: u
     if flags & 0x8000 != 0 {
         // MAP_POPULATE: back it now (best effort, within the budget).
         let mut a = base;
-        while a < base + len && p.asp.populate_wait(a, false).is_ok() {
+        while a < base + len && p.asp.populate_or(a, false, false).is_ok() {
             a += PAGE;
             if (a - base) % STEP == 0 && crate::fs::diskwait::pause() {
                 break;
@@ -1078,9 +1139,10 @@ impl Stale {
 }
 
 /// Drop every page of `[lo, hi)`, some hundred at a time: their entries, then the translations, and only then the frames, which are
-/// another program's from that moment on.
-fn drop_pages(asp: &AddrSpace, lo: u64, hi: u64) {
-    let (mut out, mut from) = ([0u64; 256], lo);
+/// another program's from that moment on. `false` = the task is being ended and the rest of them stays, for the end to give back (SR10956).
+#[must_use]
+fn drop_pages(asp: &AddrSpace, lo: u64, hi: u64) -> bool {
+    let (mut out, mut from, mut pace) = ([0u64; 256], lo, super::space::Pace::default());
     loop {
         let (mut n, mut stale) = (0, Stale::new());
         for (va, e) in asp.leaves(from, hi) {
@@ -1097,19 +1159,23 @@ fn drop_pages(asp: &AddrSpace, lo: u64, hi: u64) {
         stale.flush();
         out[..n].iter().for_each(|f| free_frame(*f));
         if n < out.len() {
-            return;
+            asp.prune(lo, hi);
+            return true;
+        }
+        if pace.due(n as u64) && crate::fs::diskwait::pause() {
+            return false;
         }
     }
 }
 
 /// Write back, unmap and forget `[lo, hi)`. `false` = a changed page of a mapped file did not reach the disk but may: NOTHING was
-/// unmapped (LNXZEROPAGE SR10336: the pages are the only copy; the caller answers -EIO and the program may try again).
+/// unmapped (LNXZEROPAGE SR10336: the pages are the only copy; the caller answers -EIO and the program may try again). Or the program is
+/// being ended, and nobody reads the answer.
 #[must_use]
 pub(super) fn unmap_range(p: &mut LinuxProc, lo: u64, hi: u64) -> bool {
-    if !p.asp.may_go(lo, hi) {
+    if !p.asp.may_go(lo, hi) || !drop_pages(&p.asp, lo, hi) {
         return false;
     }
-    drop_pages(&p.asp, lo, hi);
     p.asp.vm.remove(lo, hi);
     true
 }
@@ -1121,7 +1187,7 @@ pub fn munmap(p: &mut LinuxProc, addr: u64, len: u64) -> i64 {
     }
     let Some(len) = page_up(len) else { return -EINVAL };
     let Some(end) = addr.checked_add(len) else { return -EINVAL };
-    if !p.asp.vm.grow() {
+    if !p.asp.vm.room(addr, end, 0, true) {
         return -ENOMEM;
     }
     if unmap_range(p, addr, end.min(CANON_MAX)) { 0 } else { -EIO }
@@ -1129,7 +1195,9 @@ pub fn munmap(p: &mut LinuxProc, addr: u64, len: u64) -> i64 {
 
 /// Is every page of `[lo, hi)` either inside a VMA or resident (the ELF image, the eager stack)?
 fn mapped_all(p: &LinuxProc, lo: u64, hi: u64) -> bool {
-    p.asp.vm.holes(lo, hi).into_iter().all(|(a, b)| p.asp.leaves(a, b).count() as u64 == (b - a) / PAGE)
+    let mut pace = super::space::Pace::default();
+    // A task that is being ended needs no true answer.
+    p.asp.vm.holes(lo, hi).all(|(a, b)| p.asp.leaves(a, b).take_while(|_| !(pace.due(1) && crate::fs::diskwait::pause())).count() as u64 == (b - a) / PAGE)
 }
 
 /// `mprotect(addr, len, prot)` (10).
@@ -1143,15 +1211,21 @@ pub fn mprotect(p: &mut LinuxProc, addr: u64, len: u64, prot: u64) -> i64 {
     if w && x {
         return -EACCES;
     }
-    if end > CANON_MAX || (p.asp.vm.vmas.len() >= VMAS_MOST || !p.asp.vm.grow()) || !mapped_all(p, addr, end) {
+    if end > CANON_MAX || !p.asp.vm.room(addr, end, 0, false) || !mapped_all(p, addr, end) {
         return -ENOMEM;
     }
     let r = r || w || x;
     p.asp.vm.protect(addr, end, r, w, x);
-    let mut stale = Stale::new();
+    let (mut stale, mut pace) = (Stale::new(), super::space::Pace::default());
     for (va, e) in p.asp.leaves(addr, end) {
         p.asp.reprotect(va, e, r, w, x);
         stale.add(va);
+        if pace.due(1) {
+            core::mem::replace(&mut stale, Stale::new()).flush(); // another thread may run now
+            if crate::fs::diskwait::pause() {
+                return -EINTR; // the program is being ended (SR10978)
+            }
+        }
     }
     stale.flush();
     0
@@ -1170,9 +1244,10 @@ pub fn madvise(p: &mut LinuxProc, addr: u64, len: u64, advice: u64) -> i64 {
         if !p.asp.writeback(addr, end, Some(&mut Wait::new())).is_all() {
             return -EIO;
         }
-        let vmas: Vec<(u64, u64)> = p.asp.vm.over(addr, end).iter().map(|v| (v.start.max(addr), v.end.min(end))).collect();
-        for (a, b) in vmas {
-            drop_pages(&p.asp, a, b);
+        for v in p.asp.vm.over(addr, end) {
+            if !drop_pages(&p.asp, v.start.max(addr), v.end.min(end)) {
+                return -EIO;
+            }
         }
     }
     0
@@ -1185,7 +1260,7 @@ pub fn msync(p: &mut LinuxProc, addr: u64, len: u64, _flags: u64) -> i64 {
     }
     let Some(len) = page_up(len) else { return -ENOMEM };
     let Some(end) = addr.checked_add(len) else { return -ENOMEM };
-    if !p.asp.vm.holes(addr, end).is_empty() {
+    if p.asp.vm.holes(addr, end).next().is_some() {
         return -ENOMEM;
     }
     if p.asp.writeback(addr, end, Some(&mut Wait::new())).is_all() { 0 } else { -EIO } // LNXZEROPAGE (SR10336): EIO, as Linux: the bytes are not on the disk
@@ -1244,14 +1319,16 @@ pub fn brk(p: &mut LinuxProc, want: u64) -> i64 {
     }
     let Some(end) = page_up(want) else { return p.brk as i64 };
     let cur_end = p.brk_mapped;
-    if !p.asp.vm.grow() || (end > cur_end && (p.asp.vm.overlaps(cur_end, end) || no_room(end - cur_end))) {
+    if !p.asp.vm.room(BRK_BASE.max(end.min(cur_end)), cur_end.max(end), (end > cur_end) as usize, end < cur_end) || (end > cur_end && (p.asp.vm.overlaps(cur_end, end) || no_room(end - cur_end))) {
         return p.brk as i64; // SELFBUILD4: a MAP_FIXED mapping sits where the heap would grow (Linux refuses too)
     }
     if end > cur_end {
         p.asp.vm.remove(BRK_BASE, cur_end);
         p.asp.vm.insert(Vma::anon(BRK_BASE, end, true));
     } else if end < cur_end {
-        drop_pages(&p.asp, end, cur_end);
+        if !drop_pages(&p.asp, end, cur_end) {
+            return p.brk as i64;
+        }
         p.asp.vm.remove(end, cur_end);
     }
     p.brk_mapped = end;
@@ -1274,8 +1351,12 @@ pub fn add_stack_vma(asp: &mut AddrSpace) {
     }
 }
 
-/// `sysinfo` totals: (total bytes, free bytes) for a process with `resident` pages.
+/// `sysinfo` totals: (total bytes, free bytes): what Linux programs can still have together (SR10939); `resident` = the caller's pages,
+/// all there is to go by on a machine without a pool.
 pub fn sysinfo_bytes(resident: usize) -> (u64, u64) {
     let total = limit_pages() as u64 * PAGE;
-    (total, total.saturating_sub(resident as u64 * PAGE))
+    if pool_total() == 0 {
+        return (total, total.saturating_sub(resident as u64 * PAGE));
+    }
+    (total, (crate::usermem::room_linux() + super::pages::idle_bytes()).min(total))
 }

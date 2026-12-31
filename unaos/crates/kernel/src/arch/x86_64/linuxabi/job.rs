@@ -72,13 +72,14 @@ pub fn interrupt() -> bool {
     false
 }
 
-/// `TIOCGPGRP`, `TIOCSPGRP` on the console. `None`: another request.
+/// `TIOCGPGRP`, `TIOCSPGRP`, `TIOCGSID` on the console. `None`: another request.
 pub fn ioctl(p: &mut LinuxProc, me: &ProcInfo, req: u64, arg: u64) -> Option<i64> {
     let answer = match req {
         0x540F => match front() {
             Some(g) if g != group(me) => return Some(-ENOTTY),
             _ => group(me),
         },
+        0x5429 => me.sid.load(Acquire),
         0x5410 => {
             let mut b = [0u8; 4];
             if !p.asp.copy_in(arg, &mut b) {
@@ -89,7 +90,7 @@ pub fn ioctl(p: &mut LinuxProc, me: &ProcInfo, req: u64, arg: u64) -> Option<i64
                 return Some(-EINVAL);
             }
             let g = g as u32;
-            if !proc::snapshot().iter().any(|i| !i.reaped.load(Acquire) && group(i) == g) {
+            if proc::dead_group(g) != Some(g) && !proc::snapshot().iter().any(|i| !i.reaped.load(Acquire) && group(i) == g) {
                 return Some(-ESRCH);
             }
             TOLD.store(0, Release);

@@ -10,7 +10,6 @@
 //! image is bounds-checked; W+X segments are refused.
 
 use super::{AddrSpace, PAGE, STACK_PAGES, STACK_TOP};
-use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
 const PT_LOAD: u32 = 1;
@@ -171,42 +170,6 @@ fn finish(entry: u64, segs: Vec<Seg>, phoff: u64, phnum: u64, phent: u64, pie: b
         }
     }
     Ok(Plan { entry, segs, phdr_va, phnum, phent, pie })
-}
-
-/// Map every segment (page permissions = union of the segments that share the page) and copy the file
-/// bytes in. Frames arrive zeroed, so `.bss` and partial-page tails are already zero.
-pub fn load(asp: &mut AddrSpace, img: &[u8], plan: &Plan) -> Result<(), &'static str> {
-    let mut pages: BTreeMap<u64, (bool, bool)> = BTreeMap::new();
-    for s in &plan.segs {
-        let (w, x) = (s.flags & 2 != 0, s.flags & 1 != 0);
-        let mut a = s.vaddr & !(PAGE - 1);
-        let end = (s.vaddr + s.memsz + PAGE - 1) & !(PAGE - 1);
-        while a < end {
-            let e = pages.entry(a).or_insert((false, false));
-            e.0 |= w;
-            e.1 |= x;
-            a += PAGE;
-        }
-    }
-    let (lo, hi) = (*pages.keys().next().unwrap(), *pages.keys().next_back().unwrap() + PAGE);
-    if !plan.pie && !low_window_ok(lo, hi - lo) {
-        return Err("load range is not free RAM on this machine (would overlay the kernel or its heap)");
-    }
-    for (&va, &(w, x)) in &pages {
-        if w && x {
-            return Err("segments share a page with conflicting W/X");
-        }
-        if !asp.map_new(va, w, x) {
-            return Err("out of pages mapping the image");
-        }
-    }
-    for s in &plan.segs {
-        let data = &img[s.off as usize..(s.off + s.filesz) as usize];
-        if !asp.copy_out(s.vaddr, data, true) {
-            return Err("segment copy failed");
-        }
-    }
-    Ok(())
 }
 
 /// Map the stack and build argc/argv/envp/auxv per the System V x86_64 ABI; returns the entry rsp

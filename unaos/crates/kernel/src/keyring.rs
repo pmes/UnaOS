@@ -68,7 +68,7 @@ pub fn kdf_arm() {
 /// Take a run of `m_kib` (replacing a smaller one) and say it. `Err(false)` (said): the pool has no such run;
 /// `Err(true)` (said): the run stayed busy past `KDF_WAIT_MS`.
 fn kdf_take_run(m_kib: u32, at: &str) -> Result<(), bool> {
-    let Some(r) = crate::frames::alloc_run(m_kib as u64 * 1024) else {
+    let Some(r) = crate::usermem::run(m_kib as u64 * 1024) else {
         serial_println!("[holocron] door none reason=kdf-no-run m_kib={} pool_free_kb={} largest_run_kb={} at={}", m_kib, crate::frames::free_bytes() >> 10, largest_run_kb(), at);
         return Err(false);
     };

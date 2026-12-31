@@ -80,7 +80,9 @@ pub fn mremap(p: &mut LinuxProc, old: u64, old_len: u64, new_len: u64, flags: u6
         return -EINVAL;
     }
     let Some(old_end) = old.checked_add(old_len).filter(|e| *e <= CANON_MAX) else { return -EINVAL };
-    if !p.asp.vm.grow() {
+    // A cut at each end of both places and the new entry (SR10935).
+    let shrinks = flags & (MREMAP_FIXED | MREMAP_DONTUNMAP) == 0 && new_len <= old_len;
+    if !if shrinks { p.asp.vm.room(old + new_len, old_end, 0, true) } else { p.asp.vm.room(old, old_end, 3, false) } {
         return -ENOMEM;
     }
     let Some(v) = p.asp.vm.find(old).cloned() else { return -EFAULT };
@@ -146,7 +148,8 @@ pub fn mremap(p: &mut LinuxProc, old: u64, old_len: u64, new_len: u64, flags: u6
     };
     let moved = old_len.min(new_len);
     // The tables of the new place first: a refusal comes before anything has moved.
-    if !p.asp.leaves(old, old + moved).all(|(va, _)| p.asp.leaf_slot(dest + (va - old)).is_some()) {
+    let mut pace = super::space::Pace::default();
+    if !p.asp.leaves(old, old + moved).all(|(va, _)| p.asp.leaf_slot(dest + (va - old)).is_some() && !(pace.due(1) && crate::fs::diskwait::pause())) {
         return -ENOMEM;
     }
     let mut n = 0;
@@ -158,6 +161,10 @@ pub fn mremap(p: &mut LinuxProc, old: u64, old_len: u64, new_len: u64, flags: u6
             }
             n += 1;
         }
+        if pace.due(1) {
+            vm::flush(); // and to the end: a part here and a part there is no mapping
+            crate::fs::diskwait::breathe();
+        }
     }
     let nv = Vma { start: dest, end: dest + new_len, foff: v.foff + (old - v.start), ..v };
     if !dontunmap {
@@ -165,6 +172,7 @@ pub fn mremap(p: &mut LinuxProc, old: u64, old_len: u64, new_len: u64, flags: u6
     }
     p.asp.vm.insert(nv);
     vm::flush();
+    p.asp.prune(old, old + moved);
     MREMAP_MOVED.fetch_add(1, Ordering::Relaxed);
     MREMAP_PAGES.fetch_add(n, Ordering::Relaxed);
     dest as i64

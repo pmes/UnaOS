@@ -78,7 +78,7 @@ pub struct Ask<'a> { pub slot: usize, pub pool: Pool, pub bytes: u64, pub kernel
 
 /// A granted ask: PENDING until `commit` / `settle` (held) or `cancel` (gone). Not `Copy`: spent once.
 #[must_use]
-pub struct Grant { slot: usize, pool: Pool, bytes: u64, kernel_extra: u64, class: Option<CapOn>, sgen: u64, linux: bool }
+pub struct Grant { slot: usize, pool: Pool, bytes: u64, kernel_extra: u64, class: Option<CapOn>, sgen: u64, linux: bool, open: usize }
 
 impl Grant {
     pub fn bytes(&self) -> u64 { self.bytes }
@@ -95,6 +95,9 @@ impl Grant {
             PEND[i][s].fetch_add(b + kx, Relaxed);
             if let Some(c) = class {
                 PC[c as usize][s].fetch_add(b, Relaxed);
+            }
+            if let Some(o) = OPEN.get(self.open) {
+                o.slot.store(s, Relaxed);
             }
             SGEN[s].load(Relaxed)
         });
@@ -226,6 +229,9 @@ pub fn slot_end(s: usize) {
             let pd = PEND[p][s].swap(0, AcqRel);
             if pd != 0 {
                 sub(&TOT_P[p], pd);
+                if p == Pool::Frames as usize {
+                    (0..OPEN.len()).filter(|i| OPEN[*i].slot.load(Relaxed) == s && OPEN[*i].task.load(Relaxed) != 0).for_each(|i| close_one(i, u64::MAX));
+                }
                 back += pd;
                 maybe_disarm(p);
             }
@@ -296,6 +302,8 @@ fn global_room(p: Pool, x: u64, linux: bool) -> (u64, u64) {
     let (h, pd) = (TOT_H[i].load(Relaxed), TOT_P[i].load(Relaxed));
     let lim = LIMIT[i].load(Relaxed);
     let f_eff = if lim != 0 { f.min(lim.saturating_sub(h + pd)) } else { f };
+    // For Linux programs: less what is drawn of the native part already, and what is free where no page of theirs goes.
+    let (pd, f_eff) = if linux && p == Pool::Frames && lim == 0 { (pd.saturating_sub(drawn_now()), f_eff.saturating_sub(crate::frames::loose())) } else { (pd, f_eff) };
     let r = if p == Pool::Frames && lim == 0 { reserve(crate::frames::pool_total()) } else { 0 }; // a pool modelled by a test: the plain rule
     (rule(linux, f_eff, h, HL[i].load(Relaxed), K[i].load(Relaxed), pd, x, r), f_eff)
 }
@@ -322,6 +330,25 @@ pub fn reclaim(r: &Refusal) -> bool {
     }
     #[cfg(not(all(target_arch = "x86_64", feature = "linuxabi")))]
     false
+}
+
+/// The budget had room and no run of whole granules was found: kept pages of files lie in too many of them. Some thousand go back; `true`:
+/// some did, look again (SR10938). The caller holds no lock.
+pub fn make_whole() -> bool {
+    #[cfg(all(target_arch = "x86_64", feature = "linuxabi"))]
+    return (0..16).fold(false, |any, _| crate::arch::linuxabi::pages::give_back() || any);
+    #[cfg(not(all(target_arch = "x86_64", feature = "linuxabi")))]
+    false
+}
+
+/// [`crate::frames::alloc_run`], and again after [`make_whole`] until no kept page is left to give.
+pub fn run(bytes: u64) -> Option<crate::frames::Run> {
+    loop {
+        match crate::frames::alloc_run(bytes) {
+            None if make_whole() => {}
+            r => return r,
+        }
+    }
 }
 
 /// [`ask`], and again after a [`reclaim`], a few times: for an asker that holds no lock.
@@ -373,10 +400,11 @@ pub fn ask(a: Ask) -> Result<Grant, Refusal> {
         if LIMIT[i].load(Relaxed) != 0 && TOT_H[i].load(Relaxed) + TOT_P[i].load(Relaxed) > LIMIT_AT[i].load(Relaxed) {
             LIMIT_ROSE[i].store(true, Relaxed);
         }
-        Ok(if s < N { SGEN[s].load(Relaxed) } else { 0 })
+        let open = if a.pool == Pool::Frames && !matches!(a.what, What::Linux) { open_one(s, a.bytes + a.kernel_extra) } else { usize::MAX };
+        Ok((if s < N { SGEN[s].load(Relaxed) } else { 0 }, open))
     });
     match r {
-        Ok(sg) => Ok(Grant { slot: s, pool: a.pool, bytes: a.bytes, kernel_extra: a.kernel_extra, class: class.filter(|&c| c != CapOn::Read), sgen: sg, linux: matches!(a.what, What::Linux) }),
+        Ok((sg, open)) => Ok(Grant { open, slot: s, pool: a.pool, bytes: a.bytes, kernel_extra: a.kernel_extra, class: class.filter(|&c| c != CapOn::Read), sgen: sg, linux: matches!(a.what, What::Linux) }),
         Err((why, room, held, free)) => {
             let free = if free == 0 { pool_free(a.pool) } else { free };
             Err(Refusal { ask: a, why, room, held, free })
@@ -414,8 +442,85 @@ fn say_drift(at: &str, drift: bool) {
 static DRIFT_SAID_MS: AtomicU64 = AtomicU64::new(0);
 static DRIFT_SAID_N: AtomicU64 = AtomicU64::new(0);
 
-/// The grant leaves the pending books; `false` = stale (its slot ended since: `slot_end` already returned it).
-fn unpend(g: &Grant) -> bool {
+/// The open grants of native programs in the frames pool, and what each has drawn: a frame is taken before its grant is settled, and would
+/// be counted twice in what Linux programs have no room for (SR10975). A frame is drawn by the TASK that asked: the kernel's own taking in
+/// another task is not a part of the promise (SR11021). In the same task the two cannot be told apart, for a grant does not come along when
+/// its frames are taken. A grant that finds no place here counts as not drawn: Linux programs then have less room for as long as it is open.
+struct Open {
+    /// The task's id + 1; [`u64::MAX`] = no task; 0 = the place is free.
+    task: AtomicU64,
+    slot: AtomicUsize,
+    bytes: AtomicU64,
+    drawn: AtomicU64,
+}
+static OPEN: [Open; 32] = [const { Open { task: AtomicU64::new(0), slot: AtomicUsize::new(SLOT_NONE), bytes: AtomicU64::new(0), drawn: AtomicU64::new(0) } }; 32];
+/// How many places of [`OPEN`] are taken: with none, taking a frame looks at nothing.
+static OPENS: AtomicU64 = AtomicU64::new(0);
+
+fn this_task() -> u64 {
+    crate::arch::sched::current_id().map_or(u64::MAX, |t| t + 1)
+}
+
+/// Under `BUDGET`.
+fn open_one(slot: usize, bytes: u64) -> usize {
+    let Some(i) = OPEN.iter().position(|o| o.task.load(Relaxed) == 0) else { return usize::MAX };
+    let o = &OPEN[i];
+    o.slot.store(slot, Relaxed);
+    o.bytes.store(bytes, Relaxed);
+    o.drawn.store(0, Relaxed);
+    o.task.store(this_task(), Release);
+    OPENS.fetch_add(1, Relaxed);
+    i
+}
+
+/// Under `BUDGET`: the place `i` is free. What was drawn past `took` was for another grant of the same task.
+fn close_one(i: usize, took: u64) {
+    let Some(o) = OPEN.get(i) else { return };
+    let task = o.task.swap(0, AcqRel);
+    if task == 0 {
+        return;
+    }
+    OPENS.fetch_sub(1, Relaxed);
+    let more = o.drawn.swap(0, Relaxed).saturating_sub(took);
+    if more != 0 {
+        draw(task, more);
+    }
+}
+
+fn draw(task: u64, n: u64) {
+    let mut n = n;
+    let mut last = None;
+    for o in OPEN.iter().filter(|o| o.task.load(Acquire) == task) {
+        let part = o.bytes.load(Relaxed).saturating_sub(o.drawn.load(Relaxed)).min(n);
+        o.drawn.fetch_add(part, Relaxed);
+        n -= part;
+        last = Some(o);
+        if n == 0 {
+            return;
+        }
+    }
+    if let Some(o) = last {
+        o.drawn.fetch_add(n, Relaxed); // more than was asked: it goes with the settling
+    }
+}
+
+/// `n` bytes of frames were taken, not for a Linux program ([`crate::frames`]).
+pub fn drawn(n: u64) {
+    if OPENS.load(Relaxed) != 0 {
+        draw(this_task(), n);
+    }
+}
+
+/// Of the pending bytes of the frames pool, those that are taken already.
+fn drawn_now() -> u64 {
+    if OPENS.load(Relaxed) == 0 {
+        return 0;
+    }
+    OPEN.iter().filter(|o| o.task.load(Acquire) != 0).map(|o| o.drawn.load(Relaxed).min(o.bytes.load(Relaxed))).sum()
+}
+
+/// The grant leaves the pending books, and the `took` bytes that were taken by it the drawn ones; `false` = stale (its slot ended since: `slot_end` already returned it).
+fn unpend(g: &Grant, took: u64) -> bool {
     let i = g.pool as usize;
     if g.slot < N && SGEN[g.slot].load(Relaxed) != g.sgen {
         return false;
@@ -427,6 +532,7 @@ fn unpend(g: &Grant) -> bool {
             d |= sub(&PC[c as usize][g.slot], g.bytes);
         }
     }
+    close_one(g.open, took);
     if d {
         DRIFT_AT.store(1, Relaxed);
     }
@@ -445,7 +551,7 @@ fn maybe_disarm(i: usize) {
 pub fn settle(g: Grant, used: u64) {
     let over = used > g.bytes;
     let d = budget(|| {
-        if !unpend(&g) {
+        if !unpend(&g, used + g.kernel_extra) {
             return false;
         }
         let i = g.pool as usize;
@@ -479,7 +585,7 @@ pub fn commit(g: Grant) {
 /// The grant is not used (a transient ask's work is done, or the caller gave up).
 pub fn cancel(g: Grant) {
     let d = budget(|| {
-        unpend(&g);
+        unpend(&g, 0);
         maybe_disarm(g.pool as usize);
         DRIFT_AT.swap(0, Relaxed) != 0
     });

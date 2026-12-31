@@ -368,9 +368,10 @@ pub fn deliver(info: &ProcInfo, ktop: u64, a: [u64; 6], rc: i64) -> i64 {
     if !ok {
         // No room for the frame (or no trampoline): Linux forces SIGSEGV.
         serial_println!("[linuxabi] signal {} pid={}: frame at {:#x} unwritable -> SIGSEGV", sig, info.pid, frame);
-        super::thread::kill_group(info.pid);
-        info.killsig.store(11, Ordering::Release);
-        info.kill.request();
+        if info.oom.load(Ordering::Acquire) == 0 {
+            info.killsig.store(11, Ordering::Release); // else it is ending for want of memory, and that is what its parent is told (SR10937)
+        }
+        info.end(None);
         return rc;
     }
     fset(ktop, 8, frame);
@@ -392,9 +393,10 @@ pub fn sigreturn(p: &mut LinuxProc, info: &ProcInfo, ktop: u64) -> i64 {
     let usp = fw(ktop, 16);
     let mut uc = [0u8; UC_SIZE];
     if !p.asp.copy_in(usp, &mut uc) {
-        super::thread::kill_group(info.pid);
-        info.killsig.store(11, Ordering::Release);
-        info.kill.request();
+        if info.oom.load(Ordering::Acquire) == 0 {
+            info.killsig.store(11, Ordering::Release); // else it is ending for want of memory, and that is what its parent is told (SR10937)
+        }
+        info.end(None);
         return -EFAULT;
     }
     let mc = |i: usize| u64_at(&uc, 40 + i * 8);

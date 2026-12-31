@@ -12,7 +12,7 @@
 //! there `run` is one ask, as before.
 
 use super::vfs::{is_busy, VfsError};
-use crate::drivers::block::{busy_park, park_keep, park_plain, park_renew, ParkScope, ParkStep, PARK_SITE_CLAIM};
+use crate::drivers::block::{busy_park, park_keep, park_renew, ParkScope, ParkStep, PARK_SITE_CLAIM};
 
 /// The longest a caller waits for one answer. A park scope's own bound is about 6 s; one legal commit has been seen to
 /// hold the native volume for 10 s, so the scope is renewed inside this bound.
@@ -27,17 +27,28 @@ pub struct Wait {
     scope: Option<ParkScope>,
     /// Inside a Linux program's syscall the bound is the syscall's, shared by all its waits.
     shared: bool,
+    renewed: u8,
 }
 
 impl Wait {
     pub const fn new() -> Wait {
-        Wait { t0: None, opened: 0, scope: None, shared: true }
+        Wait { t0: None, opened: 0, scope: None, shared: true, renewed: 0 }
     }
 
     /// A wait with a clock of its own (a page fault: the syscall clock belongs to another thread).
     #[allow(dead_code)] // x86 `linuxabi`
     pub const fn alone() -> Wait {
-        Wait { t0: None, opened: 0, scope: None, shared: false }
+        Wait { t0: None, opened: 0, scope: None, shared: false, renewed: 0 }
+    }
+
+    /// Its bound is over: once more as long, with a clock of its own. `false`: that was done `most` times (SR11025).
+    #[allow(dead_code)] // x86 `linuxabi`
+    pub fn renew(&mut self, most: u8) -> bool {
+        if self.renewed >= most {
+            return false;
+        }
+        *self = Wait { renewed: self.renewed + 1, ..Wait::alone() };
+        true
     }
 
     /// Sleep one tick before the next ask. `false` = stop asking: the bound passed, the task is being ended, or this
@@ -57,8 +68,8 @@ impl Wait {
         }
         match busy_park(PARK_SITE_CLAIM) {
             ParkStep::Slept => true,
-            ParkStep::Stop => false,
-            ParkStep::NotMine => park_plain(), // the scope table is full: the wait still happens
+            // Not here, or no slot for it: it does not sleep where it might be ended with a lock held (SR10957).
+            ParkStep::Stop | ParkStep::NotMine => false,
         }
     }
 }
@@ -70,6 +81,10 @@ fn call_clock(now: u64) -> u64 {
     }
     now
 }
+
+/// What [`kept`] gives.
+#[cfg(all(target_arch = "x86_64", feature = "linuxabi"))]
+pub type Kept = ParkScope;
 
 /// A park scope for a call that holds its process's lock: a task ended while it sleeps here gives the lock back first.
 #[cfg(all(target_arch = "x86_64", feature = "linuxabi"))]
@@ -109,16 +124,25 @@ pub fn pause() -> bool {
         return true;
     }
     let _s = kept();
-    let may = !sched::preemptoff::witness().0 && sched::current_id().is_some_and(crate::drivers::block::park_keeps);
-    if may {
-        sched::yield_now();
-    }
+    let may = breathe();
     #[cfg(feature = "witness")]
     while may && crate::arch::ms() < HOLD_TO.load(core::sync::atomic::Ordering::Acquire) {
         HELD.store(true, core::sync::atomic::Ordering::Release);
         sched::yield_now();
     }
     sched::current_kill_armed()
+}
+
+/// [`pause`] for work that is finished whatever is asked of the task: memory that goes back (SR10956). `true` = the others could run.
+#[cfg(all(target_arch = "x86_64", feature = "linuxabi"))]
+pub fn breathe() -> bool {
+    use crate::arch::sched;
+    let _s = kept();
+    let may = !sched::preemptoff::witness().0 && sched::current_id().is_some_and(crate::drivers::block::park_keeps);
+    if may {
+        sched::yield_now();
+    }
+    may
 }
 
 /// Ask the disk through `f`; while it answers busy, wait and ask again. `f` changed nothing when it answered busy.

@@ -94,6 +94,9 @@ impl KSpace<'_> {
         if w && x || len == 0 || va & (PAGE - 1) != 0 || len & (PAGE - 1) != 0 {
             return false;
         }
+        if !self.asp.vm.room(va, va + len, 1, true) {
+            return false;
+        }
         self.asp.vm.remove(va, va + len);
         self.asp.vm.insert(Vma { start: va, end: va + len, r, w, x, shared: false, file, foff });
         true

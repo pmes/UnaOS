@@ -1,0 +1,229 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 The Architect & Una
+
+//! Host tests of the kernel's Linux memory (LEDGER SR10930): `frames.rs`, `usermem.rs` and, of `linuxabi`, `space`, `table`, `vm`,
+//! `cow`, `oom`, `pages`, `thread`, `fd`, `memcard` and `lines` are the kernel's own files, by path. This file and
+//! `arch/linuxabi.rs` stand in for the rest. Page tables are real tables in a pool that is one anonymous mapping of the host.
+//!
+//! The pool is made once in a process, so each test runs in a process of its own ([`alone`]), one at a time: some touch 600 MB.
+#![cfg(all(test, target_arch = "x86_64", target_os = "linux"))]
+#![allow(dead_code, unused_imports, clippy::all)]
+
+extern crate alloc;
+extern crate self as spin;
+extern crate self as x86_64;
+
+use core::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::*};
+use std::alloc::{GlobalAlloc, Layout, System};
+
+// ---- the kernel's words ----
+/// `LINUXMEM_LOUD=1` shows the serial line.
+pub fn loud() -> bool { std::env::var_os("LINUXMEM_LOUD").is_some() }
+#[macro_export]
+macro_rules! serial_println { ($($t:tt)*) => { if $crate::loud() { println!("      serial: {}", format!($($t)*)) } } }
+#[macro_export]
+macro_rules! bootlog_println { ($($t:tt)*) => { $crate::serial_println!($($t)*) } }
+
+// ---- `x86_64` and `spin`, as far as these files use them ----
+pub struct Spin;
+#[derive(Clone, Copy)]
+pub struct VirtAddr(pub u64);
+impl VirtAddr {
+    pub fn new_truncate(v: u64) -> Self { VirtAddr(v) }
+    pub fn try_new(v: u64) -> Result<Self, ()> { if v < 1 << 47 { Ok(VirtAddr(v)) } else { Err(()) } }
+}
+pub mod instructions {
+    pub mod interrupts { pub fn without_interrupts<R>(f: impl FnOnce() -> R) -> R { crate::masked(f) } }
+    pub mod tlb { pub fn flush(_: crate::VirtAddr) {} }
+}
+
+/// How deep in `without_interrupts` this core is.
+pub static MASKED: AtomicUsize = AtomicUsize::new(0);
+pub fn masked<R>(f: impl FnOnce() -> R) -> R {
+    MASKED.fetch_add(1, SeqCst);
+    let r = f();
+    MASKED.fetch_sub(1, SeqCst);
+    r
+}
+
+// ---- the heap: it counts what is out, and can be told to have nothing more ----
+struct Heap;
+#[global_allocator]
+static HEAP: Heap = Heap;
+static OUT: AtomicUsize = AtomicUsize::new(0);
+/// Set: no allocation is answered.
+pub static DRY: AtomicBool = AtomicBool::new(false);
+/// Allocations of more than this many bytes are refused.
+pub static MOST: AtomicUsize = AtomicUsize::new(usize::MAX);
+// SAFETY: the system's allocator, with a count beside it.
+unsafe impl GlobalAlloc for Heap {
+    unsafe fn alloc(&self, l: Layout) -> *mut u8 {
+        if DRY.load(Relaxed) || l.size() > MOST.load(Relaxed) { return core::ptr::null_mut() }
+        OUT.fetch_add(l.size(), Relaxed);
+        unsafe { System.alloc(l) }
+    }
+    unsafe fn dealloc(&self, p: *mut u8, l: Layout) {
+        OUT.fetch_sub(l.size(), Relaxed);
+        unsafe { System.dealloc(p, l) }
+    }
+}
+pub fn heap_out() -> usize { OUT.load(Relaxed) }
+
+// ---- the kernel around the files ----
+pub mod sync {
+    /// A lock that is taken already is a core that spins for ever: said at once.
+    pub struct Mutex<T: ?Sized>(std::sync::Mutex<T>);
+    pub struct MutexGuard<'a, T: ?Sized, R = crate::Spin>(std::sync::MutexGuard<'a, T>, core::marker::PhantomData<R>);
+    impl<T> Mutex<T> {
+        pub const fn new(v: T) -> Self { Mutex(std::sync::Mutex::new(v)) }
+        pub fn lock(&self) -> MutexGuard<'_, T> { self.try_lock().expect("lock taken: a spin on this core") }
+        pub fn try_lock(&self) -> Option<MutexGuard<'_, T>> { self.0.try_lock().ok().map(|g| MutexGuard(g, core::marker::PhantomData)) }
+        pub fn get_mut(&mut self) -> &mut T { self.0.get_mut().unwrap() }
+    }
+    impl<T: ?Sized, R> core::ops::Deref for MutexGuard<'_, T, R> { type Target = T; fn deref(&self) -> &T { &self.0 } }
+    impl<T: ?Sized, R> core::ops::DerefMut for MutexGuard<'_, T, R> { fn deref_mut(&mut self) -> &mut T { &mut self.0 } }
+}
+pub mod callout {
+    pub static POSTED: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+    pub fn post(_: &[u8], _: &[u8], _: &[u8], _: &[u8], _: u8, _: &[u8]) -> bool { POSTED.fetch_add(1, core::sync::atomic::Ordering::Relaxed); true }
+    pub fn oom_end(_: usize) {}
+}
+pub mod procslot { pub const SLOT_ID_MAX: usize = 127; }
+pub mod allocator {
+    pub static FREE: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(200 << 20);
+    pub fn heap_free() -> usize { FREE.load(core::sync::atomic::Ordering::Relaxed) }
+    pub fn heap_bounds() -> (usize, usize) { (0, 0) }
+}
+pub mod tests { pub fn defer(_: &str, _: fn()) -> bool { true } }
+pub mod drivers {
+    pub use crate::parktab;
+    pub mod block { pub struct NoPark; impl NoPark { pub fn hold() -> Self { NoPark } } } }
+/// The disk: one volume whose files are zeros; `BUSY` = it does not answer.
+pub mod fs {
+    use core::sync::atomic::{AtomicBool, Ordering::*};
+    pub static BUSY: AtomicBool = AtomicBool::new(false);
+    /// The number of every file's last change.
+    pub static CHANGE: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(1);
+    /// It answers again at this `arch::ms`.
+    pub static BACK: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+    pub mod vfs {
+        #[derive(Debug, Clone)] pub enum VfsError { NoSuchPath, Denied, Backend(&'static str) }
+        pub const BUSY: &str = "busy"; pub const BUSY_WORDS: &str = "the disk is busy";
+        pub fn is_busy(e: &VfsError) -> bool { matches!(e, VfsError::Backend("busy")) }
+    }
+    pub mod fat { pub enum FatError { Busy, Io } pub fn settle_dirent(_: u32) -> Result<(), FatError> { Ok(()) } }
+    pub mod openobj {
+        #[derive(Clone, Copy, PartialEq, Eq)] pub enum ObjKey { Native(u64), Fat { source: u32 } }
+        pub struct Pin { pub key: ObjKey, pub path: String }
+        pub type ObjRef = std::sync::Arc<Pin>;
+        pub fn open_obj(_: &str, _: bool, _: bool, _: &str) -> Result<ObjRef, super::vfs::VfsError> { Err(super::vfs::VfsError::NoSuchPath) }
+        pub fn stat_obj(_: &ObjRef) -> Result<(bool, u64, u64), super::vfs::VfsError> { Ok((false, 4 << 30, 0)) }
+        /// Byte `k` of every file is `k % 251`.
+        pub fn read_obj(_: &ObjRef, off: u64, n: usize) -> Result<Vec<u8>, super::vfs::VfsError> { Ok((off..off + n as u64).map(|k| (k % 251) as u8).collect()) }
+    }
+    pub mod unafs {
+        pub struct Fs; pub struct Inode { pub size: u64 }
+        impl Fs {
+            pub fn has_staged(&self) -> bool { false } pub fn view_number(&self) -> u64 { 1 } pub fn root_generation(&self) -> u64 { 1 }
+            pub fn change_of(&self, _: u64) -> (u64, bool) { (super::CHANGE.load(core::sync::atomic::Ordering::Relaxed), false) } pub fn read_inode(&self, _: u64) -> Result<Inode, ()> { Ok(Inode { size: 4 << 30 }) }
+        }
+        pub fn with_unafs_read<R>(f: impl FnOnce(&Fs) -> R) -> Result<R, ()> { Ok(f(&Fs)) }
+    }
+    pub mod pathauth { pub fn session_principal() -> Option<String> { None } pub fn notice(_: &[u8], _: &[u8]) -> bool { false } pub fn notice_over(_: &[u8]) {} }
+    pub mod users { pub fn lost_later(_: &str, _: String) {} }
+    pub mod diskwait {
+        pub struct Kept;
+        pub fn kept() -> Kept { Kept }
+        pub const BOUND_MS: u64 = 30_000;
+        /// The other tasks of the core may run here: what is measured is the core's time between two of these ([`longest`]).
+        pub fn breathe() {
+            use core::sync::atomic::Ordering::*;
+            let (n, t) = (BREATHS.fetch_add(1, Relaxed) + 1, cpu_ns());
+            LONGEST.fetch_max(t - LAST.swap(t, Relaxed), Relaxed);
+            if n == END_AT.load(Relaxed) && let Some(t) = crate::arch::sched::current() {
+                // SAFETY: a switch outlives the task that has it.
+                unsafe { (*t.kill).request() }
+            }
+        }
+        pub fn pause() -> bool {
+            breathe();
+            let h = HOOK.lock().unwrap().take();
+            if let Some(f) = h { f() }
+            crate::arch::sched::current_kill_armed()
+        }
+        /// What another task does at the next `pause`.
+        pub static HOOK: std::sync::Mutex<Option<fn()>> = std::sync::Mutex::new(None);
+        pub static BREATHS: super::super::AtomicU64 = super::super::AtomicU64::new(0);
+        /// The running program is asked to end at this breath.
+        pub static END_AT: super::super::AtomicU64 = super::super::AtomicU64::new(u64::MAX);
+        static LAST: super::super::AtomicU64 = super::super::AtomicU64::new(0);
+        static LONGEST: super::super::AtomicU64 = super::super::AtomicU64::new(0);
+        /// This thread's own time on a core: what else the host does is not in it.
+        fn cpu_ns() -> u64 {
+            unsafe extern "C" { fn clock_gettime(c: i32, t: *mut [i64; 2]) -> i32; }
+            let mut t = [0i64; 2];
+            // SAFETY: `t` is a timespec; 3 = CLOCK_THREAD_CPUTIME_ID.
+            unsafe { clock_gettime(3, &mut t) };
+            t[0] as u64 * 1_000_000_000 + t[1] as u64
+        }
+        /// Microseconds of the longest time `f` keeps the core, and of all of it.
+        pub fn longest<R>(f: impl FnOnce() -> R) -> (R, u64, u64) {
+            use core::sync::atomic::Ordering::*;
+            let t0 = cpu_ns();
+            LAST.store(t0, Relaxed);
+            LONGEST.store(0, Relaxed);
+            let r = f();
+            let t = cpu_ns();
+            LONGEST.fetch_max(t - LAST.load(Relaxed), Relaxed);
+            (r, LONGEST.load(Relaxed) / 1000, (t - t0) / 1000)
+        }
+        /// When the running system call first met a busy disk; 0 = not yet.
+        pub static CALL_T0: super::super::AtomicU64 = super::super::AtomicU64::new(0);
+        /// One sleep: the other tasks of the core run ([`crate::others`]).
+        pub struct Wait(u64, bool, u8);
+        impl Wait {
+            pub const fn new() -> Self { Wait(0, true, 0) }
+            pub const fn alone() -> Self { Wait(0, false, 0) }
+            pub fn renew(&mut self, most: u8) -> bool { self.2 < most && { *self = Wait(0, false, self.2 + 1); true } }
+            pub fn again(&mut self) -> bool {
+                if self.0 == 0 { self.0 = Some(CALL_T0.load(core::sync::atomic::Ordering::Relaxed)).filter(|t| self.1 && *t != 0).unwrap_or(crate::arch::ms()) }
+                if crate::arch::ms() - self.0 >= BOUND_MS { return false }
+                crate::others();
+                !crate::arch::sched::current_kill_armed()
+            }
+        }
+    }
+}
+
+pub static NOW: AtomicU64 = AtomicU64::new(1000);
+pub mod arch {
+    pub fn without_interrupts<R>(f: impl FnOnce() -> R) -> R { crate::masked(f) }
+    pub fn ms() -> u64 { crate::NOW.load(core::sync::atomic::Ordering::Relaxed) }
+    pub fn ticks() -> u64 { ms() }
+    pub fn now_cycles() -> u64 { 1 }
+    pub mod percpu { pub struct Cpu { pub cpu_index: u32 } pub fn this_cpu() -> Cpu { Cpu { cpu_index: 0 } } }
+    pub mod memory {
+        pub static KPML4: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+        pub static POOL: std::sync::OnceLock<Vec<(u64, u64)>> = std::sync::OnceLock::new();
+        pub fn kernel_cr3() -> u64 { *KPML4.get().unwrap() }
+        pub fn current_cr3() -> u64 { 0 }
+        pub unsafe fn load_cr3(_: u64) {}
+        pub fn current_slot() -> Option<usize> { None }
+        pub fn selfbuild3_heap_window() -> (u64, u64) { (0, 0) }
+        pub fn selfbuild3_usable_ram() -> Vec<(u64, u64)> { POOL.get().unwrap().clone() }
+        pub fn region_is_usable(_: u64, _: u64) -> bool { true }
+        pub fn translate(v: u64) -> Option<u64> { Some(v) }
+    }
+    pub mod sched;
+    pub mod linuxabi;
+}
+#[path = "../../kernel/src/frames.rs"]
+pub mod frames;
+#[path = "../../kernel/src/usermem.rs"]
+pub mod usermem;
+
+#[path = "../../kernel/src/drivers/parktab.rs"]
+pub mod parktab;
+
+mod memtests;
+pub use memtests::others;

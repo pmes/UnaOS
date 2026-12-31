@@ -1,0 +1,675 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 The Architect & Una
+
+//! CHARTER: Kernel — driver
+//!
+//! The table of Linux processes: a process's record, who is running, and what an ended one gives back. Moved whole out of `proc.rs`
+//! (LEDGER SR10930) so that the host tests of `crates/linuxmem-host` compile this text itself. Lock order: `proc.rs`'s head note.
+
+use super::{AddrSpace, LinuxProc, CANON_MAX};
+use crate::arch::sched::KillSwitch;
+use alloc::string::String;
+use alloc::sync::Arc;
+use alloc::vec::Vec;
+use core::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, AtomicU64, Ordering};
+
+const LIVE: i64 = -1;
+
+pub struct ProcInfo {
+    /// Who it is: no other process of the session has or had it.
+    pub pid: u32,
+    /// The same over all runs since boot, where pids begin at 1 again: its number among all processes ever made (SR11033).
+    pub born: u64,
+    /// The address of its top page table, which the scheduler and the tables beside this one go by while it lives. It says who somebody is
+    /// only until [`freed`](Self::freed): then the frame is anybody's, the next child's as a rule (SR10932).
+    pub pml4: u64,
+    pub ppid: AtomicU32,
+    pub pgid: AtomicU32,
+    /// SR11028, for the choice of who ends (`choice.rs`); `ppid` does not say it, for it changes when the parent ends. The NODE it is in, a
+    /// program with its forks that run nothing else: the pid of the process that began it. Set at the fork, and anew at `execve`.
+    pub unit: AtomicU32,
+    /// The node that its node was started from; 0 = the first program has none.
+    pub above: AtomicU32,
+    /// Who forked it, or, when that one has ended, who forked that one; and whether it is the first of these.
+    maker: AtomicU32,
+    moved: AtomicBool,
+    /// -1 = live; else the Linux wait status (exit code << 8, or the fatal signal number).
+    pub state: AtomicI64,
+    pub exit_tick: AtomicU64,
+    pub killsig: AtomicU32,
+    pub reaped: AtomicBool,
+    /// Its parent has ended: it is under the first process, which did not start it and does not wait for it. Nobody does.
+    pub orphan: AtomicBool,
+    pub freed: AtomicBool,
+    pub kill: Arc<KillSwitch>,
+    /// The switch of every task it was given: its memory goes back when none of them is left, and not before.
+    tasks: crate::sync::Mutex<Vec<Arc<KillSwitch>>>,
+    /// `arch::ms` when it was asked to end, 0 = not. Set before anyone of it is asked, and never taken back: it gets no new task and no child.
+    ending: AtomicU64,
+    pub lp: Arc<crate::sync::Mutex<LinuxProc>>,
+    /// LNXZEROPAGE (SR10336): `LinuxProc::principal`, which never changes, readable while a syscall holds `lp` for the disk.
+    pub owner: String,
+    /// LNXZEROPAGE (SR10336): `arch::ms` of the first busy disk answer in the syscall that holds `lp` now, 0 = none: all its
+    /// waits for the disk share one bound (`diskwait::Wait`). Set back at the start and end of each pass (`dispatch`).
+    pub wait_t0: AtomicU64,
+    /// The program file it runs, readable without its lock.
+    pub name: crate::sync::Mutex<super::memcard::Name>,
+    /// What it is charged with.
+    pub books: Arc<super::space::Books>,
+    /// SR10809: `arch::ms` when it was ended because the machine's memory was full, 0 = not ([`super::oom`]).
+    pub oom: AtomicU64,
+    /// SR10522: the call its task is in; a threaded process keeps one per thread (`Thr::call`).
+    pub call: InCall,
+}
+
+/// SR10522: the kernel call a task is in, for the line that names what a session's end hangs on.
+pub struct InCall {
+    /// The number + 1; 0 = in none.
+    nr: AtomicU64,
+    since: AtomicU64,
+    task: AtomicU64,
+}
+
+/// [`InCall`]'s number for a page fault that waits for the disk.
+pub const PAGE_FAULT: u64 = u64::MAX - 1;
+
+impl InCall {
+    pub const fn new() -> InCall {
+        InCall { nr: AtomicU64::new(0), since: AtomicU64::new(0), task: AtomicU64::new(0) }
+    }
+    pub fn enter(&self, nr: u64) {
+        self.since.store(crate::arch::ms(), Ordering::Relaxed);
+        self.task.store(crate::arch::sched::current_id().unwrap_or(0), Ordering::Relaxed);
+        self.nr.store(nr + 1, Ordering::Release);
+    }
+    pub fn leave(&self) {
+        self.nr.store(0, Ordering::Release);
+    }
+    #[cfg(feature = "witness")]
+    pub fn is(&self, nr: u64) -> bool {
+        self.nr.load(Ordering::Acquire) == nr + 1
+    }
+    /// ` task=linuxabi tid=<n> call=<nr> <name> in_ms=<n>`; nothing when it is in no call.
+    pub fn say(&self, out: &mut String) {
+        let nr = self.nr.load(Ordering::Acquire);
+        if nr == 0 {
+            return;
+        }
+        let name = if nr - 1 == PAGE_FAULT { "page-fault" } else { super::sys_name(nr - 1) };
+        let ms = crate::arch::ms().saturating_sub(self.since.load(Ordering::Relaxed));
+        out.push_str(&alloc::format!(" task={} tid={} call={} {} in_ms={}", super::TASK_NAME, self.task.load(Ordering::Relaxed), (nr - 1) as i64, name, ms));
+    }
+}
+
+impl ProcInfo {
+    pub fn is_live(&self) -> bool {
+        self.state.load(Ordering::Acquire) == LIVE
+    }
+    /// Record the final status once (first writer wins). However it ended, its children pass on.
+    pub fn finish(&self, status: i64) {
+        if self.state.compare_exchange(LIVE, status, Ordering::AcqRel, Ordering::Acquire).is_ok() {
+            self.exit_tick.store(crate::arch::ticks(), Ordering::Release);
+            orphans(self);
+        }
+    }
+}
+
+/// ENDING IS A STATE (SR10970). A run or a process is marked before anybody of it is asked to end. A task or a child that is just being
+/// made asks for the mark in the one step that makes it part of the process ([`ProcInfo::admit`]) or of the run ([`register`]): it is
+/// in the list that the ender goes through, or it is not made. So no one is missed, and memory waits for the last task to have left.
+impl ProcInfo {
+    fn with_tasks<R>(&self, f: impl FnOnce(&mut Vec<Arc<KillSwitch>>) -> R) -> R {
+        x86_64::instructions::interrupts::without_interrupts(|| f(&mut self.tasks.lock()))
+    }
+
+    pub fn is_ending(&self) -> bool {
+        self.ended_at() != 0
+    }
+
+    /// `arch::ms` when it was asked to end; 0 = it was not.
+    pub fn ended_at(&self) -> u64 {
+        self.ending.load(Ordering::Acquire)
+    }
+
+    /// Write to its memory, from another process's call. That one may have waited before: this one has ended, it may be, and its tables are
+    /// gone.
+    pub fn store(&self, va: u64, b: &[u8]) {
+        let lp = super::fd::lk(&self.lp);
+        if self.is_live() && !self.freed.load(Ordering::Acquire) {
+            let _ = lp.asp.copy_out(va, b, false);
+        }
+    }
+
+    /// No task of it is left on any core, nor will be.
+    pub fn gone(&self) -> bool {
+        self.with_tasks(|t| t.iter().all(|k| k.is_gone()))
+    }
+
+    /// One more task, which the caller starts next. `false`: the process ends, or there is no memory for the record; it is not started.
+    pub fn admit(&self, kill: &Arc<KillSwitch>) -> bool {
+        self.with_tasks(|t| {
+            if self.is_ending() {
+                return false;
+            }
+            t.retain(|k| !k.is_gone() || Arc::ptr_eq(k, &self.kill));
+            t.try_reserve(1).is_ok() && { t.push(kill.clone()); true }
+        })
+    }
+
+    pub fn made_by(&self, m: &ProcInfo) -> bool {
+        self.maker.load(Ordering::Acquire) == m.pid
+    }
+
+    /// The process is ending from `now` on; its tasks are asked by [`end`](Self::end). `false` = it was already.
+    pub fn mark(&self, now: u64) -> bool {
+        self.with_tasks(|_| !self.is_ending() && { self.ending.store(now, Ordering::Release); true })
+    }
+
+    /// The process ends: every task of it but `but`, which leaves by itself. Nothing here asks the heap (SR10933).
+    pub fn end(&self, but: Option<&Arc<KillSwitch>>) {
+        self.mark(crate::arch::ms().max(1));
+        let mut k = 0;
+        // The list does not change any more. The switch is thrown without its lock: that takes the scheduler's.
+        while let Some(t) = self.with_tasks(|t| t.get(k).cloned()) {
+            if !t.is_gone() && but.is_none_or(|b| !Arc::ptr_eq(b, &t)) {
+                t.request();
+            }
+            k += 1;
+        }
+    }
+}
+
+impl ProcInfo {
+    /// Its memory goes back, and first everything that is found by the address of its top page table: that address is the next
+    /// process's from the moment the frame is free (SR10932). The caller holds its lock, has written its mapped files home, and knows
+    /// that no task of it is left.
+    pub fn give_back(&self, lp: &mut LinuxProc) {
+        lp.fds = Vec::new();
+        lp.exe_obj = None;
+        self.freed.store(true, Ordering::Release);
+        self.forget_address();
+        // Its own frames, from the books: others may take and give while this rests.
+        let back = (super::holders::comes_back(1 << self.books.number).0 + self.books.tables.load(Ordering::Acquire) as u64) * super::PAGE;
+        lp.asp.free_frames();
+        if self.oom.load(Ordering::Acquire) != 0 {
+            super::memcard::came_back(self, back);
+            super::oom::gave_back();
+        }
+    }
+
+    /// Take its address out of every table that has it for a key: the registers a new task starts with, FS_BASE, the FP state, threads,
+    /// futex waiters, signal stacks, the loader.
+    pub fn forget_address(&self) {
+        super::forget_address(self.pml4);
+        super::thread::release_all(self.pid, self.pml4);
+    }
+}
+
+/// The most records at once: the live ([`super::proc::MAX_PROCS`]), and those that ended some milliseconds ago and still have their memory.
+const RECORDS: usize = 64;
+/// The most ended children one program has not waited for.
+pub const DEAD_MOST: usize = 4096;
+
+struct Table {
+    /// The run is over: no process joins it.
+    over: bool,
+    procs: Vec<Arc<ProcInfo>>,
+    dead: Vec<Dead>,
+}
+
+/// What is left of a process that has given its memory back, until its parent waits for it (SR10933).
+struct Dead {
+    pid: u32,
+    ppid: u32,
+    pgid: u32,
+    status: i32,
+}
+
+static TABLE: crate::sync::Mutex<Table> = crate::sync::Mutex::new(Table { over: false, procs: Vec::new(), dead: Vec::new() });
+static NEXT_PID: AtomicU32 = AtomicU32::new(1);
+static BORN: AtomicU64 = AtomicU64::new(1);
+pub static FORKS: AtomicU64 = AtomicU64::new(0);
+pub static CHILD_EXIT_OK: AtomicU64 = AtomicU64::new(0);
+pub static ROOT_PID: AtomicU32 = AtomicU32::new(0);
+
+fn table<R>(f: impl FnOnce(&mut Table) -> R) -> R {
+    x86_64::instructions::interrupts::without_interrupts(|| f(&mut TABLE.lock()))
+}
+
+fn with_table<R>(f: impl FnOnce(&mut Vec<Arc<ProcInfo>>) -> R) -> R {
+    table(|t| f(&mut t.procs))
+}
+
+/// The records of a moment, taken without the heap: it is asked for in a page fault, when there may be none (SR10933).
+pub struct Procs([Option<Arc<ProcInfo>>; RECORDS]);
+
+impl Procs {
+    pub fn iter(&self) -> impl Iterator<Item = &Arc<ProcInfo>> {
+        self.0.iter().flatten()
+    }
+
+    pub fn get(&self, k: usize) -> Option<&Arc<ProcInfo>> {
+        self.0.get(k)?.as_ref()
+    }
+}
+
+impl IntoIterator for Procs {
+    type Item = Arc<ProcInfo>;
+    type IntoIter = core::iter::Flatten<core::array::IntoIter<Option<Arc<ProcInfo>>, RECORDS>>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.into_iter().flatten()
+    }
+}
+
+/// Every process that is alive or still has its memory.
+pub fn snapshot() -> Procs {
+    with_table(|t| {
+        let mut p = Procs([const { None }; RECORDS]);
+        p.0.iter_mut().zip(t.iter()).for_each(|(p, i)| *p = Some(i.clone()));
+        p
+    })
+}
+
+/// Has `me` left as many ended children alone as it may? Then it makes no more (SR10972).
+pub fn waits_for_none(me: &ProcInfo) -> bool {
+    table(|t| t.dead.iter().filter(|d| d.ppid == me.pid).count() >= DEAD_MOST)
+}
+
+pub fn live_count() -> usize {
+    with_table(|t| t.iter().filter(|i| i.is_live()).count())
+}
+
+/// May a process be made now? `Some(0)`: yes. `Some(errno)`: no. `None`: when one that has ended has given its memory back; ask again.
+pub fn room_for_one() -> Option<i64> {
+    table(|t| match t.procs.iter().filter(|i| i.is_live()).count() {
+        n if n >= super::proc::MAX_PROCS => Some(11), // EAGAIN
+        _ if t.procs.len() >= RECORDS => None,
+        _ => Some(0),
+    })
+}
+
+/// The children of `me` that `wait4`'s `sel` names: is there any, and one that has ended, with its status.
+pub fn child(me: &ProcInfo, sel: i64) -> (bool, Option<(u32, i64)>) {
+    let mine = me.pgid.load(Ordering::Acquire);
+    let named = |pid: u32, ppid: u32, pgid: u32| {
+        ppid == me.pid && pid != me.pid
+            && match sel {
+                -1 => true,
+                0 => pgid == mine,
+                s if s > 0 => pid as i64 == s,
+                s => pgid as i64 == -s,
+            }
+    };
+    table(|t| {
+        let live = t.procs.iter().filter(|c| !c.reaped.load(Ordering::Acquire) && !c.orphan.load(Ordering::Acquire) && named(c.pid, c.ppid.load(Ordering::Acquire), c.pgid.load(Ordering::Acquire)));
+        let all = t.dead.iter().filter(|d| named(d.pid, d.ppid, d.pgid)).map(|d| (d.pid, d.status as i64)).chain(live.map(|c| (c.pid, c.state.load(Ordering::Acquire))));
+        let (mut any, mut z) = (false, None);
+        for c in all {
+            any = true;
+            if c.1 != LIVE {
+                z = Some(c);
+                break;
+            }
+        }
+        (any, z)
+    })
+}
+
+/// The ended process `pid` was waited for.
+pub fn reap(pid: u32) {
+    table(|t| {
+        t.dead.retain(|d| d.pid != pid);
+        t.procs.iter().filter(|i| i.pid == pid).for_each(|i| i.reaped.store(true, Ordering::Release));
+    })
+}
+
+/// The process group of the ended process `pid`, after it was set to `to` when that is given.
+pub fn dead_group(pid: u32, to: Option<u32>) -> Option<u32> {
+    table(|t| {
+        let d = t.dead.iter_mut().find(|d| d.pid == pid)?;
+        d.pgid = to.unwrap_or(d.pgid);
+        Some(d.pgid)
+    })
+}
+
+/// `me` has ended: its children are under the first process now, and no one is left to wait for any of them: ended, they leave nothing.
+/// Numbers begin again with each run: one that a disk held until the next has begun is not of its table, and touches nobody there.
+fn orphans(i: &ProcInfo) {
+    let me = i.pid;
+    table(|t| {
+        if !t.procs.iter().any(|p| core::ptr::eq(&**p, i)) {
+            return;
+        }
+        t.dead.retain(|d| d.ppid != me);
+        // Its forks are its maker's now; and when it was the last of its node, what hangs under that hangs one higher (SR11028).
+        let (maker, unit, above) = (i.maker.load(Ordering::Acquire), i.unit.load(Ordering::Acquire), i.above.load(Ordering::Acquire));
+        t.procs.iter().filter(|c| c.maker.load(Ordering::Acquire) == me).for_each(|c| {
+            c.maker.store(maker, Ordering::Release);
+            c.moved.store(true, Ordering::Release);
+        });
+        emptied(&t.procs, unit, above);
+        t.procs.iter().filter(|c| c.ppid.load(Ordering::Acquire) == me && c.pid != me).for_each(|c| {
+            c.ppid.store(1, Ordering::Release);
+            c.orphan.store(true, Ordering::Release);
+        });
+    })
+}
+
+pub fn cur_info() -> Option<Arc<ProcInfo>> {
+    let cr3 = crate::arch::sched::current_user_cr3()?;
+    if cr3 == 0 {
+        return None;
+    }
+    with_table(|t| t.iter().find(|i| i.pml4 == cr3 && !i.freed.load(Ordering::Acquire)).cloned())
+}
+
+pub fn find(pid: u32) -> Option<Arc<ProcInfo>> {
+    with_table(|t| t.iter().find(|i| i.pid == pid && !i.reaped.load(Ordering::Acquire)).cloned())
+}
+
+pub fn new_pid() -> u32 {
+    NEXT_PID.fetch_add(1, Ordering::AcqRel)
+}
+
+pub fn reset_session() {
+    NEXT_PID.store(1, Ordering::Release);
+    FORKS.store(0, Ordering::Release);
+    CHILD_EXIT_OK.store(0, Ordering::Release);
+    table(|t| *t = Table { over: false, procs: Vec::new(), dead: Vec::new() });
+    if !left_in_call() {
+        super::sys3::flock_reset(); // F75 (SR10530): no Linux process is left, so no lock has an owner
+    }
+    super::vm::told_reset(); // LNXZEROPAGE (SR10336)
+    super::oom::forget();
+    super::names::forget();
+    super::thread::reset(); // SELFBUILD2
+    super::signal::reset();
+}
+
+/// SR10515: killed processes that were still there when their run or their Log Out stopped waiting, with their threads. Kept
+/// apart from the table, which the next run clears.
+static LEFT: crate::sync::Mutex<Vec<Left>> = crate::sync::Mutex::new(Vec::new());
+
+/// The process, its threads, and `arch::ms` when it was asked to end.
+type Left = (Arc<ProcInfo>, super::thread::Tasks, u64);
+
+pub fn left_add(i: &Arc<ProcInfo>, asked: u64) {
+    let tasks = super::thread::tasks_of(i.pid);
+    x86_64::instructions::interrupts::without_interrupts(|| {
+        let mut l = LEFT.lock();
+        if !l.iter().any(|e| Arc::ptr_eq(&e.0, i)) {
+            l.push((i.clone(), tasks, asked));
+            LEFT_N.store(l.len() as u32, Ordering::Release);
+        }
+    });
+}
+
+/// How many are in [`LEFT`].
+static LEFT_N: AtomicU32 = AtomicU32::new(0);
+
+pub fn left_any() -> bool {
+    LEFT_N.load(Ordering::Acquire) != 0
+}
+
+/// Is `i` such a process?
+pub fn is_left(i: &Arc<ProcInfo>) -> bool {
+    left_any() && x86_64::instructions::interrupts::without_interrupts(|| LEFT.lock().iter().any(|e| Arc::ptr_eq(&e.0, i)))
+}
+
+/// Is every task of it gone?
+fn left_gone(e: &Left) -> bool {
+    e.0.gone()
+}
+
+/// Is a task of any of them still there? Not so for one that is listed only until its files can be closed (F78).
+pub fn left_in_call() -> bool {
+    left_any() && x86_64::instructions::interrupts::without_interrupts(|| LEFT.lock().iter().any(|e| !left_gone(e)))
+}
+
+/// Takes back what those that are gone still held. `true`: there was one.
+///
+/// F78 (SR10533): one whose lock is taken just then stays listed, and the next pass asks again.
+/// F75 (SR10530): a killed task's kernel stack goes with the references that are on it, so the process is never dropped by itself:
+/// its open files, their locks and its mapped files are let go here.
+pub fn left_settle() -> bool {
+    let mut done: Vec<Arc<ProcInfo>> =
+        x86_64::instructions::interrupts::without_interrupts(|| LEFT.lock().iter().filter(|e| left_gone(e)).map(|e| e.0.clone()).collect());
+    done.retain(|i| {
+        let Some(mut lp) = i.lp.try_lock() else { return false };
+        lp.fds.clear();
+        // While its run still stands, that writes its mapped files home and frees it.
+        if !with_table(|t| t.iter().any(|e| Arc::ptr_eq(e, i))) && !i.freed.load(Ordering::Acquire) {
+            i.give_back(&mut lp);
+        }
+        true
+    });
+    x86_64::instructions::interrupts::without_interrupts(|| {
+        let mut l = LEFT.lock();
+        l.retain(|e| !done.iter().any(|i| Arc::ptr_eq(i, &e.0)));
+        LEFT_N.store(l.len() as u32, Ordering::Release);
+    });
+    !done.is_empty()
+}
+
+/// SR10522: the one line that names what is still there, and the call each task hangs in.
+pub fn left_say() {
+    let mut out = String::new();
+    let left: Vec<_> = x86_64::instructions::interrupts::without_interrupts(|| LEFT.lock().iter().map(|(i, t, a)| (i.clone(), t.clone(), *a)).collect());
+    for (i, t, asked) in left.iter() {
+        out.push_str(&alloc::format!(" | pid={} asked_ms={}", i.pid, crate::arch::ms().saturating_sub(*asked)));
+        let n = out.len();
+        i.call.say(&mut out);
+        t.say(&mut out);
+        if out.len() == n {
+            out.push_str(" call=none");
+        }
+    }
+    serial_println!("[linuxabi] killed at Log Out, a call still finishing:{}", out);
+}
+
+/// `i`, a child of `parent` or the first of a run, joins the table; the caller starts its task next. `false`: the run, the parent or the
+/// thread that asks ends, or the table has no room: nothing is started, and the caller gives back what it made.
+pub fn register(i: &Arc<ProcInfo>, parent: Option<&ProcInfo>) -> bool {
+    table(|t| {
+        let may = !t.over && parent.is_none_or(|p| !p.is_ending() && p.is_live() && !crate::arch::sched::current_kill_armed()) && t.procs.len() < RECORDS && t.procs.iter().filter(|i| i.is_live()).count() < super::proc::MAX_PROCS;
+        may && t.procs.try_reserve(1).is_ok() && {
+            if let Some(p) = parent {
+                i.unit.store(p.unit.load(Ordering::Acquire), Ordering::Release);
+                i.above.store(p.above.load(Ordering::Acquire), Ordering::Release);
+                i.maker.store(p.pid, Ordering::Release);
+            }
+            t.procs.push(i.clone());
+            super::holders::made(i.books.number);
+            true
+        }
+    })
+}
+
+/// `i` runs a program of its own from now on (`execve`): it begins a node, and so does the fork it came from, if that had none (SR11028).
+pub fn starts(i: &ProcInfo) {
+    table(|t| {
+        begin_node(&t.procs, i);
+        let maker = i.maker.load(Ordering::Acquire);
+        // When its maker has ended it hangs under the node it was in, and that is so already.
+        if !i.moved.load(Ordering::Acquire) && let Some(m) = t.procs.iter().find(|p| p.pid == maker) {
+            begin_node(&t.procs, m);
+            let above = m.unit.load(Ordering::Acquire);
+            t.procs.iter().filter(|p| p.unit.load(Ordering::Acquire) == i.pid).for_each(|p| p.above.store(above, Ordering::Release));
+        }
+    })
+}
+
+/// `p`, a fork in another's node, begins one that hangs under that. Its own forks come with it, and what they have started.
+fn begin_node(procs: &[Arc<ProcInfo>], p: &ProcInfo) {
+    let old = p.unit.load(Ordering::Acquire);
+    if old == p.pid {
+        return;
+    }
+    let over = p.above.load(Ordering::Acquire);
+    p.unit.store(p.pid, Ordering::Release);
+    p.above.store(old, Ordering::Release);
+    // A fork is after its maker in the table: one pass finds them all.
+    for c in procs {
+        let maker = c.maker.load(Ordering::Acquire);
+        let with = maker == p.pid || procs.iter().any(|m| m.pid == maker && m.unit.load(Ordering::Acquire) == p.pid);
+        if with && c.pid != p.pid && c.unit.load(Ordering::Acquire) == old {
+            c.unit.store(p.pid, Ordering::Release);
+            c.above.store(old, Ordering::Release);
+        } else if with && c.unit.load(Ordering::Acquire) != p.pid && c.above.load(Ordering::Acquire) == old {
+            let its = c.unit.load(Ordering::Acquire);
+            procs.iter().filter(|x| x.unit.load(Ordering::Acquire) == its).for_each(|x| x.above.store(p.pid, Ordering::Release));
+        }
+    }
+    emptied(procs, old, over);
+}
+
+/// When nobody lives in the node `unit` any more, what hangs under it hangs under `above`, which it hung under itself.
+fn emptied(procs: &[Arc<ProcInfo>], unit: u32, above: u32) {
+    if !procs.iter().any(|c| c.is_live() && c.unit.load(Ordering::Acquire) == unit) {
+        procs.iter().filter(|c| c.above.load(Ordering::Acquire) == unit).for_each(|c| c.above.store(above, Ordering::Release));
+    }
+}
+
+/// The run is over: no process joins it from now on, and every one there is ends.
+pub fn end_run() {
+    table(|t| t.over = true);
+    snapshot().iter().for_each(|i| i.end(None));
+    super::oom::forget();
+}
+
+pub fn make_info(
+    pid: u32,
+    ppid: u32,
+    pgid: u32,
+    asp: AddrSpace,
+    kill: Arc<KillSwitch>,
+    lp_fill: impl FnOnce(AddrSpace) -> LinuxProc,
+) -> Arc<ProcInfo> {
+    let pml4 = asp.pml4;
+    let books = asp.books.clone();
+    let lp = lp_fill(asp);
+    Arc::new(ProcInfo {
+        pid,
+        born: BORN.fetch_add(1, Ordering::Relaxed),
+        pml4,
+        ppid: AtomicU32::new(ppid),
+        pgid: AtomicU32::new(pgid),
+        unit: AtomicU32::new(pid),
+        above: AtomicU32::new(0),
+        maker: AtomicU32::new(0),
+        moved: AtomicBool::new(false),
+        state: AtomicI64::new(LIVE),
+        exit_tick: AtomicU64::new(0),
+        killsig: AtomicU32::new(0),
+        reaped: AtomicBool::new(false),
+        orphan: AtomicBool::new(false),
+        freed: AtomicBool::new(false),
+        tasks: crate::sync::Mutex::new(alloc::vec![kill.clone()]),
+        ending: AtomicU64::new(0),
+        kill,
+        owner: lp.principal.clone(),
+        wait_t0: AtomicU64::new(0),
+        call: InCall::new(),
+        name: crate::sync::Mutex::new(super::memcard::Name::of(&lp.exe)),
+        books,
+        oom: AtomicU64::new(0),
+        lp: Arc::new(crate::sync::Mutex::new(lp)),
+    })
+}
+
+/// Sweep: a task the scheduler reaped (kill) becomes a zombie; a zombie whose last task has left has its
+/// address space and descriptors released. Called from every dispatch retry and from the verb loop.
+pub fn gc() {
+    super::thread::give_back_ended();
+    let now = crate::arch::ticks();
+    let mut lost: Option<(alloc::string::String, super::vm::Home)> = None; // a run's processes are one person's
+    for i in snapshot() {
+        if i.is_live() && i.gone() {
+            let sig = i.killsig.load(Ordering::Acquire);
+            i.finish(if sig == 0 { 9 } else { sig as i64 });
+        }
+        if !i.is_live() && !i.freed.load(Ordering::Acquire) && i.gone() {
+            if let Some(mut lp) = i.lp.try_lock() {
+                lp.fds.clear(); // pipe EOF for the peers
+                lp.exe_obj = None;
+                // LNXZEROPAGE (SR10336): its changed mapped pages go home first. Asked once a pass (this runs in another
+                // program's syscall, or the verb's loop); a busy disk keeps the zombie's pages for the next pass, up to the
+                // bound every wait for the disk has.
+                match lp.asp.writeback(0, CANON_MAX, None) {
+                    h if h.is_busy() && now < i.exit_tick.load(Ordering::Acquire) + crate::fs::diskwait::BOUND_MS => continue,
+                    h => lost.get_or_insert_with(|| (i.owner.clone(), Default::default())).1.join(h),
+                }
+                super::reclock::release(i.pid, None);
+                i.give_back(&mut lp);
+            }
+        }
+    }
+    if let Some((who, h)) = lost {
+        h.tell(&who);
+    }
+    // Of a process that has given its memory back stays what a wait asks for, when its parent may still ask.
+    table(|Table { procs, dead, .. }| {
+        procs.retain(|i| {
+            if !i.freed.load(Ordering::Acquire) || i.books.tables.load(Ordering::Acquire) != 0 {
+                return true; // it has its memory, or another task is giving it back just now (SR10956)
+            }
+            if i.reaped.load(Ordering::Acquire) || i.orphan.load(Ordering::Acquire) || i.ppid.load(Ordering::Acquire) == 0 {
+                return false;
+            }
+            if dead.try_reserve(1).is_err() {
+                return true; // the next pass asks again
+            }
+            dead.push(Dead { pid: i.pid, ppid: i.ppid.load(Ordering::Acquire), pgid: i.pgid.load(Ordering::Acquire), status: i.state.load(Ordering::Acquire) as i32 });
+            false
+        })
+    });
+}
+
+/// Ring-3 fault (called from `record_ring3_kill` via `note_fault`): the current process is a SIGSEGV zombie.
+pub fn mark_fault_current() {
+    if let Some(i) = cur_info() {
+        i.finish(11);
+    }
+}
+
+pub fn exit_status_for(code: u64) -> i64 {
+    ((code & 0xff) as i64) << 8
+}
+
+/// The current task ends (`exit`, `exit_group`), and with its last thread the process. Nothing that is on a kernel stack is dropped after
+/// `sched::exit`, so what this one holds is let go before (SR10933). Never returns.
+pub fn leave(info: Arc<ProcInfo>, nr: u64, code: u64) -> ! {
+    let group = nr == 231;
+    super::thread::enter(&info, nr);
+    if super::thread::on_exit(&info, group) {
+        end(&info, code, group);
+    }
+    drop(info);
+    crate::arch::sched::exit() // restores the kernel CR3 and retires the task
+}
+
+/// The current task was asked to end. As [`leave`]: `held` is what its stack holds, let go first. Never returns.
+pub fn killed<T>(held: T) -> ! {
+    drop(held);
+    loop {
+        crate::arch::sched::kill_check_current();
+        crate::arch::sched::yield_now();
+    }
+}
+
+/// The calling process is over. Descriptors close here so pipe peers see EOF at once.
+fn end(info: &Arc<ProcInfo>, code: u64, group: bool) {
+    super::fd::lk(&info.lp).fds = Vec::new();
+    super::reclock::release(info.pid, None);
+    let is_root = info.pid == ROOT_PID.load(Ordering::Acquire);
+    if !is_root && code & 0xff == 0 {
+        CHILD_EXIT_OK.fetch_add(1, Ordering::AcqRel);
+    }
+    info.finish(exit_status_for(code));
+    if !info.orphan.load(Ordering::Acquire) {
+        super::signal::post(info.ppid.load(Ordering::Acquire), 17); // SELFBUILD2: SIGCHLD to a parent that catches it
+    }
+    if is_root {
+        super::root_exited(code, group);
+    }
+}

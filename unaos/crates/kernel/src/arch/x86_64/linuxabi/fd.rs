@@ -22,6 +22,36 @@ pub struct Pipe {
     pub buf: crate::sync::Mutex<VecDeque<u8>>,
     pub readers: AtomicUsize,
     pub writers: AtomicUsize,
+    /// All it may hold, on the books of the program that made it.
+    _kept: super::Charge,
+}
+
+impl Pipe {
+    /// An empty one with a reader and a writer.
+    pub fn new(kept: super::Charge) -> Arc<Pipe> {
+        Arc::new(Pipe { buf: crate::sync::Mutex::new(VecDeque::new()), readers: AtomicUsize::new(1), writers: AtomicUsize::new(1), _kept: kept })
+    }
+
+    /// `write` of `v`, by `nb` without waiting: the bytes taken, or the errno. The first write takes the whole buffer, exactly what the
+    /// pipe is charged with, or is refused; no later one asks the kernel heap (SR10936, SR10974).
+    pub fn push(&self, v: &[u8], nb: bool) -> i64 {
+        const EPIPE: i64 = 32;
+        const EAGAIN: i64 = 11;
+        const ENOMEM: i64 = 12;
+        if self.readers.load(Ordering::Acquire) == 0 {
+            return -EPIPE;
+        }
+        let mut b = lk(&self.buf);
+        if b.capacity() == 0 && (!super::vm::heap_has(PIPE_CAP) || b.try_reserve_exact(PIPE_CAP).is_err()) {
+            return -ENOMEM;
+        }
+        let n = v.len().min(PIPE_CAP.saturating_sub(b.len()));
+        if n == 0 {
+            return if nb { -EAGAIN } else { super::sys::RETRY };
+        }
+        b.extend(v[..n].iter().copied());
+        n as i64
+    }
 }
 
 pub enum Kind {
@@ -29,7 +59,7 @@ pub enum Kind {
     Console,
     /// SELFBUILD3: no slurped copy — every read/write/mmap goes to the VFS by `path` (all descriptions see one file).
     File { path: String, pos: u64, read: bool, write: bool, pin: crate::fs::openobj::ObjRef }, // PATHAUTH3 R2.5: the object opened, by identity
-    Dir { path: String, ents: Vec<(String, bool)>, pos: usize, pin: crate::fs::openobj::ObjRef }, // PATHAUTH3 R2.14: the directory opened, by identity
+    Dir { path: String, ents: Vec<(String, bool)>, pos: usize, pin: crate::fs::openobj::ObjRef, kept: super::Charge }, // PATHAUTH3 R2.14: the directory opened, by identity
     PipeR(Arc<Pipe>),
     PipeW(Arc<Pipe>),
     /// SELFBUILD2: eventfd / epoll / AF_UNIX socket end (`sys3.rs`).
@@ -88,8 +118,8 @@ impl Drop for Desc {
 }
 
 /// A fresh pipe: `(read end, write end)`.
-pub fn new_pipe(flags: u32) -> (Arc<Desc>, Arc<Desc>) {
-    let p = Arc::new(Pipe { buf: crate::sync::Mutex::new(VecDeque::new()), readers: AtomicUsize::new(1), writers: AtomicUsize::new(1) });
+pub fn new_pipe(flags: u32, kept: super::Charge) -> (Arc<Desc>, Arc<Desc>) {
+    let p = Pipe::new(kept);
     (Desc::new(Kind::PipeR(p.clone()), flags), Desc::new(Kind::PipeW(p), flags))
 }
 
@@ -150,28 +180,84 @@ pub fn stdin_take_line(max: usize) -> Vec<u8> {
     })
 }
 
+/// The most of it that is kept: past that the older half goes.
+const OUT_MOST: usize = 256 * 1024;
+
+/// Its room, taken once, before a program starts: [`out_push`] asks the heap for nothing (SR10931, and SR10930's finding 16). `false` =
+/// there is none, and the program does not start.
+pub fn out_room() -> bool {
+    x86_64::instructions::interrupts::without_interrupts(|| {
+        let mut o = OUT.lock();
+        let n = o.len();
+        o.try_reserve_exact(OUT_MOST - n).is_ok()
+    })
+}
+
+const LOST: &[u8] = b"\n(some output was lost here: it came faster than it was shown)\n";
+
 pub fn out_push(bytes: &[u8]) {
     x86_64::instructions::interrupts::without_interrupts(|| {
         let mut o = OUT.lock();
-        o.extend_from_slice(bytes);
-        let n = o.len();
-        if n > 256 * 1024 {
-            o.drain(..n - 128 * 1024);
+        let most = OUT_MOST.min(o.capacity());
+        let all = bytes.len();
+        let bytes = &bytes[all.saturating_sub(most / 2)..];
+        let lost = o.len() + bytes.len() > most || bytes.len() < all;
+        if lost && most > 4 * LOST.len() {
+            // The older half goes, and in its place stands that something is missing (SR11024). Within the room there is.
+            let old = o.len() - o.len().min(most / 2 - LOST.len());
+            o.drain(..old);
+            o.extend_from_slice(LOST);
+            if bytes.len() == all {
+                o.rotate_right(LOST.len());
+            }
         }
+        o.extend_from_slice(bytes);
     });
 }
 
-pub fn out_take() -> Vec<u8> {
-    x86_64::instructions::interrupts::without_interrupts(|| core::mem::take(&mut *OUT.lock()))
+/// The oldest of it into `to`, whole characters: how many bytes.
+pub fn out_take(to: &mut [u8]) -> usize {
+    x86_64::instructions::interrupts::without_interrupts(|| {
+        let mut o = OUT.lock();
+        let mut n = o.len().min(to.len());
+        let cut = n;
+        while n < o.len() && o[n] & 0xC0 == 0x80 && n + 3 > cut && n > 1 {
+            n -= 1;
+        }
+        to[..n].copy_from_slice(&o[..n]);
+        o.drain(..n);
+        n
+    })
+}
+
+/// How many bytes wait to be shown.
+pub fn out_len() -> usize {
+    x86_64::instructions::interrupts::without_interrupts(|| OUT.lock().len())
+}
+
+pub fn out_clear() {
+    x86_64::instructions::interrupts::without_interrupts(|| OUT.lock().clear());
 }
 
 /// Lock that never spins against a PREEMPTED holder on this core (IF can be open after a `yield_now` inside a syscall): on contention,
-/// yield and retry.
+/// yield and retry. The waiter may hold its process's lock, and a task that is ended while it is off the core drops nothing: that lock
+/// would stay taken and the program's memory lost (SR10940). So it is not ended here but at its call's next kill boundary; the holder's
+/// hold is short, as no disk is asked under a descriptor's lock. After [`BOUND_MS`](crate::fs::diskwait::BOUND_MS) it may be ended all
+/// the same: then the holder is gone, and nobody gives the lock back.
 pub fn lk<T>(m: &crate::sync::Mutex<T>) -> crate::sync::MutexGuard<'_, T, spin::Spin> {
+    let (mut kept, mut t0) = (None, 0);
     loop {
         if let Some(g) = m.try_lock() {
             return g;
         }
+        let now = crate::arch::ms();
+        if t0 == 0 {
+            t0 = now.max(1);
+            kept = Some(crate::fs::diskwait::kept());
+        } else if now > t0 + crate::fs::diskwait::BOUND_MS {
+            kept = None;
+        }
+        let _ = &kept;
         crate::arch::sched::yield_now();
     }
 }

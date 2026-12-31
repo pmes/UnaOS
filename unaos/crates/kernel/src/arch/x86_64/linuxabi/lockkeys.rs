@@ -10,7 +10,7 @@
 //! ends one; keys typed at the next window while it is still ending do not reach it (`next_took=`, SR10929); `pages_out=` is how many more pages Linux programs hold than before it started. `full_took=` (SR10928): while the program runs, another window has the keyboard and its ring is
 //! full; what is typed then is dropped, and the program gets none of it. The account is the lane's own test account; with any other person signed in the test does not run.
 //!
-//! `:: LOCKKEYS: typed=3 full_took=0 locked_took=0 first_try=1 read=3 signin_took=0 signed_in=1 ctrl_c=1 again=1 closed=1 next_took=0 drawn=1 pages_out=0 -> PASS|FAIL ::`
+//! `:: LOCKKEYS: typed=3 full_took=0 locked_took=0 first_try=1 read=3 signin_took=0 signed_in=1 ctrl_c=1 again=1 closed=1 next_took=0 drawn=1 pages_out=0 -> PASS|FAIL ::`; `drawn=0`: no drawn key was timed, so the figures of INPUTSTALL say nothing: `-> NOT RUN`
 
 use super::{keys, vm::POOL_PAGES_USED as PAGES};
 use crate::arch::{ms, sched::sleep_ms};
@@ -238,6 +238,6 @@ pub fn selftest() {
     let pass = ok && drawn && closed && after == 0 && out == 0 && n == 3 && full == 0 && first && locked == 0 && eof == 3 && signed && signin == 0 && ctrl_c && again;
     serial_println!(
         ":: LOCKKEYS: typed={} full_took={} locked_took={} first_try={} read={} signin_took={} signed_in={} ctrl_c={} again={} closed={} next_took={} drawn={} pages_out={} -> {} ::",
-        n, full, locked, first as u8, eof, signin, signed as u8, ctrl_c as u8, again as u8, closed as u8, after, drawn as u8, out, if pass { "PASS" } else { "FAIL" }
+        n, full, locked, first as u8, eof, signin, signed as u8, ctrl_c as u8, again as u8, closed as u8, after, drawn as u8, out, if !drawn { "NOT RUN" } else if pass { "PASS" } else { "FAIL" }
     );
 }

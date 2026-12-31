@@ -1,0 +1,108 @@
+# Who ends when Linux programs have no memory left
+
+BUILT and switched on (LEDGER SR11028): `linuxabi/choice.rs` is the choice, `oom.rs` asks, waits, marks and ends. Both readers said to build (g)
+with changes; the last table below decided between them, by a rule that was fixed before it was printed. Host runs over the kernel's own files;
+no boot has run it. What each candidate did in each case is kept apart, in `runs/`.
+
+## The rule
+
+1. **Node:** a program and its forks that have not called `execve`. A fork that has started a program is a node of its own. The kernel keeps
+   that apart from the parent it shows to programs, which changes when a parent ends.
+2. **What comes back:** frames that only those who end hold, the cache of files being nobody, and their page tables. The kernel heap does not
+   come back as pages and is not counted. A program that is ending already is not chosen and is in no sum; what somebody shares with it alone is.
+3. **The branch:** from the first program down into the largest branch, while that holds at least what its top holds by itself, and F.
+   F is 128 MB. One copy that holds F and twice what any other copy of its node does ends alone.
+4. **Two steps:** first the deepest part of the branch that gives F. What is left of the branch is remembered for a minute after the first part
+   came back (the minute is a judgement, not measured). When a page is lacking again the choice is made anew, among all. The rest goes only if
+   everyone whom the new choice names is of the rest, or was forked by one of it since; then the whole rest goes. When the new choice names anybody else,
+   that one goes by the ordinary rule, and the old rest is forgotten (SR11034). The rest does not go when the first part gave nothing for a fault of
+   its own, and one run remembers nothing of another (SR11033). The tables below stop after the first part: none of them has tried this step.
+5. **Process groups:** what hangs under one program and holds as much as it is no swarm when it is of several process groups. The largest
+   group ends alone, and nobody is next.
+6. **The first program:** its end is the end of the run. While it holds less than F, the largest of its branches and of its own copies goes,
+   however small, also when there is no branch (SR11035). It holds what does not come back when all of its copies end: what it shares with them is its
+   own, what each has alone is not. A server of 300 with six copies that share it holds 300, and no small helper ends for it: the run does.
+7. **Waiting:** nobody is chosen while a page is on its way back. 31 s for each program that ends, longer while it writes its files home. Two
+   choices that come to nothing are the disk's fault: then whoever asks ends alone, and the terminal says so. A program that somebody killed, or that
+   ended by itself, is no choice, however long it is stuck (SR11036). Whoever asks waits 30 s at a time and begins again 3 times, 10 times while files
+   are written, as long as anything is ending; after that, about 2 minutes or 5.5, it ends itself, though nobody chose it.
+
+The question whether memory is coming, the choice, the marks of the whole part and the memory of the rest are one step, masked, under one lock.
+On a machine without a frame pool there are no books, and the program with the largest share ends, as before.
+
+## The last table
+
+Wrong cells / innocents ended. Wrong: somebody a person would keep was ended while one they would let go was still there; whom a person would let go
+was written down by the author of each set before a rule ran on it. Points 2 and 7 are in every column. "(g+since)": a spared top goes only for
+what it has started since. "(g2)": two steps instead of sparing the top.
+
+| set | (g) | (g+since) | (g2) | (g), groups | (g+since), groups | (g2), groups |
+|---|---|---|---|---|---|---|
+| our 28 | 0/0 | 0/0 | 0/0 | 0/0 | 0/0 | 0/0 |
+| fresh 22 | 5/10 | 5/10 | 2/6 | 3/5 | 3/5 | **1/3** |
+| harness 16 | 2/3 | 2/3 | 0/0 | 2/3 | 2/3 | **0/0** |
+| all 66 | 7/13 | 7/13 | 2/6 | 5/8 | 5/8 | **1/3** |
+
+The rule of decision: the fewest wrong on the set a candidate was NOT chosen on, two steps on the fresh 22 and the since-mark on the harness 16;
+then the fewest innocents over all; then the shorter text. Without groups that is 2 against 2, and 6 innocents against 13. With groups 1 against 2.
+Groups break no cell on any set. So: two steps, with groups. Which programs give their children groups is an assumption of the cases (shells,
+a terminal server, a notebook server); an editor or a launcher that does it for its helpers loses them one group at a time.
+
+The shapes that both readers named:
+
+| | (g), (g+since) | (g2) | (g2), groups |
+|---|---|---|---|
+| an editor of 100, helpers of 126 or 127, 120, 60, 5 | the four helpers | the same | the same |
+| the same with 128 or 129 | the largest helper | the same | the same |
+| an editor of 600, its server of 550 | **both** | the server | the server |
+| python of 700, its solver of 650 | **both** | the solver | the solver |
+| an editor of 500, in its terminal a build of 350 | **all** | one rustc | one rustc |
+| a debugger of 350, its program of 300 | **both** | the program | the program |
+| a swarm of 480 whose starter has gone, beside a build of 360 | **the three rustc** | **the same** | **the same** |
+| three of like size in an inner shell, 120, 110, 125 | **all three** | **all three** | the largest |
+
+No change among these cures the swarm whose starter has gone. Dropping the comparison of (g) for its choice of part, which the two steps do, cures the
+editor with its server and python with its solver and breaks no cell.
+
+## What it does not know
+
+* **Who grows.** An idle editor of 150 goes before one of 110 that is growing. No rule over the sizes of one moment can tell. The log has, at every
+  ending, what each of the eight largest held about ten seconds before, when 128 MB were left, and then. The choice does not go by it.
+* **A swarm whose starter has gone** is many small programs under the first one; a build beside it is one branch, and larger than any of them.
+* **Sums when sets run out:** 4,096 choices of holders are kept. What a program holds alone is always known. Shared pages may find no set; then the
+  sums say the most it can be, and the log says how many frames that concerns.
+
+## Time
+
+The choice took 42 us on the host in the named shapes; the page walk that checks the books in each cell up to 115 ms. It asks the kernel heap for nothing.
+
+## The first seven
+
+* **(a)** The one program whose end by itself gives the most.
+* **(b)** From the first program down into the largest branch, while the branch holds at least what its top holds by itself, and F. That branch ends.
+* **(c)** The largest unit ends.
+* **(d)** As (b), over nodes. If one forked copy holds more by itself than the rest of its node without the copies, and F, it ends alone.
+* **(e)** is (d) with the fresh reader's changes: the top of the branch is spared, once, when what hangs under it gives F and as much as the
+  top holds; a fork that has started a program is a node of its own; it is asked again only when a page is still lacking.
+* **(f)** is (d) with the harness writer's: a copy ends alone when it holds F and twice what any other copy of its node holds. It is measured
+  against its like, not against the rest.
+* **(g)** is both. They contradict in one place: (f) goes on until F has come back, (e) only while a page is lacking. (g) does the second.
+
+### Wrong cells and innocents, each set apart
+
+Wrong: somebody a person would keep was ended while one they would let go was still there. Whom a person would let go was written down by the
+author of each set before a rule ran on it. (e) was made after its reader had seen the 22, (f) after its reader had seen the 16.
+
+| set | (a) | (b) | (c) | (d) | (e) | (f) | (g) |
+|---|---|---|---|---|---|---|---|
+| our 28, wrong | 8 | 6 | 5 | 1 | 0 | 1 | 0 |
+| fresh 22, wrong | 10 | 8 | 11 | 8 | 6 | 7 | 5 |
+| harness 16, wrong | 5 | 5 | 9 | 5 | 5 | 2 | 2 |
+| **all 66, wrong** | 23 | 19 | 25 | 14 | 11 | 10 | **7** |
+| our 28, innocents | 12 | 10 | 8 | 3 | 0 | 3 | 0 |
+| fresh 22, innocents | 14 | 21 | 29 | 21 | 16 | 15 | 10 |
+| harness 16, innocents | 5 | 23 | 39 | 23 | 23 | 3 | 3 |
+| **all 66, innocents** | 31 | 54 | 76 | 47 | 39 | 21 | **13** |
+
+On cases that it was not made from, the copy clause takes 8 wrong to 7 and 21 innocents to 15 (the 22). The changes of (e) take 5 to 5 and
+23 to 23 (the 16), and 1 to 0 on ours. So the copy clause has shown its worth elsewhere; those of (e) only on small things.

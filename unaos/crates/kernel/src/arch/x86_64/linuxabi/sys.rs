@@ -247,27 +247,64 @@ pub(super) fn ask_meta(path: &str, who: &str) -> super::names::Seen {
 /// for a busy disk its own. `list_as` begins again at the first name when one of them meets a busy disk; a compiler's library
 /// folder takes 1.5 s to ask about, so beside another reader it never came to its end and `open` said -EAGAIN after 30 s
 /// (LISTBUSY, SR10808). An answer is kept as `stat`'s is (`names.rs`): it is the same question.
-fn show(dir: &str, who: &str, es: Vec<crate::fs::vfs::DirEnt>, v: &mut Vec<(String, bool)>) -> Result<(), i64> {
-    let _quiet = crate::fs::pathauth::QuietDoubts::hold();
-    let mut hidden = 0;
-    for e in es {
-        if who != crate::fs::vfs::KERNEL_PRINCIPAL && e.name != "." && e.name != ".." {
-            match stat_meta(&alloc::format!("{}/{}", dir.trim_end_matches('/'), e.name), who) {
-                Ok(_) => {}
-                Err(n) if n == -EAGAIN || n == -EIO => return Err(n), // never a short listing
-                Err(_) => {
-                    hidden += 1;
-                    continue;
-                }
-            }
-            if let Some(i) = super::proc::cur_info() {
-                i.wait_t0.store(0, Ordering::Release); // an entry answered is a step: the next one's wait begins anew
+///
+/// While the kernel heap is low the listing is refused.
+fn show(dir: &str, who: &str, name: String, is_dir: bool, v: &mut Vec<(String, bool)>, hidden: &mut u32) -> Result<(), i64> {
+    if v.len() % 256 == 0 && super::vm::heap_low() {
+        return Err(una_abi::ENOMEM);
+    }
+    if who != crate::fs::vfs::KERNEL_PRINCIPAL && name != "." && name != ".." {
+        match stat_meta(&alloc::format!("{}/{}", dir.trim_end_matches('/'), name), who) {
+            Ok(_) => {}
+            Err(n) if n == -EAGAIN || n == -EIO => return Err(n), // never a short listing
+            Err(_) => {
+                *hidden += 1;
+                return Ok(());
             }
         }
-        v.push((e.name, matches!(e.kind, crate::fs::vfs::NodeKind::Dir)));
+        if let Some(i) = super::proc::cur_info() {
+            i.wait_t0.store(0, Ordering::Release); // an entry answered is a step: the next one's wait begins anew
+        }
+    }
+    v.push((name, is_dir));
+    Ok(())
+}
+
+/// The names of the folder `path` that `who` may see, into `v`. The volume gives a small folder in one piece, and any other in windows
+/// (SR11022): `folder.rs`. A folder whose volume does not say how long it is counts as large. `Err((n, e))`: the errno, and the volume's
+/// own answer when it was that.
+fn entries(path: &str, who: &str, v: &mut Vec<(String, bool)>) -> Result<(), (i64, Option<crate::fs::vfs::VfsError>)> {
+    use crate::fs::vfs::{NodeKind, VfsError, KERNEL_PRINCIPAL};
+    const SMALL: u64 = 64 << 10;
+    let _quiet = crate::fs::pathauth::QuietDoubts::hold();
+    let (had, mut hidden) = (v.len(), 0);
+    // PATHAUTH2 (SR10257): as the program's person, at every ask.
+    let open = |mt: &crate::fs::vfs::MountTable| match mt.open_read(path, who)? {
+        s if s.kind == NodeKind::Dir => Ok(s.size),
+        _ => Err(VfsError::NotADirectory),
+    };
+    let whole = vfs(|mt| if (1..=SMALL).contains(&open(mt)?) { mt.read_dir(path).map(Some) } else { Ok(None) }).map_err(|e| (0, Some(e)))?;
+    if let Some(es) = whole {
+        for e in es {
+            show(path, who, e.name, matches!(e.kind, NodeKind::Dir), v, &mut hidden).map_err(|n| (n, None))?;
+        }
+    } else {
+        let mut tries = 0;
+        while !super::folder::read(
+            una_abi::PATH_IO_MAX,
+            |at, most| vfs(|mt| open(mt).and_then(|_| mt.list_window_as(path, KERNEL_PRINCIPAL, at, most))).map_err(|e| if matches!(e, VfsError::Backend("nomem")) { (una_abi::ENOMEM, None) } else { (0, Some(e)) }),
+            |name, is_dir| show(path, who, String::from(name), is_dir, v, &mut hidden).map_err(|n| (n, None)),
+        )? {
+            v.truncate(had);
+            hidden = 0;
+            tries += 1;
+            if tries == 8 {
+                return Err((-EAGAIN, None)); // it changes all the time: never a short listing
+            }
+        }
     }
     if hidden != 0 {
-        serial_println!("[pathauth] list filtered path={} hidden={} principal={}", dir, hidden, who);
+        serial_println!("[pathauth] list filtered path={} hidden={} principal={}", path, hidden, who);
     }
     Ok(())
 }
@@ -283,14 +320,13 @@ pub fn list_dir(path: &str, who: &str) -> Result<Vec<(String, bool)>, i64> {
     let mut v: Vec<(String, bool)> = Vec::new();
     v.push((String::from("."), true));
     v.push((String::from(".."), true));
-    let folder = vfs(|mt| match mt.open_read(path, who)?.kind { // PATHAUTH2 (SR10257): as the program's person
-        NodeKind::Dir => mt.read_dir(path),
-        NodeKind::File => Err(crate::fs::vfs::VfsError::NotADirectory),
-    });
-    match folder {
-        Ok(es) => show(path, who, es, &mut v)?,
-        Err(e) if !crate::fs::vfs::is_disk(&e) && (path == "/" || mount_ancestor(&mt, path)) => {} // LNXZEROPAGE (SR10336): a folder the disk did not give is not an empty one, and never a short listing
-        Err(e) => return Err(seen_errno(e)),
+    let had = v.len();
+    match entries(path, who, &mut v) {
+        Ok(()) => {}
+        // LNXZEROPAGE (SR10336): a folder the disk did not give is not an empty one, and never a short listing
+        Err((_, Some(e))) if !crate::fs::vfs::is_disk(&e) && (path == "/" || mount_ancestor(&mt, path)) => v.truncate(had),
+        Err((_, Some(e))) => return Err(seen_errno(e)),
+        Err((n, None)) => return Err(n),
     }
     let pre = if path.ends_with('/') { String::from(path) } else { alloc::format!("{}/", path) };
     for x in mt.prefixes() {
@@ -369,17 +405,27 @@ fn do_open(p: &mut LinuxProc, dirfd: i64, path_va: u64, flags: u64, _mode: u64) 
             if want_write {
                 return -EISDIR;
             }
+            if super::vm::heap_low() {
+                return una_abi::ENOMEM;
+            }
+            // One list at a time: it is on the program's books only when it is there and its size is known (SR10974).
+            let _turn = match super::folder::Turn::wait() {
+                Ok(t) => t,
+                Err(n) => return n,
+            };
             let ents = match list_dir(&full, &who) {
                 Ok(e) => e,
                 Err(e) => return e,
             };
+            let bytes = ents.capacity() * core::mem::size_of::<(String, bool)>() + ents.iter().map(|(n, _)| n.capacity()).sum::<usize>();
+            let Some(kept) = p.asp.books.keep(bytes) else { return una_abi::ENOMEM };
             // PATHAUTH3 R2.14 (SR10269): the directory object, pinned (a mount point's synthetic ancestor keeps its path).
             let pin = match pin(|| crate::fs::openobj::open_obj(&full, true, false, &who)) {
                 Ok(x) => x,
                 Err(e) if crate::fs::vfs::is_disk(&e) => return acl_errno(e), // LNXZEROPAGE (SR10336)
                 Err(_) => crate::fs::openobj::path_pin(&full, &who),
             };
-            install(p, Desc::new(Kind::Dir { path: full, ents, pos: 0, pin }, fl), 0, cloexec)
+            install(p, Desc::new(Kind::Dir { path: full, ents, pos: 0, pin, kept }, fl), 0, cloexec)
         }
         Ok((false, _)) => {
             if flags & O_CREAT != 0 && flags & O_EXCL != 0 {
@@ -460,7 +506,9 @@ fn console_out(v: &[u8]) -> usize {
         while end < v.len() && v[end] & 0xC0 == 0x80 && end > at + 4092 {
             end -= 1;
         }
-        serial_print!("{}", String::from_utf8_lossy(&v[at..end]));
+        for part in v[at..end].utf8_chunks() { // SR10931: no copy of it on the heap
+            serial_print!("{}{}", part.valid(), if part.invalid().is_empty() { "" } else { "\u{FFFD}" });
+        }
         fd::out_push(&v[at..end]);
         at = end;
     }
@@ -539,6 +587,11 @@ pub fn read_pieces(pin: &crate::fs::openobj::Pin, at: u64, cnt: usize) -> Result
     Ok(v)
 }
 
+/// How much of `cnt` bytes one call carries through the kernel heap: less while the heap is low. A short answer is a right one (SR10936).
+fn at_once(cnt: usize) -> usize {
+    if super::vm::heap_low() { cnt.min(64 << 10) } else { cnt }
+}
+
 pub fn do_read(p: &mut LinuxProc, fd: u64, buf: u64, cnt: u64, off: Option<u64>) -> i64 {
     let Some(d) = get(p, fd) else { return -EBADF };
     let cnt = cnt.min(1 << 20) as usize;
@@ -548,6 +601,7 @@ pub fn do_read(p: &mut LinuxProc, fd: u64, buf: u64, cnt: u64, off: Option<u64>)
     if !p.asp.writable_range(buf, cnt) {
         return -EFAULT; // validated BEFORE a pipe/stdin read consumes anything
     }
+    let cnt = at_once(cnt);
     let nb = d.nonblock();
     let file = match &*fd::lk(&d.k) {
         Kind::File { read: false, .. } => return -EBADF,
@@ -622,7 +676,12 @@ pub fn do_write(p: &mut LinuxProc, fd: u64, buf: u64, cnt: u64, off: Option<u64>
     if cnt == 0 {
         return 0;
     }
-    let mut v = alloc::vec![0u8; cnt];
+    let cnt = at_once(cnt);
+    let mut v = Vec::new();
+    if v.try_reserve_exact(cnt).is_err() {
+        return una_abi::ENOMEM;
+    }
+    v.resize(cnt, 0u8);
     if !p.asp.copy_in(buf, &mut v) {
         return -EFAULT;
     }
@@ -631,7 +690,6 @@ pub fn do_write(p: &mut LinuxProc, fd: u64, buf: u64, cnt: u64, off: Option<u64>
 
 /// SELFBUILD2: the body of `write` on a description, from kernel bytes (`sendfile` shares it).
 pub fn write_desc(d: &Desc, v: &[u8], off: Option<u64>, who: &str) -> i64 {
-    let cnt = v.len();
     let nb = d.nonblock();
     let append = d.flags.load(Ordering::Relaxed) & O_APPEND != 0;
     let file = match &*fd::lk(&d.k) {
@@ -694,17 +752,7 @@ pub fn write_desc(d: &Desc, v: &[u8], off: Option<u64>, who: &str) -> i64 {
             console_out(v) as i64
         }
         Kind::PipeW(pp) => {
-            if pp.readers.load(Ordering::Acquire) == 0 {
-                return -EPIPE;
-            }
-            let mut b = fd::lk(&pp.buf);
-            let space = PIPE_CAP - b.len();
-            if space == 0 {
-                return if nb { -EAGAIN } else { RETRY };
-            }
-            let n = space.min(cnt);
-            b.extend(v[..n].iter().copied());
-            n as i64
+            pp.push(v, nb)
         }
         Kind::Ext(x) => super::sys3::write_ext(x, v, nb), // SELFBUILD2
         _ => -EBADF,
@@ -844,7 +892,8 @@ fn do_pipe(p: &mut LinuxProc, buf: u64, flags: u64) -> i64 {
     if !p.asp.writable_range(buf, 8) {
         return -EFAULT;
     }
-    let (r, w) = fd::new_pipe((flags as u32) & fd::O_NONBLOCK);
+    let Some(kept) = p.asp.books.keep(fd::PIPE_CAP) else { return una_abi::ENOMEM };
+    let (r, w) = fd::new_pipe((flags as u32) & fd::O_NONBLOCK, kept);
     let cx = flags & O_CLOEXEC != 0;
     let rf = install(p, r, 0, cx);
     if rf < 0 {
@@ -1268,8 +1317,9 @@ fn now_ts(p: &LinuxProc, clock: u64, buf: u64) -> i64 {
 }
 
 pub fn handle(p: &mut LinuxProc, info: &Arc<ProcInfo>, ktop: u64, nr: u64, a: [u64; 6]) -> i64 {
-    // What makes the kernel keep more for a program (a range, a child, a thread, a pipe, a queue) is refused while its heap is low (SR10809).
-    if matches!(nr, 9 | 22 | 25 | 53 | 56 | 57 | 58 | 284 | 290 | 291 | 293 | 435) && super::vm::heap_low() {
+    // The last guard, for the small things that have no bound of their own to ask (a child, a thread, a new image, an event queue). Ranges,
+    // pipes, sockets and folders ask where they grow. No call that gives memory back is in the list (SR10809, SR10936).
+    if matches!(nr, 56 | 57 | 58 | 59 | 284 | 290 | 291 | 322 | 435) && super::vm::heap_low() {
         return una_abi::ENOMEM;
     }
     match nr {
