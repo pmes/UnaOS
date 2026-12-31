@@ -225,6 +225,26 @@ static void execer(void *a)
     S1(231, 99);
 }
 
+/* argv[1] = "texec": execve by the first thread, "uexec": by another, while threads wait for a word, run, read an empty pipe and sleep. The new
+   program answers 7; 98: not all of them had begun, 99: execve came back */
+static volatile int busy;
+static void spinner(void *a) { (void)a; __atomic_add_fetch(&ran, 1, __ATOMIC_SEQ_CST); for (;;) busy++; }
+static void stuck(void *a) { char b; (void)a; __atomic_add_fetch(&ran, 1, __ATOMIC_SEQ_CST); S3(0, pp[0], &b, 1); S1(231, 97); }
+static void napper(void *a) { (void)a; __atomic_add_fetch(&ran, 1, __ATOMIC_SEQ_CST); sleep_ms(100000); S1(231, 96); }
+static void exec_seven(void *a) { (void)a; execer("seven"); }
+static void threads_exec(int other)
+{
+    static void (*const f[4])(void *) = { sleeper, spinner, stuck, napper };
+    S2(293, pp, 0);
+    for (int i = 0; i < 8; i++) thread(i, f[i & 3]);
+    until(&ran, 8);
+    if (ran < 8) S1(231, 98);
+    if (!other) execer("seven");
+    thread(8, exec_seven);
+    sleep_ms(100000);
+    S1(231, 95);
+}
+
 static void t_cloexec(void)
 {
     enum { CX = 02000000 };
@@ -521,6 +541,8 @@ void cmain(u64 *sp)
     args = (char **)(sp + 1);
     if (sp[0] > 1000 && ((const char *)sp[2])[0] == 'a') S1(231, sp[0] & 0xff);
     if (sp[0] > 1 && (S2(72, 70, 1) >= 0 || ((const char *)sp[2])[0] == 's' || same((const char *)sp[2], "line two"))) S1(231, child((const char *)sp[2]));
+    if (sp[0] > 1 && same((const char *)sp[2], "texec")) threads_exec(0);
+    if (sp[0] > 1 && same((const char *)sp[2], "uexec")) threads_exec(1);
     t_threads();
     t_sigmask();
     t_eintr();

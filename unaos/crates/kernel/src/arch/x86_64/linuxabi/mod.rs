@@ -394,6 +394,8 @@ pub fn register_selfbuild(f: fn(&'static str, fn())) {
     f("lockkeys", lockkeys::selftest);
     #[cfg(all(feature = "witness", feature = "wc", feature = "login"))]
     f("linuxecho", echowit::selftest);
+    f("linuxexec", selfbuild7::exec_selftest);
+    #[cfg(all(feature = "witness", feature = "wc", feature = "login"))]
     f("linuxjobs", jobwit::selftest);
     #[cfg(feature = "witness")]
     f("keptpages", keptpages::selftest);

@@ -60,6 +60,30 @@ fn kat() -> &'static str {
     if done(&r) && cap.starts_with("syskat6 ok ") { "ok" } else { "fail" }
 }
 
+/// `tests linuxexec` (SR11042): a program with eight threads, that wait for a word, run, read an empty pipe and sleep, calls `execve`: from its
+/// first thread, then from another. The new program answers 7. A run that does not end in 20 s is a thread that `execve` waits for.
+/// `:: LINUXEXEC: first=1/<ms> other=1/<ms> -> PASS|FAIL|SKIP ::`
+pub fn exec_selftest() {
+    if !exists(KAT7) {
+        serial_println!(":: LINUXEXEC: -> SKIP reason=no-SYSKAT7.LNX ::");
+        return;
+    }
+    let [a, b] = ["texec", "uexec"].map(|how| {
+        let (r, _) = run_cap(KAT7, &[KAT7, how], 20_000);
+        match &r {
+            Ok(rep) => {
+                serial_println!("[linuxexec] {} exit={} ms={} blocked={}", how, rep.exit, rep.ms, rep.blocked);
+                (rep.exit == "7", rep.ms)
+            }
+            Err(e) => {
+                serial_println!("[linuxexec] {} {}", how, e);
+                (false, 0)
+            }
+        }
+    });
+    serial_println!(":: LINUXEXEC: first={}/{} other={}/{} -> {} ::", a.0 as u8, a.1, b.0 as u8, b.1, if a.0 && b.0 { "PASS" } else { "FAIL" });
+}
+
 /// `SYSKAT7.LNX`: threads, one mask a thread, a read that a signal ends, what execve closes, a file's time.
 /// `[sigmask, eintr, cloexec, mtime]`.
 fn kat7() -> [&'static str; 4] {
