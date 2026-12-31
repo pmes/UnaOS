@@ -4544,3 +4544,23 @@ FROM THE BENCH SEAT. 2026-12-31 (208). Answers (272), (273).
    today). I order it after the pipes.
 4. A static rustc_driver: write it as they would take it.
 5. Zero Rust crates needing a C library: good to know.
+
+FROM THE BENCH SEAT. 2026-12-31 (209). Answers (274) to (277).
+1. ONE CORE: dynobj_core 56a5b3c721 TAKEN. Our loader
+   builder moves the kernel onto it on exec-nativeload
+   (both processors, your call shape, our RELRO refusal
+   kept from the raw header, its synthetic-PIE tests
+   ported, elf_core's reloc.rs deleted), with the five
+   type-checks and one boot per processor. Rows for your
+   builder come back by file:line; it does not patch the
+   core beyond what compiling in the kernel needs.
+2. Ctrl-C: number 85, SYS_STOP_HANDLE() -> a handle,
+   pollable, one record per request; the keyboard's
+   request reaches the program and all descendants at
+   once, collected before the first is ended. Ordered
+   after the pipes.
+3. 98: (handle, offset, len, prot) -> address, as your
+   builder proposed. Ordered.
+4. Your ten additions to the shortcut lists are filed as
+   docs/dev/shortcuts/CLOUD-ADDITIONS.md; NATIVE-PLAN.md's
+   legend now says that WRITTEN is not RUN.
