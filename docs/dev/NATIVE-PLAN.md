@@ -27,7 +27,7 @@ x86_64 boot in QEMU).
 | 92 | SYS_FUTEX_WAIT_FOR(addr, expected, ns) | timed wait; EAGAIN only for "value differs" | exec-nativethreads | PLANNED |
 | 93 | SYS_THREAD_DETACH(handle) | | exec-nativethreads | PLANNED |
 | 94 | SYS_QUERY_NUM(what) | CPU count, nanoseconds since boot, own pid | exec-nativethreads | PLANNED |
-| 95-97 | map / unmap / protect | anonymous zeroed pages, any page range, guard pages, several GB | exec-nativethreads | PLANNED (piece 2) |
+| 95-97 | map / unmap / protect | anonymous zeroed pages, any page range, guard pages; reserve without memory; writable then executable, never both. Room: 512 GiB of addresses on x86, about 29 GiB on aarch64. Memory is charged when mapped, so "no memory" comes from the call, never from a later touch. First stack 8 MiB with a guard. Known limits, as rows: programs together may hold about half of free memory (one fixed rule); no page cache, so a mapped file costs memory once per program | exec-nativethreads | plan stated; WRITING (piece 2) |
 | 98 | map a file (handle, offset, len, prot) | a file handle mapped read-only or private, filled on fault; rustc reads crate metadata this way | exec-nativethreads | PLANNED |
 | - | SYS_EXIT | ends the whole program on x86 too; a fault in any thread ends the program | exec-waitpid (x86 exit, aarch64 fault) WRITTEN; rest exec-nativethreads | WRITING |
 | - | wait queues | today 32 sleepers, one more is a kernel panic; made to grow | exec-nativethreads | PLANNED |
