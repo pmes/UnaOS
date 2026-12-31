@@ -2,11 +2,11 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 The Architect & Una
 #
-# Build mymacros.rs as a proc macro for x86_64-unknown-unaos and let a rustc that is a UnaOS program expand it, on the
-# std builder's test kernel (Linux, not UnaOS). No code is generated. The macro and std are recorded for the target's
+# Build mymacros.rs and threadend.rs as proc macros for x86_64-unknown-unaos and let a rustc that is a UnaOS program expand it, on the
+# std builder's test kernel (Linux, not UnaOS). No code is generated. The macros and std are recorded for the target's
 # name and not for the JSON file, as the target built into rustc has it: a rustc refuses crates of another target.
 #
-#   run.sh <std work dir of unaos/std/lay.sh> <rustc-main.ELF> <tk2 with calls 85 and 98> <new dir>
+#   run.sh <std work dir of unaos/std/lay.sh> <rustc-main.ELF> <tk2.py with call 98> <new dir>
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 unaos="$(cd "$here/../../../../../../unaos" && pwd)"
@@ -28,12 +28,15 @@ with=()
 for c in proc_macro std core alloc compiler_builtins panic_unwind; do
     with+=(--extern "noprelude:$c=$(ls deps/lib"$c"-*.rmeta)" --extern "noprelude:$c=$(ls deps/lib"$c"-*.rlib)")
 done
-"$RUSTC" --edition 2024 --crate-type proc-macro --crate-name mymacros -O --target x86_64-unknown-unaos \
-    -Zunstable-options -L dependency=deps "${with[@]}" mymacros.rs
+for m in mymacros threadend; do
+    "$RUSTC" --edition 2024 --crate-type proc-macro --crate-name "$m" -O --target x86_64-unknown-unaos \
+        -Zunstable-options -L dependency=deps "${with[@]}" "$m.rs"
+done
 libstd="$(ls deps/libstd-*.rmeta)"
-for s in usesmacro macropanics macrotype; do
+for s in usesmacro macropanics macrotype usesthreadend; do
     echo "== $s"
     LIMIT=250 python3 "$tk" "$w/root" /sysroot/bin/rustc -Zunstable-options -Zcodegen-backend=dummy --edition 2024 \
         --target x86_64-unknown-unaos --emit=metadata -L dependency=/m/deps --extern "std=/m/$libstd" \
-        --extern mymacros=/m/libmymacros.so --out-dir /m "/m/$s.rs"
+        --extern mymacros=/m/libmymacros.so --extern threadend=/m/libthreadend.so \
+        -C incremental=/m/inc --out-dir /m "/m/$s.rs"
 done

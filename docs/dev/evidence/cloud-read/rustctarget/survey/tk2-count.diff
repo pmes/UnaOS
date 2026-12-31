@@ -1,16 +1,16 @@
 --- a/tk2.py
 +++ b/tk2count.py
-@@ -17,7 +17,7 @@
- while a[0].startswith('--'):
-     k=a.pop(0); opt[k]=a.pop(0) if k in('--without','--input') else True
- without={int(x) for x in opt.get('--without','').split(',') if x}
+@@ -18,7 +18,7 @@
+     k=a.pop(0); opt[k]=a.pop(0) if k in('--without','--input','--names') else True
+ without={x if x[-1:]=='+' else int(x) for x in opt.get('--without','').split(',') if x}
+ locks={} # (dev,ino) -> [who has it alone, who shares it]
 -root=os.path.abspath(a[0]); procs={}; tasks={}; nextid=[100]; calls=set(); T0=time.monotonic()
 +root=os.path.abspath(a[0]); procs={}; tasks={}; nextid=[100]; calls={}; T0=time.monotonic()
  class O: # an open thing, shared by its duplicates
      refs=0
  class Null(O):
-@@ -138,7 +138,7 @@
-     t=lambda ns: divmod(ns,10**9); m,a=t(st.st_mtime_ns),t(st.st_atime_ns); return struct.pack('<II6Q4I',kind,1|2|8,0 if kind else st.st_size,st.st_ino,m[0],1,0,a[0],m[1],0,a[1],0)
+@@ -365,7 +365,7 @@
+     t=lambda ns: divmod(ns,10**9); m,a=t(st.st_mtime_ns),t(st.st_atime_ns); return struct.pack('<II6Q4I',kind,(1|2|8)|(0 if '104+' in without else 48),0 if kind else st.st_size,st.st_ino,m[0],1,0,a[0],m[1],0,a[1],0)
  def sysc(t,n,a,b,c,d):
      """an answer, or a question to ask again until it has one"""
 -    p=t.p; calls.add(n)
@@ -18,7 +18,7 @@
      if n in without: return -38
      s64=lambda v:ctypes.c_int64(v).value
      if n==1:
-@@ -358,4 +358,4 @@
+@@ -629,4 +629,4 @@
  if '--piped' in opt: sys.stdout.buffer.write(out[0])
  for q in list(procs.values()):
      if q.status is None: finish(q,(1,0))
