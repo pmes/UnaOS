@@ -627,7 +627,9 @@ impl Decoder {
         let max_frame_num = 1u32 << sps.log2_max_frame_num;
         let point = recovery.filter(|&n| !sh.idr && (1..max_frame_num).contains(&n));
         let entry = point.is_some() && self.fresh && self.mend.is_none();
-        if !sh.idr && !entry && self.dpb.pics.iter().all(|p| !p.is_ref()) && sh.slice_type != SliceType::I && self.prev_ref_frame_num == 0 && self.next_id == 0 {
+        // nothing was ever decoded: a point begins the film all the same, though pictures before it were lost for want of a first one
+        let bare = !sh.idr && self.next_id == 0 && self.prev_ref_frame_num == 0 && self.dpb.pics.iter().all(|p| !p.is_ref());
+        if bare && point.is_none() && sh.slice_type != SliceType::I {
             return Err(Error::Invalid("stream starts with a predicted picture"));
         }
         self.dpb.size = sps.dpb_frames();
@@ -636,7 +638,7 @@ impl Decoder {
         if sh.idr {
             self.mend = None;
             self.prev_ref_frame_num = 0;
-        } else if entry {
+        } else if entry || (bare && point.is_some()) {
             // what came before is not there: one blank frame stands for all of it, and any block that is not made anew takes that
             self.prev_ref_frame_num = (sh.frame_num + max_frame_num - 2) % max_frame_num;
             self.fill_frame_num_gap(&sps, sh, mb_w, mb_h)?;

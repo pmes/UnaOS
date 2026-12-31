@@ -504,6 +504,33 @@ fn temporal_direct_does_not_take_another_picture() {
     assert_eq!((shown.iter().map(|s| s.0).collect::<Vec<_>>(), failed, d.lost_pictures()), ((0..13).collect(), vec![13], 1));
 }
 
+/// A film whose first pictures are not there begins at the first whole one, however late: behind an IDR picture, or a refresh. So behind a seek.
+#[test]
+fn a_film_without_its_first_picture_begins_at_the_next_entry() {
+    for point in [650u32, 0] {
+        let one = |k: u32| {
+            let part = slice(p(0x61, 5, k % 16, 2 * k % 256), Mbs::One(50, k % 4));
+            match k {
+                650 if point > 0 => [recovery(15), part].concat(),
+                650 => idr(0, 50, 4),
+                _ => part,
+            }
+        };
+        let film: Vec<_> = (30..700).map(|k| (k as i64, one(if point == 0 && k > 650 { k - 650 } else { k }))).collect();
+        let back = if point > 0 { 665 } else { 650 };
+        for gaps in [false, true] {
+            let mut d = decoder_of(&sets_with(gaps));
+            for sought in [false, true] {
+                let before = d.lost_pictures();
+                let shown = play(&mut d, &film).0;
+                assert_eq!(shown, (back..700).map(|k| (k, 50)).collect::<Vec<_>>(), "point {point}, gaps {gaps}, sought {sought}");
+                assert_eq!((d.lost_pictures() - before, d.lead_in_pictures()), (back as u64 - 30, 0), "point {point}, gaps {gaps}, sought {sought}");
+                d.reset();
+            }
+        }
+    }
+}
+
 /// Pictures that would be shown before a film's entry, and need one from before it, are none of the film from there on, however many they are.
 #[test]
 fn pictures_before_the_entry_are_passed_over() {
