@@ -618,6 +618,31 @@ Against: src/llvm-project of rust 76456a688bc0ed897fa23a677d4ddb5b3fdb575a
    - name: scanf
      standards:
        - stdc
+--- a/libc/include/string.yaml
++++ b/libc/include/string.yaml
+@@ -1,4 +1,5 @@
+ header: string.h
++header_template: string.h.def
+ public_includes:
+   # Needed for compatibility with glibc which provides these symbols by default.
+   - strings.h
+@@ -188,7 +189,7 @@
+     return_type: char *
+     arguments:
+       - type: int
+-  - name: strerror_r
++  - name: strerror_r # Not for UnaOS: see string.h.def.
+     standards:
+       - gnu
+     return_type: char *
+@@ -196,6 +197,7 @@
+       - type: int
+       - type: char *
+       - type: size_t
++    guard: _LLVM_LIBC_GNU_STRERROR_R
+   - name: strlcat
+     standards:
+       - bsd
 --- a/libc/include/sys/ioctl.yaml
 +++ b/libc/include/sys/ioctl.yaml
 @@ -2,6 +2,8 @@
@@ -1710,6 +1735,18 @@ Against: src/llvm-project of rust 76456a688bc0ed897fa23a677d4ddb5b3fdb575a
      if (!fd.has_value()) {
        if (fd.error() == EEXIST)
          continue;
+--- a/libc/src/string/CMakeLists.txt
++++ b/libc/src/string/CMakeLists.txt
+@@ -1,5 +1,9 @@
+ add_subdirectory(memory_utils)
+ 
++if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/${LIBC_TARGET_OS})
++  add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/${LIBC_TARGET_OS})
++endif()
++
+ add_header_library(
+   string_utils
+   HDRS
 --- a/libc/src/sys/CMakeLists.txt
 +++ b/libc/src/sys/CMakeLists.txt
 @@ -1,5 +1,6 @@

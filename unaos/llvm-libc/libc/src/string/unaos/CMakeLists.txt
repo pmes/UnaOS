@@ -1,0 +1,30 @@
+add_entrypoint_object(
+  __gnu_strerror_r
+  SRCS
+    __gnu_strerror_r.cpp
+  HDRS
+    __gnu_strerror_r.h
+  DEPENDS
+    .strerror_r
+    libc.hdr.types.size_t
+    libc.src.__support.common
+    libc.src.__support.macros.config
+    libc.src.errno.errno
+)
+
+add_entrypoint_object(
+  strerror_r
+  SRCS
+    strerror_r.cpp
+  HDRS
+    strerror_r.h
+  DEPENDS
+    libc.hdr.errno_macros
+    libc.hdr.types.size_t
+    libc.src.__support.CPP.string_view
+    libc.src.__support.StringUtil.error_to_string
+    libc.src.__support.common
+    libc.src.__support.macros.config
+    libc.src.errno.errno
+    libc.src.string.memory_utils.inline_memcpy
+)

@@ -188,6 +188,21 @@ static void files_and_locks(const char *file, uid_t uid) {
   check("unlink", close(one) == 0 && close(two) == 0 && unlink(file) == 0);
 }
 
+/* The strerror_r of POSIX. The other one is in net.c. */
+static void error_texts(void) {
+  char text[64] = "", small[4] = "";
+  int (*const posix)(int, char *, size_t) = strerror_r;
+  check("strerror_r writes the buffer",
+        posix(ENOENT, text, sizeof(text)) == 0 &&
+            strcmp(text, "No such file or directory") == 0);
+  check("strerror_r, a buffer that is too small: ERANGE",
+        posix(ENOENT, small, sizeof(small)) == ERANGE &&
+            strcmp(small, "No ") == 0 && posix(ENOENT, small, 0) == ERANGE);
+  check("strerror_r, no known error: EINVAL",
+        posix(9999, text, sizeof(text)) == EINVAL &&
+            strcmp(text, "Unknown error 9999") == 0);
+}
+
 int main(int argc, char **argv) {
   const uid_t uid = getuid();
   struct passwd entry, *user = NULL;
@@ -264,6 +279,7 @@ int main(int argc, char **argv) {
   timed_waits();
   handles();
   messages();
+  error_texts();
 
   const char *file = argc > 1 ? argv[1] : place("system-c", "");
   if (file != NULL)

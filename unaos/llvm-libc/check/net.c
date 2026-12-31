@@ -5,6 +5,9 @@
  *
  *   net.ELF [a name to look up on the network]
  */
+/* For the strerror_r of GNU. The other one is in system.c. */
+#define _GNU_SOURCE
+
 #include <arpa/inet.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -368,6 +371,14 @@ static void options(void) {
 }
 
 int main(int argc, char **argv) {
+  char text[64] = "";
+  char *(*const gnu)(int, char *, size_t) = strerror_r;
+  check("strerror_r with _GNU_SOURCE, and it writes the buffer",
+        strcmp(gnu(ENOENT, text, sizeof(text)), "No such file or directory") ==
+                0 &&
+            strcmp(text, "No such file or directory") == 0 &&
+            strcmp(gnu(ENOENT, text, 4), "No ") == 0 &&
+            strcmp(gnu(9999, text, sizeof(text)), "Unknown error 9999") == 0);
   addresses();
   names();
   const int fd = socket(AF_INET, SOCK_STREAM, 0);

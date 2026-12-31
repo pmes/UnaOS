@@ -1,0 +1,34 @@
+//===-- C standard library header string.h ----------------------*- C++ -*-===//
+//
+// Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+// See https://llvm.org/LICENSE.txt for license information.
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+//
+//===----------------------------------------------------------------------===//
+
+#ifndef _LLVM_LIBC_STRING_H
+#define _LLVM_LIBC_STRING_H
+
+#include "__llvm-libc-common.h"
+
+#ifndef __unaos__
+#define _LLVM_LIBC_GNU_STRERROR_R
+#endif
+
+%%public_api()
+
+#ifdef __unaos__
+// POSIX and GNU have two functions of this name. With _GNU_SOURCE a program gets
+// the one of GNU, as with glibc.
+__BEGIN_C_DECLS
+
+#ifdef _GNU_SOURCE
+char *strerror_r(int, char *, size_t) __NOEXCEPT __asm__("__gnu_strerror_r");
+#else
+int strerror_r(int, char *, size_t) __NOEXCEPT;
+#endif
+
+__END_C_DECLS
+#endif // __unaos__
+
+#endif // _LLVM_LIBC_STRING_H
