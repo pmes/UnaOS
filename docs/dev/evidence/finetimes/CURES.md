@@ -227,7 +227,7 @@ stored today (`large_attributes`), until it fits. The rule sits in the writer, s
 than now, because a row stored apart takes 40 bytes and its key from the record, whatever its size. Each one costs a block of 4 KB and one read when it is asked for.
 
 **Two things to mind** (READ).
-1. *`owner` and `grants:*` must never be stored apart.* The kernel reads them straight from the inline map (`fs/unafs.rs` 7097, 7108, 7169; `sysleaf.rs`; `rootacl`). An owner
+1. *`owner` and `grants:*` must never be stored apart.* The kernel reads them straight from the inline map (`fs/unafs.rs` 7097, 7108, 7169; `vfs.rs` 5729; `sysleaf.rs` 36). An owner
    row it does not find means a public file. So they stay, and older builds find them too. They then have a limit of their own: a grant with a 64-byte principal is 91 bytes, so about 30 grants
    for one file where 40 fit now. One more is refused, as a full record is today.
 2. *Other readers of the inline map* must ask `get_attribute`: `handlers/vein/src/vault.rs` (`sender`, `timestamp`, the model's name), `tools/unafs_bench`, `fs/unafs.rs` 1550 to 1563 (`name`, `fc`).
