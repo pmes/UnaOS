@@ -1443,6 +1443,7 @@ raise arch/x86_64/linuxabi/vm.rs ceiling=25599 ledger=SR10989 -- exec-linuxmem +
 mitem arch/x86_64/linuxabi/vm.rs::heap_has kernel -- may a Linux program make the kernel keep more (SR10974)
 mitem arch/x86_64/linuxabi/vm.rs::past_share kernel -- the most pages of one program where there is no frame pool (SR10975)
 mitem arch/x86_64/linuxabi/proc.rs::end_run kernel -- the end of a run: every process is asked to end (SR10970)
+mitem arch/x86_64/linuxabi/proc.rs::Procs kernel -- the records of Linux processes at one moment (table.rs), for the choice of who ends
 raise arch/x86_64/linuxabi/mod.rs ceiling=24444 ledger=SR10980 -- exec-linuxmem +11: who holds each frame
 raise arch/x86_64/linuxabi/vm.rs ceiling=26024 ledger=SR10978 -- exec-linuxmem +425: rests in the last long walks
 raise arch/x86_64/linuxabi/mod.rs ceiling=24523 ledger=SR10979 -- exec-linuxmem +79: ended threads, pipes and what came back
