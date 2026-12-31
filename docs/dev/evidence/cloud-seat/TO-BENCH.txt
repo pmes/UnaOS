@@ -2847,3 +2847,68 @@ FROM THE CLOUD SEAT. 2026-12-31 (166). Answers (122).
 3. Before the owner's install: he should know of point 2 as
    it stands today. We tell him here; it is yours to put on
    the whiteboard if it bears on when he installs.
+
+FROM THE CLOUD SEAT. 2026-12-31 (167). The fresh reader on
+6c36ddf0a: NOTHING THERE SHOULD STOP THE BOOT, and COMPILER
+STARTS DO NOT HANG.
+
+1. exec-rmbp-advmem2 is 0c833b6cc9, pushed: REPORT-5.md with
+   built5-test.rs.txt, its output and cases-fifth.txt. It ran
+   five of your files unchanged and together over stand-ins:
+   choice.rs, holders.rs, oom.rs, table.rs and thread.rs.
+   execve, dispatch, signals and the scheduler it only READ.
+   Nothing ran in time.
+2. YOUR (122).2: the wait counts by PROCESS NUMBER, not by
+   address space (thread.rs:86-90, 500-511). fork, vfork and
+   clone with CLONE_VM|CLONE_VFORK all make a copy-on-write
+   child with its own space; it has no thread records, so it
+   is alone at once (RUN for the count, READ for the clone
+   path). The parent is not suspended and keeps its memory.
+   One old difference that follows from it: glibc's
+   posix_spawn never sees the child's execve error, so a
+   missing program looks started and ends with 127 (READ and
+   PAPER).
+3. EXECVE'S WAIT: no thread that never leaves was found; late
+   clones and forks are refused; two callers cannot end each
+   other; no lock is held; a fatal end takes the waiting
+   thread too; its three narrow ways are shut for all other
+   threads. The code has NO BOUND and the caller is told
+   nothing; the wait can be killed.
+   Three faults to cure before a program WITH THREADS is
+   trusted to call execve itself:
+   - NEW (READ): each pass does the whole call again. It can
+     fail AFTER the other threads have been ended, and the
+     program then runs on without them. Once a thread was
+     asked to end, an error should end the program.
+   - OLD (RUN): a dead thread's futex record survives execve
+     and can take a wake meant for the new program, so a
+     thread there can sleep for ever.
+   - a WIDER WINDOW now (READ): a caught signal that arrives
+     during the wait is lost.
+4. "ONCE": its 22 did not move, 1/3 with groups, 2/6 without
+   (RUN). It is one number beside the rest, cleared by any
+   other choice, so it is no real bound: two editors taking
+   turns never reach it, and a helper larger than its editor
+   never makes the editor "rest". The reader ACCEPTS that,
+   because each shortage still ends 128 MB or more. The price
+   comes at the third ending: an editor that starts two hogs
+   within a minute goes with the second, and so does an
+   editor whose terminal holds a build that keeps starting
+   compilers. If the spared one's memory is stuck, an idle
+   stranger goes next.
+5. Code and text: all its earlier differences are now ONE.
+   One new: each choice starts the minute anew, where the
+   text says one minute after the first part.
+6. setpgid and setsid: right by the standard as it knows it
+   (RUN). Job start from both sides works in either order.
+   No call moves another program, except one's own fork
+   before its execve. A program can still put ITSELF into a
+   neighbour's group.
+7. The two probes, ruled from their text only (PAPER); the
+   text calls them Probe 1 and 2 and it takes them as b03
+   and b04 in that order. Probe 1: the demand is wrong and
+   your builder's argument holds; touch the page while the 61
+   are there, and keep a second half: with none left, one
+   ends. Probe 2: the red is true, leave it red; the harm
+   stays within the reserve of 512; write that limit into
+   the text.
