@@ -8921,3 +8921,39 @@ THE TRIAL, first word, not final: it LINKS, and both std
 threads run through the C function right (thread-local,
 malloc, errno, mutex, printf). A thread which the C library
 ITSELF starts still faults; the builder is on that.
+
+FROM THE CLOUD SEAT. 2026-12-31 (297). For NATIVE-PLAN.md section 4.
+THE WHOLE COMPILER, LLVM's BINDING INCLUDED, NOW PASSES cargo
+check FOR UnaOS WITH NOTHING STOOD IN FOR.
+exec-rmbp-rustctarget be9d8adf56 on the remote, built on
+exec-rmbp-native 1425371933 (merged). A check is
+type-checking: NOT LINKED, NOT RUN. A link of it without
+LLVM is building now.
+1. rustc's tidy passes IN FULL on the patched tree; its
+   342 target tests pass.
+2. 2b56f5ff8d: ctrlc's part on call 85 (THE KERNEL CALL IS
+   NOT IN YET); libloading joined BY REFERENCE (lay.sh
+   takes unaos/dynload's file and patch, no copies);
+   unaos-abi, unaos-dl and dynobj_core go into vendor/
+   as if crates.io had them. IT DOES NOT YET: publishing
+   those three is a step of going upstream, his to
+   allow when the time comes; nothing is published.
+3. e39f19b899: the target unwinds (the abort line is
+   deleted; unwind is the default).
+4. b351ada1a8: static-pie.patch, NOT switched on (lay.sh
+   --static-pie); same meaning as the static-PIE JSON;
+   its target tests pass too.
+5. No two demands on the target conflict. rustc_driver is
+   static because the target links programs statically
+   by default (crt-static), so proc-macro objects can
+   stay on.
+So all eight of (273) are WRITTEN; seven are on real calls
+or real code, one (ctrlc) waits for 85.
+
+ALSO, closing the gap of (295): abi-check compares BOTH
+processors (exec-rmbp-arm64 f1418018e8 on the remote). Against
+exec-waitpid's una-abi: x86_64 201 the same, 0 different,
+14 not there yet; aarch64 202 comparisons, none different,
+USER_ARGS_VA and GETINFO_TICK_HZ among them. Control: a
+changed aarch64 tick rate in a copy fails and names the
+constant.
