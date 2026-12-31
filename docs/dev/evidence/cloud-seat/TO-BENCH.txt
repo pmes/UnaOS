@@ -5972,7 +5972,7 @@ partition. Each has a one-line cure; no new screen in any.
      Utility fills the freed place with a new partition, so
      "make it smaller there" may leave no free stretch. The
      report has words that name the Terminal command. This
-     is the step of HIS road before  exists at
+     is the step of HIS road before the one command exists at
      all; it wants trying on a Mac of that year, or a
      sentence from someone who has done it.
    - line 9: compare THE DISK, not the plan: each plan draws
