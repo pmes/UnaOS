@@ -232,21 +232,17 @@ fn leg_errors(l: &mut Leg) {
     let c = socket(NET_V4, NET_STREAM);
     nowait(c, true);
     let unconnected = poll(c, POLL_READ | POLL_WRITE, 0);
-    // The result when the kernel has it by then, else EINPROGRESS and later the result: which of the two is a race.
+    // Nobody ever listened there, and the kernel knows it: the answer comes at once, and only once.
     let r = connect(c, v4(HOME4, 1));
-    if r == EINPROGRESS {
-        l.is(b"poll", poll(c, POLL_WRITE, 5 * S), (POLL_WRITE | POLL_END) as i64).is(b"error", ask(c, NET_OPT_ERROR), -ECONNREFUSED);
-    } else {
-        l.is(b"at-once", r, ECONNREFUSED).is(b"as-before", poll(c, POLL_READ | POLL_WRITE, 0), unconnected);
-        sys(SYS_SLEEP_MS, 50, 0, 0, 0);
-        l.is(b"nor-later", poll(c, POLL_READ | POLL_WRITE, 0), unconnected);
-    }
     Line::new().put(b"[files] nowait refused answer=").dec(r).say();
-    l.is(b"error-once", ask(c, NET_OPT_ERROR), 0);
+    l.is(b"at-once", r, ECONNREFUSED).is(b"as-before", poll(c, POLL_READ | POLL_WRITE, 0), unconnected);
+    sys(SYS_SLEEP_MS, 50, 0, 0, 0);
+    l.is(b"nor-later", poll(c, POLL_READ | POLL_WRITE, 0), unconnected).is(b"no-error", ask(c, NET_OPT_ERROR), 0);
     // The same socket connects after it.
-    nowait(c, false);
     let (s, to) = server(v4(HOME4, 0), 1);
-    l.is(b"second", connect(c, to), 0);
+    let r = connect(c, to);
+    l.yes(b"second", r == EINPROGRESS || r == 0).is(b"second-poll", poll(c, POLL_WRITE, 5 * S), POLL_WRITE as i64);
+    l.is(b"second-error", ask(c, NET_OPT_ERROR), 0).yes(b"second-peer", addr(c, NET_ADDR_PEER).1 == to);
     close(c);
     close(s);
     l.is(b"family", socket(5, NET_STREAM), EAFNOSUPPORT).is(b"kind", socket(NET_V4, 3), EINVAL).is(b"no-socket", listen(1, 1), ENOTSOCK);

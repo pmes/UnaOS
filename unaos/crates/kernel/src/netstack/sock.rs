@@ -433,6 +433,18 @@ impl Stack {
         Ok(())
     }
 
+    /// Who listens at `to`: the one that named this address, before the one that takes all.
+    fn listener(&self, to: SocketAddr) -> Option<usize> {
+        let hears = |s: &Sock| matches!(s.what, What::Listener(_)) && !s.gone() && s.port() == to.port() && s.hears(to.ip());
+        let exact = |s: &Sock| s.local.is_some_and(|l| l.ip() == to.ip());
+        self.socks.iter().enumerate().filter_map(|(i, s)| s.as_ref().filter(|s| hears(s)).map(|s| (exact(s), i))).max().map(|(_, i)| i)
+    }
+
+    /// Is there a stream that is connecting from `here` to `there`?
+    fn dials(&self, here: SocketAddr, there: SocketAddr) -> bool {
+        self.socks.iter().flatten().any(|s| s.local == Some(here) && matches!(&s.what, What::Stream(Stream { phase: Phase::Connecting { .. }, peer, .. }) if *peer == Some(there)))
+    }
+
     /// The first packet of a connection came. Its smoltcp socket, and the listener it is for; `None`: smoltcp knows what to do.
     /// `Err`: nobody has room for it.
     pub(super) fn knock(&mut self, on: On, from: SocketAddr, to: SocketAddr) -> Result<Option<(usize, SocketHandle)>, ()> {
@@ -445,11 +457,7 @@ impl Stack {
             self.orphans.remove(i);
             self.link(on).set.remove(h);
         }
-        // The one that named this address, before the one that takes all.
-        let hears = |s: &Sock| matches!(s.what, What::Listener(_)) && s.port() == to.port() && s.hears(to.ip());
-        let exact = |s: &Sock| s.local.is_some_and(|l| l.ip() == to.ip());
-        let found = self.socks.iter().enumerate().filter_map(|(i, s)| s.as_ref().filter(|s| hears(s)).map(|s| (exact(s), i))).max();
-        let Some((_, i)) = found else { return Ok(None) };
+        let Some(i) = self.listener(to) else { return Ok(None) };
         let Some(s) = self.socks[i].take() else { return Ok(None) }; // back below
         let made = match &s.what {
             What::Listener(l) if l.queue.len() < l.backlog => {
@@ -580,13 +588,18 @@ impl Stack {
             p => p,
         };
         let here = SocketAddr::new(from, port);
-        let dialing = self.socks.iter().flatten().any(|s| s.local == Some(here) && matches!(&s.what, What::Stream(Stream { phase: Phase::Connecting { .. }, peer, .. }) if *peer == Some(to)));
-        if dialing || self.link(on).find(here, to).is_some_and(|(_, st)| st != State::TimeWait) {
+        if self.dials(here, to) || self.link(on).find(here, to).is_some_and(|(_, st)| st != State::TimeWait) {
             return Err(EADDRINUSE);
         }
+        // On this machine it is known at once that nobody is there (two may also connect to each other, or one to itself).
+        let nobody = on == On::Own && to != here && self.listener(to).is_none() && !self.dials(to, here);
         let s = self.sock(id)?;
-        s.local = Some(here);
         s.err = None;
+        if nobody {
+            s.what = What::Stream(Stream::new());
+            return Err(ECONNREFUSED);
+        }
+        s.local = Some(here);
         s.what = What::Stream(Stream { phase: Phase::Connecting { since: now_ms() }, at: None, peer: Some(to), was: State::SynSent, ..Stream::new() });
         self.rung = true;
         Ok(())
