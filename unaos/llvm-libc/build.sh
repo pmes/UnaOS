@@ -31,6 +31,8 @@ while :; do
 done
 [ "$#" -eq 2 ] || { echo "usage: $0 [--arch x86_64|aarch64] [--cxx] <llvm-project> <out-dir>" >&2; exit 2; }
 cc="${CC:-clang}" cxxc="${CXX:-clang++}"
+command -v "$cc" > /dev/null || { echo "build.sh: no $cc; name a clang in CC" >&2; exit 1; }
+cc="$(command -v "$cc")" cxxc="$(command -v "$cxxc" || echo "$cxxc")"
 if [ -n "$cxx" ] && [ "$("$cxxc" -dumpversion | cut -d. -f1)" -lt 21 ]; then
     echo "build.sh: libc++ needs clang 21 or later, and $cxxc is $("$cxxc" -dumpversion); name one in CC and CXX" >&2
     exit 1
@@ -62,7 +64,7 @@ flags="$flags -ffile-prefix-map=$out/=/unaos/ -ffile-prefix-map=$here/=/unaos/"
 tool() { command -v "$("$cc" -print-prog-name="llvm-$1")" || command -v "llvm-$1" || command -v "$1"; }
 triples="-DCMAKE_C_COMPILER_TARGET=$triple -DCMAKE_CXX_COMPILER_TARGET=$triple -DCMAKE_ASM_COMPILER_TARGET=$triple"
 # compiler-rt looks for an LLVM with find_package. The machine's own is another version, and not for this target.
-common=(-G Ninja -DCMAKE_INSTALL_PREFIX="$out/sysroot" -DCMAKE_DISABLE_FIND_PACKAGE_LLVM=ON
+common=(-DCMAKE_INSTALL_PREFIX="$out/sysroot" -DCMAKE_DISABLE_FIND_PACKAGE_LLVM=ON
     -DCMAKE_SYSTEM_NAME=UnaOS -DCMAKE_MODULE_PATH="$here/cmake" -DCMAKE_TRY_COMPILE_TARGET_TYPE=STATIC_LIBRARY
     -DCMAKE_C_COMPILER="$cc" -DCMAKE_CXX_COMPILER="$cxxc"
     -DCMAKE_AR="$(tool ar)" -DCMAKE_RANLIB="$(tool ranlib)"
@@ -83,33 +85,51 @@ absent=(-DLIBCXX_HAS_{PTHREAD,RT,ATOMIC,GCC,GCC_S}_LIB=OFF -DLIBCXXABI_HAS_{PTHR
 present=(-DLIBCXXABI_HAS_C_LIB=ON -DLIBCXXABI_HAS_CXA_THREAD_ATEXIT_IMPL=ON -DLIBUNWIND_HAS_C_LIB=ON
     -DCOMPILER_RT_HAS_LIB{C,M}=ON)
 
-run cmake cmake "${common[@]}" "${absent[@]}" "${present[@]}" -S "$out/src/runtimes" -B "$out/build" -DCMAKE_BUILD_TYPE=MinSizeRel \
-    -DLLVM_ENABLE_RUNTIMES="libc;compiler-rt${cxx:+;libunwind;libcxxabi;libcxx}" \
-    -DCMAKE_C_FLAGS="$flags -idirafter $here/kernel-headers" -DCMAKE_ASM_FLAGS="$flags" \
-    -DCMAKE_CXX_FLAGS="$flags -idirafter $here/kernel-headers" \
-    -DLLVM_DEFAULT_TARGET_TRIPLE=$triple -DLIBC_TARGET_TRIPLE=$triple -DLIBC_KERNEL_HEADERS="$here/kernel-headers" \
-    -DLLVM_LIBC_FULL_BUILD=ON -DLLVM_INCLUDE_TESTS=OFF -DLIBC_INCLUDE_DOCS=OFF \
-    -DLLVM_LIBC_INCLUDE_SCUDO=ON -DCOMPILER_RT_BUILD_SCUDO_STANDALONE_WITH_LLVM_LIBC=ON \
-    -DCOMPILER_RT_SANITIZERS_TO_BUILD=scudo_standalone -DCOMPILER_RT_SCUDO_STANDALONE_BUILD_SHARED=OFF \
-    -DCOMPILER_RT_BUILD_{BUILTINS,GWP_ASAN,XRAY,LIBFUZZER,PROFILE,MEMPROF,ORC,CTX_PROFILE}=OFF \
-    -DRUNTIMES_USE_LIBC=llvm-libc \
-    -DLIBUNWIND_ENABLE_SHARED=OFF -DLIBUNWIND_USE_COMPILER_RT=ON \
-    -DLIBCXXABI_ENABLE_SHARED=OFF -DLIBCXXABI_USE_COMPILER_RT=ON -DLIBCXXABI_USE_LLVM_UNWINDER=ON \
-    -DLIBCXXABI_ENABLE_STATIC_UNWINDER=OFF \
-    -DLIBCXX_ENABLE_SHARED=OFF -DLIBCXX_USE_COMPILER_RT=ON -DLIBCXX_CXX_ABI=libcxxabi \
-    -DLIBCXX_ENABLE_STATIC_ABI_LIBRARY=ON -DLIBCXX_INCLUDE_BENCHMARKS=OFF -DLIBCXX_ENABLE_TIME_ZONE_DATABASE=OFF
-run ninja ninja -C "$out/build" -j "${JOBS:-2}" libc libm libc-startup
-run ninja ninja -C "$out/build" -j "${JOBS:-2}" install-libc
-cp -r "$here/kernel-headers/." "$include/"
-
+library=("${common[@]}" "${absent[@]}" "${present[@]}" -DCMAKE_BUILD_TYPE=MinSizeRel
+    -DLLVM_ENABLE_RUNTIMES="libc;compiler-rt${cxx:+;libunwind;libcxxabi;libcxx}"
+    -DCMAKE_C_FLAGS="$flags -idirafter $here/kernel-headers" -DCMAKE_ASM_FLAGS="$flags"
+    -DCMAKE_CXX_FLAGS="$flags -idirafter $here/kernel-headers"
+    -DLLVM_DEFAULT_TARGET_TRIPLE=$triple -DLIBC_TARGET_TRIPLE=$triple -DLIBC_KERNEL_HEADERS="$here/kernel-headers"
+    -DLLVM_LIBC_FULL_BUILD=ON -DLLVM_INCLUDE_TESTS=OFF -DLIBC_INCLUDE_DOCS=OFF
+    -DLLVM_LIBC_INCLUDE_SCUDO=ON -DCOMPILER_RT_BUILD_SCUDO_STANDALONE_WITH_LLVM_LIBC=ON
+    -DCOMPILER_RT_SANITIZERS_TO_BUILD=scudo_standalone -DCOMPILER_RT_SCUDO_STANDALONE_BUILD_SHARED=OFF
+    -DCOMPILER_RT_BUILD_{BUILTINS,GWP_ASAN,XRAY,LIBFUZZER,PROFILE,MEMPROF,ORC,CTX_PROFILE}=OFF
+    -DRUNTIMES_USE_LIBC=llvm-libc
+    -DLIBUNWIND_ENABLE_SHARED=OFF -DLIBUNWIND_USE_COMPILER_RT=ON
+    -DLIBCXXABI_ENABLE_SHARED=OFF -DLIBCXXABI_USE_COMPILER_RT=ON -DLIBCXXABI_USE_LLVM_UNWINDER=ON
+    -DLIBCXXABI_ENABLE_STATIC_UNWINDER=OFF
+    -DLIBCXX_ENABLE_SHARED=OFF -DLIBCXX_USE_COMPILER_RT=ON -DLIBCXX_CXX_ABI=libcxxabi
+    -DLIBCXX_ENABLE_STATIC_ABI_LIBRARY=ON -DLIBCXX_INCLUDE_BENCHMARKS=OFF -DLIBCXX_ENABLE_TIME_ZONE_DATABASE=OFF)
 # The builtins have a build of their own, as in every LLVM toolchain, and take nothing from a C library. The installed
 # clang would look for headers in this machine's /usr/include, so it is told to look nowhere. Function multi-versioning reads the processor's registers,
 # which the kernel does not let a program do.
 bflags="$flags -nostdlibinc -ffreestanding"
-run builtins cmake "${common[@]}" -S "$out/src/compiler-rt/lib/builtins" -B "$out/build-builtins" \
-    -DCMAKE_BUILD_TYPE=Release -DCOMPILER_RT_BAREMETAL_BUILD=ON -DCOMPILER_RT_DISABLE_AARCH64_FMV=ON \
-    -DLLVM_CMAKE_DIR="$out/src/llvm/cmake/modules" \
-    -DCMAKE_C_FLAGS="$bflags" -DCMAKE_CXX_FLAGS="$bflags" -DCMAKE_ASM_FLAGS="$bflags"
+builtins=("${common[@]}" -DCMAKE_BUILD_TYPE=Release -DCOMPILER_RT_BAREMETAL_BUILD=ON -DCOMPILER_RT_DISABLE_AARCH64_FMV=ON
+    -DLLVM_CMAKE_DIR="$out/src/llvm/cmake/modules"
+    -DCMAKE_C_FLAGS="$bflags" -DCMAKE_CXX_FLAGS="$bflags" -DCMAKE_ASM_FLAGS="$bflags")
+
+# CMake keeps what it once found out: values, the results of checks, files about the compiler. So a build folder is only
+# used again by a run with the same source and the same settings.
+settings="$out/unaos-settings"
+want="$("$here/source.sh" --hash) $("$cc" --version | head -1) ${library[*]} ${builtins[*]}"
+if [ "$(cat "$settings" 2> /dev/null)" = "$want" ]; then
+    echo "same source and settings as in the last run; going on in $out/build and $out/build-builtins"
+else
+    echo "another source or other settings than in the last run, or no last run; making $out/build and $out/build-builtins anew"
+    rm -rf "$out/build" "$out/build-builtins"
+fi
+echo "$want" > "$settings"
+# <log> <source> <build folder> <the values asked for...>; stops if the folder has another one afterwards.
+configure() {
+    run "$1" cmake -G Ninja -S "$2" -B "$3" "${@:4}"
+    (cd "$3" && cmake "${@:4}" -DPART=top -P "$here/../llvm/readback.cmake") || { rm -f "$settings"; exit 1; }
+}
+configure cmake "$out/src/runtimes" "$out/build" "${library[@]}"
+run ninja ninja -C "$out/build" -j "${JOBS:-2}" libc libm libc-startup
+run ninja ninja -C "$out/build" -j "${JOBS:-2}" install-libc
+cp -r "$here/kernel-headers/." "$include/"
+
+configure builtins "$out/src/compiler-rt/lib/builtins" "$out/build-builtins" "${builtins[@]}"
 run builtins ninja -C "$out/build-builtins" -j "${JOBS:-2}" install
 
 if [ -n "$cxx" ]; then
@@ -121,7 +141,7 @@ for name in hello files system net unwind; do
     # shellcheck disable=SC2086
     "$cc" --target=$triple $flags -O2 -Wall -nostdlibinc -isystem "$include" -c "$here/check/$name.c" -o "$out/$name.o"
 done
-link="-flavor gnu -static --eh-frame-hdr $link -z max-page-size=0x1000 -z stack-size=0x100000 --strip-all"
+link="-flavor gnu -static --eh-frame-hdr $link -z max-page-size=0x1000 -z stack-size=0x100000"
 for name in hello files system net unwind; do
     # shellcheck disable=SC2086
     "$lld" $link $fixed "$lib/crt1.o" "$out/$name.o" -L"$lib" -lc -lm -lclang_rt.builtins -o "$out/$name.ELF"

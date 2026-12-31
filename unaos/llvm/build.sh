@@ -43,14 +43,41 @@ jobs="${JOBS:-$(awk -v n="$(nproc)" '/^MemTotal/{m = int($2 / 1572864); print m 
 # The libraries are builds inside this one, which do not see its -j.
 export CMAKE_BUILD_PARALLEL_LEVEL="$jobs"
 
-lld=()
-command -v ld.lld > /dev/null && lld=(-DLLVM_USE_LINKER=lld)
-# The two folders come before -C: CMake reads its arguments in order.
-cmake -G Ninja -S "$out/src/llvm" -B "$out/build" \
-    -DUNAOS_KERNEL_HEADERS="$(cd "$libc/kernel-headers" && pwd)" -DUNAOS_CMAKE_MODULES="$(cd "$libc/cmake" && pwd)" \
-    -C "$out/src/clang/cmake/caches/UnaOS.cmake" \
-    -DCMAKE_C_COMPILER="${CC:-cc}" -DCMAKE_CXX_COMPILER="${CXX:-c++}" "${lld[@]}" \
-    -DLLVM_PARALLEL_LINK_JOBS="${LINKS:-2}" -DCMAKE_INSTALL_PREFIX="$out/install"
+asked=(-DUNAOS_KERNEL_HEADERS="$(cd "$libc/kernel-headers" && pwd)" -DUNAOS_CMAKE_MODULES="$(cd "$libc/cmake" && pwd)"
+    -DCMAKE_C_COMPILER="$(command -v "${CC:-cc}")" -DCMAKE_CXX_COMPILER="$(command -v "${CXX:-c++}")"
+    -DCMAKE_INSTALL_PREFIX="$out/install")
+command -v ld.lld > /dev/null && asked+=(-DLLVM_USE_LINKER=lld)
+cache="$out/src/clang/cmake/caches/UnaOS.cmake"
+# CMake keeps a value that is in its cache, whatever a cache file says now, and one that the cache file no longer has. So
+# LLVM's build is configured without the old cache each time. That compiles nothing again.
+rm -rf "$out/build/CMakeCache.txt" "$out/build/CMakeFiles"
+# The libraries are builds inside it, with a cache each, the results of checks, and files about the compiler, and none of
+# it is looked at again because a header or clang itself changed. They are made anew if anything differs.
+settings="$out/build/unaos-settings"
+want="$("$libc/source.sh" --hash) ${asked[*]}"
+if [ -e "$out/build/runtimes" ] && [ "$(cat "$settings" 2> /dev/null)" = "$want" ]; then
+    echo "libraries: same source and settings as in the last run; going on in their build folders"
+else
+    echo "libraries: another source or other settings than in the last run, or no last run; making their build folders anew"
+    rm -rf "$out/build/runtimes" "$out/build"/{include,lib}/{x86_64,aarch64}-unknown-unaos \
+        "$out/build"/lib/clang/*/lib/{x86_64,aarch64}-unknown-unaos
+fi
+mkdir -p "$out/build"
+echo "$want" > "$settings"
+# Stops the run if a build folder has another value than this run asked for.
+readback() {
+    (cd "$out/build" && cmake "${asked[@]}" -DFILE="$cache" -DPART="$1" -P "$here/readback.cmake") && return
+    rm -f "$settings"
+    exit 1
+}
+# The settings come before -C: CMake reads its arguments in order.
+cmake -G Ninja -S "$out/src/llvm" -B "$out/build" "${asked[@]}" -C "$cache" -DLLVM_PARALLEL_LINK_JOBS="${LINKS:-2}"
+readback top
+# This builds clang first, if it is not there.
+for part in builtins runtimes; do
+    ninja -C "$out/build" -j "$jobs" $part-{x86_64,aarch64}-unknown-unaos-configure
+    readback ${part^^}
+done
 # An install removes nothing: what an earlier source had stays without this.
 fresh() { rm -rf "$out/install"/{include,lib}/{x86_64,aarch64}-unknown-unaos; }
 if [ -n "$runtimes_only" ]; then
@@ -85,5 +112,7 @@ for arch in x86_64 aarch64; do
     "${clang[@]}" "$libc/check/hello.c" -o "$out/$arch/default"
     cmp "$out/$arch/default" "$out/$arch/hello-pie.ELF"
     rm "$out/$arch/default"
-    ls "$out/$arch"/*.ELF
+    # To compare with another machine. The libraries know the names of their source files, so <out-dir> must be the same.
+    (cd "$out/$arch" && sha256sum -- *.ELF | tee SHA256SUMS)
 done
+echo "The programs in $out/{x86_64,aarch64} have their symbols, which a backtrace needs. -s leaves them out."

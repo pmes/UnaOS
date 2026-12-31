@@ -102,6 +102,22 @@ programs anew. It stops with a message if the compiler's own source changed too;
 Copying `libc.a` or headers by hand is not a way: the record of what was installed (`install/unaos-source`) would be wrong. `unaos/llvm-libc/build.sh` is only for a machine
 that has no such toolchain; it builds into a folder of its own.
 
+**Finding 11: an old value in CMake's cache.** A second run into one folder, from another checkout, compiled the C library with the first checkout's kernel headers. CMake keeps a
+value that is in its cache, whatever the cache file `UnaOS.cmake` says later, and also one that the file no longer has. Now, in both scripts:
+
+- LLVM's own build is configured without its old cache each time. That took 25 s here and gives the same 3,553 commands for clang and lld, so none of them runs again.
+- The build folders of the libraries are made anew if the source, a path, a setting or the compiler differs from the last run, and the script says so. They hold more than values:
+  the results of checks, and files about the compiler with the folders where it looks for headers. The libraries are then compiled in full.
+- `readback.cmake` reads every value back, of the build and of the four builds inside it, and the header folders in those files, before anything is compiled with them. The first that
+  is not what the run asked for stops the run.
+
+Tried here with the real `build.sh`, three runs into one folder from two checkouts (changed: the path, a header, two values; removed: one value). The third run had all of the new and
+nothing of the old. The builds inside were configured with clang 18 and a stand-in for ninja, and nothing was compiled: this machine does not build clang.
+
+**The check programs have their symbols** (0.8 to 1.0 MB, the C++ ones 2.9 to 3.2 MB, by the kernel seat). A backtrace needs them, and it is what a plain `clang` line gives; `-s`
+leaves them out. `unaos/llvm-libc/build.sh` stripped its programs until now, `unaos/llvm/build.sh` never did. The latter now also writes `SHA256SUMS` beside them, to compare two
+machines. The installed libraries know the names of their source files, so that only works with the same out-dir.
+
 ## 4. What ran, and where
 
 The runs marked "kernel seat" were made on another machine and reported to me; I did not see them.
