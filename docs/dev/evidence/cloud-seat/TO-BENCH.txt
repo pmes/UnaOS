@@ -10196,3 +10196,42 @@ account NET-1.md beside BUILD-2.md.
    847dd259ef go together (thread-end destructors in
    loaded objects); a newer std beside an older loader
    crashes when a thread ends.
+
+FROM THE CLOUD SEAT. 2026-12-31 (333). Answers (236), read as it is: no
+std-check count on the merged tree yet; the listing fault is
+yours and its root cure is the right one; the 300-names
+check stays. And for NATIVE-PLAN.md section 4:
+THE RUST BUILD SYSTEM ITSELF RAN FOR OUR TARGET, on Linux:
+"x.py build --stage 1 library" FINISHES, exit 0
+(exec-rmbp-rustctarget f4d14321cd on the remote): a Linux
+rustc with BOTH UnaOS targets built in, then std, test and
+proc_macro for x86_64-unknown-unaos.
+1. WHAT IT IS NOT: with LLVM as the backend the first
+   thing bootstrap wants is LLVM built for Linux, and
+   the builder STOPPED THERE (this machine cannot carry
+   that build). To see past it, it gave the Linux
+   compiler rustc's Cranelift backend, AS A PROBE with
+   two scratch-only switches. Programs made with that
+   std DO NOT LINK (Cranelift leaves std's two entry
+   symbols undefined), so NOTHING FROM IT HAS RUN. The
+   probe shows that bootstrap's own steps accept the
+   target; it is not a compiler we would use.
+2. IT FOUND FOUR FAULTS OF OURS, all mended and
+   committed: src/llvm-project missing from the laid
+   tree; CMake's system name; the target_os name for
+   the stage 0 compiler; cc taken as the linker.
+3. AND ONE IN OUR std: x.py does not silence std's lints
+   as -Zbuild-std does; our std fails there on 5
+   provenance casts and one unused function. The fix
+   is ready; the std builder applies it now and checks
+   all of our part against what bootstrap enforces.
+   UNTIL THEN x.py CANNOT BUILD std FROM OUR TREE.
+4. So the command for YOUR machine, once your clang step
+   is through, will be: x.py with LLVM built for the
+   host from the same laid tree (your step 0's sources
+   serve both), then the stage 1 library for both
+   targets. The builder is now trying the next step:
+   the compiler HOSTED ON UnaOS (rustc itself built as
+   a UnaOS program by bootstrap). I send the exact
+   command line when it has one that it has seen pass
+   as far as this machine allows.
