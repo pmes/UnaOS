@@ -527,6 +527,15 @@ Against: 76456a688bc0ed897fa23a677d4ddb5b3fdb575a (1.101.0-nightly (76456a688 20
 +#[cfg(any(windows, target_os = "unaos"))]
  pub fn path_to_c_string(p: &Path) -> CString {
      CString::new(p.to_str().unwrap()).unwrap()
+--- a/compiler/rustc_interface/src/util.rs
++++ b/compiler/rustc_interface/src/util.rs
+@@ -520,5 +520,5 @@
+                 .default
+                 .join(env!("RUSTC_INSTALL_BINDIR"))
+-                .join(if cfg!(target_os = "windows") { "rustc.exe" } else { "rustc" });
++                .join(format!("rustc{}", std::env::consts::EXE_SUFFIX));
+             candidate.exists().then_some(candidate)
+         })
 --- a/compiler/rustc_llvm/Cargo.toml
 +++ b/compiler/rustc_llvm/Cargo.toml
 @@ -6,5 +6,4 @@
@@ -886,6 +895,33 @@ Against: 76456a688bc0ed897fa23a677d4ddb5b3fdb575a (1.101.0-nightly (76456a688 20
 +            .with_file_name(format!("clippy-driver{}", env::consts::EXE_SUFFIX))
      }
  
+--- a/src/tools/generate-copyright/src/cargo_metadata.rs
++++ b/src/tools/generate-copyright/src/cargo_metadata.rs
+@@ -52,5 +52,5 @@
+     manifest_paths: &[PathBuf],
+ ) -> Result<BTreeMap<Package, PackageMetadata>, Error> {
+-    let mut output = get_metadata(cargo, cargo_home_path, root_path, manifest_paths)?;
++    let mut output = get_metadata(cargo, cargo_home_path, vendor_path, root_path, manifest_paths)?;
+ 
+     // Now for each dependency we found, go and grab any important looking files
+@@ -65,8 +65,10 @@
+ ///
+ /// Any dependency with a path beginning with `root_path` is ignored, as we
+-/// assume `reuse` has covered it already.
++/// assume `reuse` has covered it already. Those in `vendor_path` are not: a
++/// source tarball has that folder inside its root, and `reuse` leaves it out.
+ pub fn get_metadata(
+     cargo: &Path,
+     cargo_home_path: &Path,
++    vendor_path: &Path,
+     root_path: &Path,
+     manifest_paths: &[PathBuf],
+@@ -88,4 +90,5 @@
+             if package_manifest_path.starts_with(root_path)
+                 && !package_manifest_path.starts_with(cargo_home_path)
++                && !package_manifest_path.starts_with(vendor_path)
+             {
+                 // it's an in-tree dependency and reuse covers it
 --- a/src/tools/rust-analyzer/Cargo.lock
 +++ b/src/tools/rust-analyzer/Cargo.lock
 @@ -1737,4 +1737,5 @@
