@@ -2811,14 +2811,23 @@ fn handle_key(
             console.draw(pal);
         }
         return took_screen;
-    } else if unaos_kernel::shellux::wants(c) { let r = unaos_kernel::shellux::console_key(c, console); unaos_kernel::pwwire::note_line(&console.current_input); console.repaint(r, pal); } else if c == 8 || c == 0x7F { // SHELLUX (R75) — Up/Down history, Tab completion, Ctrl-C/L/A/E/U/W reach the line editor; line-neutral fold.
+    } else if unaos_kernel::shellux::wants(c) { let r = unaos_kernel::shellux::console_key(c, console); unaos_kernel::pwwire::note_line(&console.current_input); key_drew(console.repaint(r, pal)); } else if c == 8 || c == 0x7F { // SHELLUX (R75) — Up/Down history, Tab completion, Ctrl-C/L/A/E/U/W reach the line editor; line-neutral fold.
         let r = console.sel.type_byte(c, &mut console.current_input); unaos_kernel::pwwire::note_line(&console.current_input); // TERMSEL2 M3 — the edit happens AT THE CARET (`LineSel::type_byte`): Backspace deletes the byte before it, and with a selection on the line deletes the selection.
-        console.repaint(r, pal);
+        key_drew(console.repaint(r, pal));
     } else if c >= 32 && c <= 126 {
         let r = console.sel.type_byte(c, &mut console.current_input); unaos_kernel::pwwire::note_line(&console.current_input); // CONSOLEFIX M3 (B365): the line editor publishes whether the line has reached its secret. TERMSEL2 M3 — a printable byte is INSERTED at the caret, and REPLACES a selection on the line; a scrollback selection is dropped first (repaint 2).
-        console.repaint(r, pal);
+        key_drew(console.repaint(r, pal));
     }
     false
+}
+
+/// INPUTSTALL (SR10899): a key that paints nothing (Backspace on an empty line) owes no frame, so its timing ends at its route.
+fn key_drew(drew: bool) {
+    #[cfg(all(feature = "wc", target_arch = "x86_64"))]
+    if !drew {
+        unaos_kernel::video::lag::consumed();
+    }
+    let _ = drew;
 }
 
 /// JD11: the tegra command-output serial sink. `console.set_output_sink(jd2_out_sink)` routes every
@@ -6861,7 +6870,7 @@ fn x86_render_service(cpu: usize) {
                                     if took {
                                         break;
                                     }
-                                } else if unaos_kernel::serialdoor::take_door() { unaos_kernel::serialdoor::key(c); }
+                                } else { if unaos_kernel::serialdoor::take_door() { unaos_kernel::serialdoor::key(c); } unaos_kernel::video::lag::consumed(); } // no shell window: nothing is drawn for this key
                             } else if { let took = handle_key(c, &mut console, &mut pal); unaos_kernel::video::lag::consumed(); took } { // INPUTSTALL (SR10899): this layer is drawn by `pal.render()` below, and no composite pass ever ends the key's timing
                                 break;
                             }
