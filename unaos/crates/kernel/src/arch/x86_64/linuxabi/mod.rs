@@ -169,7 +169,16 @@ pub fn push_fork_regs(key: u64, r: &[u64]) {
     for (d, s) in a.iter_mut().zip(r.iter()) {
         *d = *s;
     }
-    x86_64::instructions::interrupts::without_interrupts(|| FORK_REGS.lock().push((key, a)));
+    x86_64::instructions::interrupts::without_interrupts(|| {
+        let mut g = FORK_REGS.lock();
+        g.retain(|(k, _)| *k != key); // of one that was ended before it ran
+        g.push((key, a));
+    });
+}
+
+/// The process whose top page table is at `pml4` is gone: what waited for a task of it that never ran (SR10932).
+pub fn fork_regs_drop(pml4: u64) {
+    x86_64::instructions::interrupts::without_interrupts(|| FORK_REGS.lock().retain(|(k, _)| *k & !0xfff != pml4));
 }
 
 /// Called by `user_task_trampoline` (IF masked) for every first ring-3 entry: `Some` only for a fork child.
@@ -571,16 +580,9 @@ fn run_inner(path: &str, argv: &[&str], deadline_ms: u64, interactive: bool, out
     if session_closed(&principal) {
         {
             let mut lp = root.lp.lock();
-            lp.fds.clear();
-            lp.exe_obj = None;
-            lp.asp.free_frames();
-            root.freed.store(true, Ordering::Release);
+            root.give_back(&mut lp);
             root.finish(9);
         }
-        fs_tab_clear(pml4);
-        fpu::release_slot(pml4);
-        thread::release_all(pid, pml4);
-        ldso::forget(pml4);
         proc::reset_session();
         crate::fs::openobj::reap();
         serial_println!("[linuxabi] pid={} not started: its session ended while it was loaded", pid);
@@ -663,21 +665,15 @@ fn run_inner(path: &str, argv: &[&str], deadline_ms: u64, interactive: bool, out
             if safe_to_free {
                 // LNXZEROPAGE (SR10336): a task ended while it slept for the disk may have died holding this: leak, never spin
                 if let Some(mut lp) = i.lp.try_lock() {
-                    lp.fds.clear();
-                    lp.exe_obj = None; // F75 (SR10530): an ended task's stack keeps the process itself
                     lost.join(lp.asp.writeback(0, CANON_MAX, Some(&mut crate::fs::diskwait::Wait::new()))); // the last chance: bounded, then said
-                    lp.asp.free_frames();
-                    i.freed.store(true, Ordering::Release); // under its lock: `write_home` takes nothing from it any more
+                    i.give_back(&mut lp); // under its lock: `write_home` takes nothing from it any more
                 } else {
                     serial_println!("[linuxabi] pid={} ended holding its own lock: its memory is not given back", i.pid);
                 }
             } else {
                 proc::left_add(&i, crate::arch::ms()); // leak the space rather than free tables a still-live task may be running on; its files go when its call returns (`settle_left`)
             }
-            fs_tab_clear(i.pml4);
-            fpu::release_slot(i.pml4); // LINUXABI3
-            thread::release_all(i.pid, i.pml4); // SELFBUILD2: thread keys, waiters, signal state
-            ldso::forget(i.pml4); // SELFBUILD6: the session's loader state
+            i.forget_address(); // also of one that is left where it is
         }
     }
     lost.tell(&root.owner);

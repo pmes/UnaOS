@@ -15,7 +15,10 @@ use core::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, AtomicU64, Ordering};
 const LIVE: i64 = -1;
 
 pub struct ProcInfo {
+    /// Who it is: no other process of the session has or had it.
     pub pid: u32,
+    /// The address of its top page table, which the scheduler and the tables beside this one go by while it lives. It says who somebody is
+    /// only until [`freed`](Self::freed): then the frame is anybody's, the next child's as a rule (SR10932).
     pub pml4: u64,
     pub ppid: AtomicU32,
     pub pgid: AtomicU32,
@@ -93,6 +96,29 @@ impl ProcInfo {
     }
 }
 
+impl ProcInfo {
+    /// Its memory goes back, and first everything that is found by the address of its top page table: that address is the next
+    /// process's from the moment the frame is free (SR10932). The caller holds its lock, has written its mapped files home, and knows
+    /// that no task of it is left.
+    pub fn give_back(&self, lp: &mut LinuxProc) {
+        lp.fds = Vec::new();
+        lp.exe_obj = None;
+        self.freed.store(true, Ordering::Release);
+        self.forget_address();
+        lp.asp.free_frames();
+    }
+
+    /// Take its address out of every table that has it for a key: the registers a new task starts with, FS_BASE, the FP state, threads,
+    /// futex waiters, signal stacks, the loader.
+    pub fn forget_address(&self) {
+        super::fork_regs_drop(self.pml4);
+        super::fs_tab_clear(self.pml4);
+        super::fpu::release_slot(self.pml4);
+        super::thread::release_all(self.pid, self.pml4);
+        super::ldso::forget(self.pml4);
+    }
+}
+
 static TABLE: crate::sync::Mutex<Vec<Arc<ProcInfo>>> = crate::sync::Mutex::new(Vec::new());
 static NEXT_PID: AtomicU32 = AtomicU32::new(1);
 pub static FORKS: AtomicU64 = AtomicU64::new(0);
@@ -112,7 +138,7 @@ pub fn cur_info() -> Option<Arc<ProcInfo>> {
     if cr3 == 0 {
         return None;
     }
-    with_table(|t| t.iter().find(|i| i.pml4 == cr3).cloned())
+    with_table(|t| t.iter().find(|i| i.pml4 == cr3 && !i.freed.load(Ordering::Acquire)).cloned())
 }
 
 pub fn find(pid: u32) -> Option<Arc<ProcInfo>> {
@@ -193,9 +219,8 @@ pub fn left_settle() -> bool {
         let Some(mut lp) = i.lp.try_lock() else { return false };
         lp.fds.clear();
         // While its run still stands, that writes its mapped files home and frees it.
-        if !with_table(|t| t.iter().any(|e| Arc::ptr_eq(e, i))) && !i.freed.swap(true, Ordering::AcqRel) {
-            lp.exe_obj = None;
-            lp.asp.free_frames();
+        if !with_table(|t| t.iter().any(|e| Arc::ptr_eq(e, i))) && !i.freed.load(Ordering::Acquire) {
+            i.give_back(&mut lp);
         }
         true
     });
@@ -280,12 +305,8 @@ pub fn gc() {
                     h if h.is_busy() && now < i.exit_tick.load(Ordering::Acquire) + crate::fs::diskwait::BOUND_MS => continue,
                     h => lost.get_or_insert_with(|| (i.owner.clone(), Default::default())).1.join(h),
                 }
-                lp.asp.free_frames();
-                super::fs_tab_clear(i.pml4);
-                super::fpu::release_slot(i.pml4); // LINUXABI3
-                super::thread::release_all(i.pid, i.pml4); // SELFBUILD2
                 super::reclock::release(i.pid, None);
-                i.freed.store(true, Ordering::Release);
+                i.give_back(&mut lp);
             }
         }
     }

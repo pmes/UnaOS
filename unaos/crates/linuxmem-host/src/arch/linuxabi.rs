@@ -33,6 +33,7 @@ pub fn fs_tab_get(k: u64) -> Option<u64> { FS.lock().unwrap().get(&k).copied() }
 pub fn fs_tab_clear(k: u64) { FS.lock().unwrap().remove(&k); }
 static FS: std::sync::Mutex<std::collections::BTreeMap<u64, u64>> = std::sync::Mutex::new(std::collections::BTreeMap::new());
 pub fn push_fork_regs(_: u64, _: &[u64]) {}
+pub fn fork_regs_drop(_: u64) {}
 
 pub mod proc {
     pub use super::table::*;
