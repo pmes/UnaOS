@@ -24547,7 +24547,7 @@ fn net6_sid_of(asid: u64, handle: u64, req: u32) -> Result<crate::net_phy::net6:
             let sid = ((raw & 0xFFFF_FFFF) as usize).checked_sub(1).ok_or(EACCES)?;
             let generation = (raw >> 32) as u32;
             if crate::net_phy::net6::sock_valid(asid, sid, generation) {
-                Ok(crate::net_phy::net6::Sock::of(asid, sid, generation))
+                Ok(crate::net_phy::net6::Sock::of(asid as usize, sid, generation))
             } else {
                 Err(EACCES) // stale (freed+reused), foreign, or a free registry slot
             }
@@ -24565,7 +24565,7 @@ fn net6_sys_socket(domain: u64, ty: u64, proto: u64) -> i64 {
         return EINVAL;
     }
     let asid = current_asid();
-    let sid = match crate::net_phy::net6::open_as(asid, ty == 1, false) {
+    let sid = match crate::net_phy::net6::open_as(asid, ty == 1) {
         Ok(sid) => sid,
         Err(why) => return why.errno(), // SR10747: -EMFILE its own limit, -ENFILE a full machine, -ENODEV no network
     };
@@ -24590,7 +24590,7 @@ fn net6_sys_close(asid: u64, idx: usize, raw: u64) -> i64 {
     }
     let closed = ((raw & 0xFFFF_FFFF) as usize)
         .checked_sub(1)
-        .is_some_and(|sid| crate::net_phy::net6::close_own(crate::net_phy::net6::Sock::of(asid, sid, (raw >> 32) as u32)));
+        .is_some_and(|sid| crate::net_phy::net6::close_own(crate::net_phy::net6::Sock::of(asid as usize, sid, (raw >> 32) as u32)));
     handle_clear(asid, idx);
     if closed { 0 } else { EBADF }
 }
@@ -24740,15 +24740,15 @@ fn net6_sys_sock_recv(handle: u64, buf: u64, len: u64) -> i64 {
     }
     let mut kbuf = [0u8; 2048];
     match crate::net_phy::net6::recv(sid, &mut kbuf[..n]) {
-        crate::net_phy::net6::RecvOutcome::Data(got) => {
+        Some(crate::net_phy::net6::RecvOutcome::Data(got)) => {
             if copy_to_user(buf, &kbuf[..got], got).is_err() {
                 return EFAULT;
             }
             got as i64
         }
-        crate::net_phy::net6::RecvOutcome::WouldBlock => NET6_EAGAIN,
-        crate::net_phy::net6::RecvOutcome::Eof => 0,
-        crate::net_phy::net6::RecvOutcome::Gone => EBADF,
+        Some(crate::net_phy::net6::RecvOutcome::WouldBlock) => NET6_EAGAIN,
+        Some(crate::net_phy::net6::RecvOutcome::Eof) => 0,
+        None => EBADF,
     }
 }
 
@@ -30846,7 +30846,8 @@ const SOCKCLOSE_ROUNDS: usize = crate::net_phy::net6::NSOCK + 8;
 /// interrupted: `ping` and `arp` while `net-tick` polls the same card (SR10740), and [`sockclose_handles`].
 #[cfg(all(feature = "net6", feature = "virt_el0", feature = "witness"))]
 fn sockclose_witness() {
-    use crate::net_phy::net6::{close, connect, now_ms, open, open_as, polls, service_poll, sock_use, ConnectOutcome, Refused, LOOKUP_MAX, NSOCK, ROW_MAX, TICKING};
+    use crate::net_phy::net6::{close, connect, now_ms, open, sock_use, ConnectOutcome, NSOCK, ROW_MAX};
+    use crate::net_tick::polls;
     unsafe extern "C" {
         static unaos_sockclose_cycle: u8;
         static unaos_sockclose_cycle_end: u8;
@@ -30920,12 +30921,8 @@ fn sockclose_witness() {
     }
     wait(30_000, || sock_use(0).1 == RING3);
     let full = sock_use(0).1;
-    // SR10740: their sockets are open, so `net-tick` polls.
-    let ticking = TICKING.load(Ordering::SeqCst);
     super::sched::spawn("sc-verbs", sockclose_verbs, 0, 1);
     wait(60_000, || {
-        // `net-tick`'s own poll, as often as on a core with no other program: here four of them take turns with it.
-        (0..256).for_each(|_| service_poll());
         SC_DONE.load(Ordering::Acquire) == 1
     });
     let [pings, arps, ..] = SC_COUNT.each_ref().map(|c| c.load(Ordering::Relaxed));
@@ -30952,22 +30949,17 @@ fn sockclose_witness() {
     }
     let quiet = wait(15_000, || sock_use(0).2 == 0);
     let idle = polls().wrapping_sub(p0);
-    // SR10740: with no socket left `net-tick` ends; a program that ends with open connections starts it again and has them closed.
-    let ended = wait(20_000, || !TICKING.load(Ordering::SeqCst));
+    // After a rest a program that ends with open connections has them closed too.
     let (again, _) = run(&hold, 30_000);
-    let restarted = again == want && TICKING.load(Ordering::SeqCst) && wait(15_000, || sock_use(0).2 == 0);
-    // SR10746: owners no program has.
-    let asks: alloc::vec::Vec<_> = (0..=LOOKUP_MAX).map(|_| 1000).chain([1001]).map(|o| open_as(o, false, true)).collect();
-    asks.iter().flatten().for_each(|&sid| close(sid));
-    let lookups = asks.iter().enumerate().all(|(i, r)| if i == LOOKUP_MAX { matches!(r, Err(Refused::Program)) } else { r.is_ok() });
+    let restarted = again == want && wait(15_000, || sock_use(0).2 == 0);
     let (_, used, closing) = sock_use(0);
-    let more = ticking && pings == SC_PINGS && arps == SC_ROUNDS && wiped == 0 && turns == 2 * SC_TURNS && ended && restarted && lookups;
+    let more = pings == SC_PINGS && arps == SC_ROUNDS && wiped == 0 && turns == 2 * SC_TURNS && restarted;
     let ok = more && cycled == SOCKCLOSE_ROUNDS as i64 && cycle_left == 0 && threads == want && race_left == 0 && ends == ENDS && end_left == 0
         && full == RING3 && refused == 23 && crowd_left == 0 && together > 8 && quiet && idle > 0 && used == used0;
     serial_println!(
-        ":: SOCKCLOSE: arch=aarch64 table={} per_program={} cycled={} want={} left={} ended_holding={}/{} last={} left={} threads={}/{} left={} crowd={} next={} net_tick={} ping={}/{} arp={}/{} handles_wiped={}/{} closing={}->{} left={} idle_polls={} net_tick_ended={} restarted={} lookups={} in_use={}->{} closing={} ms={} -> {} ::",
-        NSOCK, ROW_MAX, cycled, SOCKCLOSE_ROUNDS, cycle_left, ends, ENDS, last, end_left, threads, want, race_left, full, refused, ticking,
-        pings, SC_PINGS, arps, SC_ROUNDS, wiped, turns, before, together, crowd_left, idle, ended, restarted, lookups, used0, used, closing, now_ms() - t0, if ok { "PASS" } else { "FAIL" }
+        ":: SOCKCLOSE: arch=aarch64 table={} per_program={} cycled={} want={} left={} ended_holding={}/{} last={} left={} threads={}/{} left={} crowd={} next={} ping={}/{} arp={}/{} handles_wiped={}/{} closing={}->{} left={} idle_polls={} restarted={} in_use={}->{} closing={} ms={} -> {} ::",
+        NSOCK, ROW_MAX, cycled, SOCKCLOSE_ROUNDS, cycle_left, ends, ENDS, last, end_left, threads, want, race_left, full, refused,
+        pings, SC_PINGS, arps, SC_ROUNDS, wiped, turns, before, together, crowd_left, idle, restarted, used0, used, closing, now_ms() - t0, if ok { "PASS" } else { "FAIL" }
     );
 }
 
@@ -30984,13 +30976,12 @@ static SC_COUNT: [AtomicU32; 4] = [const { AtomicU32::new(0) }; 4];
 #[cfg(all(feature = "net6", feature = "virt_el0", feature = "witness"))]
 static SC_DONE: AtomicU32 = AtomicU32::new(0);
 
-/// The two shell verbs; the address is forgotten before each `arp`, so that it asks the wire.
+/// The two shell verbs.
 #[cfg(all(feature = "net6", feature = "virt_el0", feature = "witness"))]
 fn sockclose_verbs(_: usize) {
-    use crate::net_phy::net6::{arp, neigh_forget, ping};
+    use crate::net_phy::net6::{arp, ping};
     for _ in 0..SC_ROUNDS {
         SC_COUNT[0].fetch_add(ping([10, 0, 2, 2], 4).map_or(0, |p| p.received as u32), Ordering::Relaxed);
-        neigh_forget();
         SC_COUNT[1].fetch_add(arp([10, 0, 2, 2]).is_some() as u32, Ordering::Relaxed);
     }
     SC_DONE.fetch_add(1, Ordering::Release);

@@ -284,6 +284,13 @@ pub fn waits() -> bool {
     nic().is_some_and(|n| (n.rx_ready)())
 }
 
+static RECEIVED: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+
+/// Frames the card gave since boot.
+pub fn received() -> u32 {
+    RECEIVED.load(core::sync::atomic::Ordering::Relaxed)
+}
+
 /// Up to `n` frames out of the card.
 pub fn receive(n: usize, buf: &mut Vec<u8>) -> Vec<Vec<u8>> {
     let mut all = Vec::new();
@@ -291,6 +298,7 @@ pub fn receive(n: usize, buf: &mut Vec<u8>) -> Vec<Vec<u8>> {
     buf.resize(FRAME_MAX, 0);
     while all.len() < n {
         let Some(len) = (nic.rx)(buf) else { break };
+        RECEIVED.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
         all.push(buf[..len.min(FRAME_MAX)].to_vec());
     }
     all
@@ -306,6 +314,7 @@ pub fn send(out: &mut VecDeque<Vec<u8>>) -> bool {
         if !(nic.tx_ready)() {
             return false;
         }
+        crate::net_phy::classify_tx(p);
         (nic.tx)(p);
         out.pop_front();
     }

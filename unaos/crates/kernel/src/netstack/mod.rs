@@ -230,7 +230,6 @@ fn run_on<R>(mut g: Held, most: &AtomicU64, f: impl FnOnce(&mut Stack) -> R) -> 
     leave(g);
     most.fetch_max(crate::arch::boot_ns().saturating_sub(t), Relaxed);
     childio::wake(&woken);
-    kernel::changed();
     if rung {
         ring();
     }
@@ -240,6 +239,14 @@ fn run_on<R>(mut g: Held, most: &AtomicU64, f: impl FnOnce(&mut Stack) -> R) -> 
 /// `f` on the stack, for a call: no more than a look, or the copy of one piece.
 #[track_caller]
 pub(crate) fn with<R>(f: impl FnOnce(&mut Stack) -> R) -> R {
+    let r = look(f);
+    kernel::changed();
+    r
+}
+
+/// [`with`], for who only waits: the others that wait are not told, or none of them would ever sleep.
+#[track_caller]
+fn look<R>(f: impl FnOnce(&mut Stack) -> R) -> R {
     let (g, _mask) = enter();
     let before = MASKED_MOST.load(Relaxed);
     let r = run_on(g, &MASKED_MOST, f);
@@ -278,41 +285,75 @@ pub fn begin() {
     }
 }
 
+/// Between the card and the stack.
+struct Mover {
+    buf: Vec<u8>,
+    out: VecDeque<Vec<u8>>,
+    mac: Option<[u8; 6]>,
+    /// When the card was last looked for, and when it last had something to do.
+    looked: Option<u64>,
+    used: u64,
+}
+
+static MOVER: Mutex<Mover> = Mutex::new(Mover { buf: Vec::new(), out: VecDeque::new(), mac: None, looked: None, used: 0 });
+
 fn task(_: usize) {
-    let (mut buf, mut out) = (Vec::new(), VecDeque::new());
-    let (mut mac, mut looked, mut used) = (None, None, 0);
     loop {
         let seen = BELL.load(Acquire);
-        let t = now_ms();
-        if looked.is_none_or(|at| t >= at + CARD_NEW_MS) {
-            (mac, looked) = (wire::mac().filter(|_| crate::boot::services_gate("net")), Some(t));
+        let (wait, uses) = MOVER.lock().turn();
+        // Without a tick (Orin, QEMU `virt`) no sleep ends by itself, and this core has nothing better to do.
+        if wait == 0 || wait != crate::futex::NEVER && uses != Some(false) && !ticks() {
+            crate::arch::sched::yield_now();
+            continue;
         }
-        let came = wire::receive(AT_ONCE, &mut buf);
+        let until = now_ms().saturating_add(wait);
+        crate::arch::sched::futex_wait_until(word_key(&BELL), BELL.as_ptr() as u64, seen, until);
+    }
+}
+
+/// One turn from the boot path, where nobody sleeps. The task has it already: then nothing.
+fn turn_here() {
+    if let Some(mut m) = MOVER.try_lock() {
+        m.turn();
+    }
+    core::hint::spin_loop();
+}
+
+impl Mover {
+    /// Take in, turn, send out. How long until the next (0: at once), and whether anybody waits for the card.
+    fn turn(&mut self) -> (u64, Option<bool>) {
+        let t = now_ms();
+        if self.looked.is_none_or(|at| t >= at + CARD_NEW_MS) {
+            (self.mac, self.looked) = (wire::mac().filter(|_| crate::boot::services_gate("net")), Some(t));
+        }
+        let came = wire::receive(AT_ONCE, &mut self.buf);
         let more = came.len() == AT_ONCE;
         if !came.is_empty() {
-            used = t;
+            self.used = t;
         }
+        crate::net_tick::note_poll();
         // Whoever else has the lock is a call: masked on another core, and done in a moment.
         let (next, uses, asks) = run_on(STACK.lock(), &TURN_MOST, |s| {
-            s.card(mac, came);
+            s.card(self.mac, came);
             let next = s.run();
-            if let Some(w) = s.wire.as_mut().filter(|_| out.is_empty()) {
-                core::mem::swap(&mut out, &mut w.link.dev.tx);
+            if let Some(w) = s.wire.as_mut().filter(|_| self.out.is_empty()) {
+                core::mem::swap(&mut self.out, &mut w.link.dev.tx);
             }
             (next, s.uses_card(), s.questions())
         });
-        if !out.is_empty() {
-            used = t;
+        kernel::changed();
+        if !self.out.is_empty() {
+            self.used = t;
         }
-        let stuck = !wire::send(&mut out);
+        let stuck = !wire::send(&mut self.out);
         let card = match uses {
             None => crate::futex::NEVER,
             Some(_) if stuck => CARD_MS,
             Some(false) => CARD_IDLE_MS,
-            Some(true) if t < used + 1_000 => CARD_MS,
+            Some(true) if t < self.used + 1_000 => CARD_MS,
             Some(true) => CARD_QUIET_MS,
         };
-        let mut wait = next.unwrap_or(crate::futex::NEVER).min(card);
+        let mut wait = if more { 0 } else { next.unwrap_or(crate::futex::NEVER).min(card) };
         if !asks.is_empty() {
             wait = wait.min(LOOK_MS); // another question may be on the screen first
             for (id, ask) in asks {
@@ -320,18 +361,13 @@ fn task(_: usize) {
                     Ok(false) => {}
                     r => {
                         run_on(STACK.lock(), &TURN_MOST, |s| s.told(id, r.map(|_| ())));
+                        kernel::changed();
                         wait = 0;
                     }
                 }
             }
         }
-        // Without a tick (Orin, QEMU `virt`) no sleep ends by itself, and this core has nothing better to do.
-        if more || wait == 0 || wait != crate::futex::NEVER && uses != Some(false) && !ticks() {
-            crate::arch::sched::yield_now();
-            continue;
-        }
-        let until = now_ms().saturating_add(wait);
-        crate::arch::sched::futex_wait_until(word_key(&BELL), BELL.as_ptr() as u64, seen, until);
+        (wait, uses)
     }
 }
 

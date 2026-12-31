@@ -71,6 +71,7 @@ impl Refused {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum ConnectOutcome {
     Established,
     InProgress,

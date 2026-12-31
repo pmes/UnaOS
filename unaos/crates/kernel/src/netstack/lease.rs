@@ -97,6 +97,7 @@ impl Stack {
     }
 
     /// Ask for an address, unless another client does.
+    #[cfg(target_arch = "x86_64")]
     pub(super) fn ask_for_lease(&mut self) {
         let Some(w) = &mut self.wire else { return };
         if w.dhcp.is_none() && !OTHER.load(Acquire) {

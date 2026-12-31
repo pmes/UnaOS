@@ -17,14 +17,14 @@ use una_abi::*;
 
 use super::calls::NetSocket;
 use super::sock::PIECE;
-use super::{now_ms, random, wire, with, word_key, On, Stack};
+use super::{look, now_ms, random, wire, with, word_key, On, Stack};
 use crate::arch::sched::{self, FutexWait};
 
 /// Counted up when the stack changed and somebody here waits.
 static CHANGED: AtomicU32 = AtomicU32::new(0);
 static WAITING: AtomicBool = AtomicBool::new(false);
 
-/// After each hold of the stack.
+/// After each hold of the stack that may have changed something.
 pub(super) fn changed() {
     fence(SeqCst); // the change before the question
     if WAITING.swap(false, SeqCst) {
@@ -37,17 +37,25 @@ pub(super) fn changed() {
 pub fn until<T>(ms: u64, mut f: impl FnMut(&mut Stack) -> Option<T>) -> Option<T> {
     let end = now_ms().saturating_add(ms);
     loop {
-        let seen = CHANGED.load(Acquire);
-        WAITING.store(true, SeqCst);
-        if let Some(v) = with(&mut f) {
-            return Some(v);
+        // Both under the lock: whoever changes something after this look finds the wish, and the number is new.
+        let (v, seen) = look(|s| {
+            let v = f(s);
+            if v.is_none() {
+                WAITING.store(true, SeqCst);
+            }
+            (v, CHANGED.load(Acquire))
+        });
+        if v.is_some() {
+            changed(); // it took something
+            return v;
         }
         if now_ms() >= end {
             return None;
         }
         match sched::futex_wait_until(word_key(&CHANGED), CHANGED.as_ptr() as u64, seen, end) {
             FutexWait::Killed => return None,
-            FutexWait::NoTask => core::hint::spin_loop(), // the boot path, which is no task
+            // The boot path is no task, and the stack's own may not run before it is over.
+            FutexWait::NoTask => super::turn_here(),
             _ => {}
         }
     }
@@ -243,9 +251,16 @@ pub fn ping(to: Ipv4Addr, count: u16, mut each: impl FnMut(u16, Option<u64>)) ->
     Ok(r)
 }
 
+/// The card with the address `ip`, if it was heard lately.
+pub fn known(ip: Ipv4Addr) -> Option<([u8; 6], u64)> {
+    with(|s| s.wire.as_ref()?.neighbour(ip)).filter(|n| n.1 < FRESH_MS)
+}
+
+/// How long a neighbour that was heard is believed.
+const FRESH_MS: u64 = 60_000;
+
 /// The card with the address `ip` on this network: heard lately, or asked for now. How long ago it was heard.
 pub fn neighbour(ip: Ipv4Addr) -> Option<([u8; 6], u64)> {
-    const FRESH_MS: u64 = 60_000;
     const ANSWER_MS: u64 = 2_000;
     super::begin();
     let near = with(|s| s.wire.as_ref().and_then(|w| w.config).filter(|c| c.next_hop(ip) == Some(ip)))?;

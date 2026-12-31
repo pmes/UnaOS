@@ -22,17 +22,11 @@ static WITNESSED: AtomicBool = AtomicBool::new(false);
 /// under Peter's "delay in interactivity". The render clock now only STARTS the `net-tick` task (once) and
 /// returns; that task, off the compositor, runs [`tick_body`] on the same 5 s cadence.
 ///
-/// SOCKCLOSE (SR10740): on aarch64 it runs the client once, at bring-up. Each socket a program opens calls it too, and that starts
-/// the `net-tick` task there unless it runs: the persistent stack's idle service, which x86's main loop has in `e1000::service_net`.
+/// On aarch64 it runs the client once, at bring-up.
 pub fn service_tick() {
     #[cfg(all(feature = "net6", target_arch = "aarch64"))]
     if crate::arch::sched::current_task_asid() != 0 {
-        if !crate::net_phy::net6::TICKING.swap(true, Ordering::SeqCst) {
-            // The boot core runs tasks on every aarch64 machine; where its timer is off (Orin, QEMU `virt`) it is the one that never idles.
-            let cpu = if crate::arch::timer::is_live() { crate::arch::percpu::this_cpu().cpu_index as usize } else { 0 };
-            crate::arch::sched::spawn("net-tick", net_task, 0, cpu);
-        }
-        return;
+        return; // the clock's client runs at bring-up; a program's sockets are the `net-stack` task's
     }
     if !crate::boot::services_gate("net-tick") {
         return; // INSTALLBARE (R86): no lease, no SNTP before the Desktop's services
@@ -67,13 +61,6 @@ fn net_task(_: usize) {
         tick_body();
         crate::arch::sched::sleep_ms(NET_TICK_MS);
     }
-}
-
-/// SOCKCLOSE (SR10740): the `net-tick` task body (aarch64); it ends when no socket is left (SR10740). It never runs [`tick_body`]:
-/// the clock client waits for its answer without giving way where no tick wakes a sleeper, and that core draws the Orin's desktop.
-#[cfg(all(feature = "net6", target_arch = "aarch64"))]
-fn net_task(_: usize) {
-    crate::net_phy::net6::service();
 }
 
 /// The tick itself (the body `service_tick` ran inline before GLASSLAG M2).

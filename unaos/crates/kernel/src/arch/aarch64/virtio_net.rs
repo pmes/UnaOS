@@ -662,7 +662,7 @@ fn net6_link_up() -> bool {
 fn net6_start() {
     crate::net_phy::net6::register_nic(&NET6_OPS);
     if crate::net_phy::net6::init() {
-        crate::net_phy::net6::fixture();
+        crate::net_phy::net6::fixture(); // on the boot path, which turns the stack itself
     }
 }
 
