@@ -1,0 +1,6 @@
+# `UNAOS_SELFBUILD_KERNEL=<commit> UNAOS_SELFBUILD_LIST=selfbuild-image ./arroyo test-selfbuild 25000` (LEDGER SR10884): the largest rung alone, the pause of a big write before and after it.
+writeyield @120
+writeyield @120
+writeyield @120
+selfbuild11 @14400
+writeyield @120

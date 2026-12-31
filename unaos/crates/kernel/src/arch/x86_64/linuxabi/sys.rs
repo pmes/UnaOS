@@ -484,8 +484,9 @@ pub static WRITE_WHOLE: core::sync::atomic::AtomicBool = core::sync::atomic::Ato
 
 /// How much one piece of a write is now: a piece is a commit, during which the core is not given up, so on a slow disk it is made smaller
 /// until it takes a few milliseconds (SR10885), and larger again when it is quick, since many small commits cost more in all (SR10795).
-static PIECE: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(WRITE_PIECE);
+static PIECE: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(64 << 10);
 const PIECE_LEAST: usize = 16 << 10;
+const PIECE_MOST: usize = 128 << 10;
 /// The longest piece in microseconds, by its size: 16, 32, 64, 128 and 256 KiB (`tests writeyield`).
 pub static PIECE_MAX_US: [core::sync::atomic::AtomicU64; 5] = [const { core::sync::atomic::AtomicU64::new(0) }; 5];
 /// Pieces written since boot.
@@ -502,10 +503,10 @@ pub fn write_piece(pin: &crate::fs::openobj::Pin, at: u64, v: &[u8]) -> (usize, 
     PIECES.fetch_add(1, Ordering::Relaxed);
     if n == size && !whole {
         PIECE_MAX_US[(size / PIECE_LEAST).ilog2().min(4) as usize].fetch_max(us, Ordering::Relaxed);
-        if us > 20_000 {
+        if us > 12_000 {
             PIECE.store((size / 2).max(PIECE_LEAST), Ordering::Relaxed);
-        } else if us < 6_000 {
-            PIECE.store((size * 2).min(WRITE_PIECE), Ordering::Relaxed);
+        } else if us < 5_000 {
+            PIECE.store((size * 2).min(PIECE_MOST), Ordering::Relaxed);
         }
     }
     (n, r)
@@ -667,6 +668,9 @@ pub fn write_desc(d: &Desc, v: &[u8], off: Option<u64>, who: &str) -> i64 {
                 }
                 _ => break,
             }
+        }
+        if done >= PIECE_LEAST {
+            between(); // or this call's last piece and the next call's first are one absence; what is written is the answer either way
         }
         #[cfg(all(feature = "witness", feature = "unafs", feature = "tests-at-boot"))]
         super::writepause::note(&pin.path, at, v, if done == 0 { why } else { done as i64 });

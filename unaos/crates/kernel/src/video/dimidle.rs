@@ -22,7 +22,7 @@ pub const IDLE_MIN: u32 = parse_min(option_env!("UNAOS_IDLE_MIN"));
 const IDLE_MIN_DEFAULT: u32 = 10;
 
 /// Decimal 0..=1440 at compile time; anything else is the default (model: `hda::parse_amp`).
-const fn parse_min(s: Option<&str>) -> u32 {
+pub(super) const fn parse_min(s: Option<&str>) -> u32 {
     let Some(s) = s else { return IDLE_MIN_DEFAULT };
     let b = s.as_bytes();
     if b.is_empty() || b.len() > 4 { return IDLE_MIN_DEFAULT; }

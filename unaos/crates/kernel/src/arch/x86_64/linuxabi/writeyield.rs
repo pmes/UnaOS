@@ -8,7 +8,7 @@
 //! same with the core kept between the pieces of a write, as it was; it is shown and not judged. `call_ms` is the longest single `write` of
 //! 1 MiB: for so long the descriptor's lock was held before, and it is not held at all now.
 //!
-//! `:: WRITEYIELD: mib=64 ms= away_ms= bound=50 call_ms= whole_ms= whole_call_ms= -> PASS|FAIL ::`
+//! `:: WRITEYIELD: mib=64 ms= away_ms= bound=50 idle_away_ms= call_ms= whole_ms= whole_call_ms= -> PASS|FAIL ::`
 
 use super::{run_path, sys};
 use alloc::string::String;
@@ -36,6 +36,21 @@ fn watch(_: usize) {
         (last, pieces) = (crate::hidstall::now_us(), n);
     }
     GONE.store(true, Release);
+}
+
+/// The watcher's longest absence, in ms, over 3 s in which no program writes: what the core's other tasks cost by themselves.
+fn idle() -> u64 {
+    AWAY_US.store(0, Relaxed);
+    ON.store(true, Release);
+    GONE.store(false, Release);
+    let cpu = crate::arch::percpu::this_cpu().cpu_index as usize;
+    crate::arch::sched::spawn("write-watch", watch, 0, cpu, crate::arch::sched::PRIO_NORMAL);
+    crate::arch::sched::sleep_ms(3000);
+    ON.store(false, Release);
+    while !GONE.load(Acquire) {
+        crate::arch::sched::sleep_ms(1);
+    }
+    AWAY_US.swap(0, AcqRel).div_ceil(1000)
 }
 
 /// One run: did it end well, its ms, the watcher's longest absence and the longest write, in ms.
@@ -73,12 +88,14 @@ pub fn selftest() {
         return;
     }
     let file = alloc::format!("{}big", super::selfbuild::fx_prefix());
+    let before = idle();
     let now = run(&file, false);
     let was = run(&file, true);
+    let idle_ms = before.max(idle());
     super::selfbuild::fx_end();
     let pass = now.0 && was.0 && now.2 <= BOUND_MS;
     serial_println!(
-        ":: WRITEYIELD: mib=64 ms={} away_ms={} bound={} call_ms={} whole_ms={} whole_call_ms={} -> {} ::",
-        now.1, now.2, BOUND_MS, now.3, was.2, was.3, if pass { "PASS" } else { "FAIL" }
+        ":: WRITEYIELD: mib=64 ms={} away_ms={} bound={} idle_away_ms={} call_ms={} whole_ms={} whole_call_ms={} -> {} ::",
+        now.1, now.2, BOUND_MS, idle_ms, now.3, was.2, was.3, if pass { "PASS" } else { "FAIL" }
     );
 }

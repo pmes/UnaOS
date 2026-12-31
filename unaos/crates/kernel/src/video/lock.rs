@@ -48,8 +48,8 @@ impl Cause {
     }
 }
 
-/// `system.lock.after_idle_min`'s default (the schema's).
-pub const IDLE_MIN_DEFAULT: u32 = 10;
+/// `system.lock.after_idle_min`'s default (the schema's 10; a lane nobody sits at builds with `UNAOS_LOCK_IDLE_MIN=0`, SR10898).
+pub const IDLE_MIN_DEFAULT: u32 = super::dimidle::parse_min(option_env!("UNAOS_LOCK_IDLE_MIN"));
 /// The Settings row's steps (minutes; 0 = never).
 pub const IDLE_STEPS: [u32; 5] = [0, 5, 10, 30, 60];
 
