@@ -5,10 +5,3 @@ version = 4
 [[package]]
 name = "std-check"
 version = "0.1.0"
-dependencies = [
- "una-abi",
-]
-
-[[package]]
-name = "una-abi"
-version = "0.1.0"

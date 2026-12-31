@@ -22,6 +22,13 @@ use std::path::Path;
 use std::process::{Command, ExitCode, Stdio};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+// The file and not the crate: cargo mixes a dependency's folder into what it builds, and the program's bytes would
+// depend on where the repo is.
+#[allow(dead_code, unused_attributes)]
+#[path = "../../una-abi/src/lib.rs"]
+#[rustfmt::skip]
+mod una_abi;
+
 /// The kernel this list is for answers SYS_WAIT_PID. Set to true with the kernel that does.
 const KERNEL_WAITS: bool = false;
 
@@ -106,7 +113,7 @@ fn holds(when: When) -> bool {
 
 /// Two questions to the kernel itself. What std says of them is what is being checked.
 mod kernel {
-    use una_abi::*;
+    use super::una_abi::*;
 
     fn call(n: u64, a: u64, b: u64, c: u64, d: u64) -> i64 {
         let r;

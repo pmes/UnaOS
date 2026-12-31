@@ -10,10 +10,6 @@ version = "0.1.0"
 edition = "2024"
 license = "GPL-3.0-or-later"
 
-# The numbers of the two questions std-check asks the kernel itself. Not used by std.
-[dependencies]
-una-abi = { path = "../una-abi" }
-
 [profile.release]
 opt-level = "s"
 panic = "abort"
