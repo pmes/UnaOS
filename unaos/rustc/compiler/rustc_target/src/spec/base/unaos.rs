@@ -9,12 +9,11 @@ pub(crate) fn opts() -> TargetOptions {
         linker: Some("rust-lld".into()),
         linker_flavor: LinkerFlavor::Gnu(Cc::No, Lld::Yes),
         panic_strategy: PanicStrategy::Abort,
-        // The kernel's loader applies no relocations, so a program has one address where it runs.
-        relocation_model: RelocModel::Static,
+        // The kernel's loader applies no relocations, so a program is linked for the one address where
+        // it runs. That is above 4 GiB, out of reach for the 32-bit addresses of the static model.
+        relocation_model: RelocModel::Pie,
         stack_probes: StackProbeType::Inline,
-        // The kernel does not set up a thread pointer, and starts no second thread in a program.
-        has_thread_local: false,
-        singlethread: true,
+        has_thread_local: true,
         ..Default::default()
     }
 }
