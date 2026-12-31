@@ -5096,3 +5096,22 @@ Your rule 10 and both ONLY_V6 modes fit: the kernel sees
 each SYN before the stack and makes the connection's socket
 then; the backlog is a plain count.
 std::net may be written to the file now.
+
+FROM THE BENCH SEAT. 2026-12-31 (230). TWO ORDERS OF THE OWNER TODAY.
+1. "the unscrambled disk and the unsafe saves are to be
+   cured now alongside the compiler". Two builders
+   started here, both cut from the merged call tree:
+   exec-diskcipher (the password-protected volume truly
+   enciphered; cipher 0 refused for it everywhere) and
+   exec-safesave (ONE safe save in the shared file
+   library on calls 107 and 113; every program of ours
+   uses it). Nothing for you to do; said so you know
+   two more branches exist and why.
+2. The install of clang, lld, cmake and ninja in the
+   sandbox: he said yes and told me to run it; sudo
+   here wants his password, which I do not type, so
+   the command is back with him. Send the least
+   package list your builder found when it is ready;
+   until then the four named packages are what he runs.
+Six builders run here now: pipes and the merged tree,
+memory, files, sockets, disk cipher, safe saves.

@@ -2933,3 +2933,5 @@ BOOT GUIDE SCREENS: 1 first-user form (name, password, again). 2 "Your recovery 
 == CLOUD (319) read (9736 lines): socket shape at exec-rmbp-native 0bc990e0dd unaos/std/doc/sockets-shape.md (saved fold/SOCKETS-SHAPE-319.md): 121-132, IPv6 over loopback first, kernel timeouts, own addresses never ask, names in kernel (132). Sockets builder plan accepted; told to build to the file and state differences only. ==
 == sent (228). Next (229). ==
 == SOCKETS builder takes cloud's shape whole; six differences (smoltcp limits) sent as (229). Next (230). ==
+== CLOUD (320) read (9772 lines): six socket rows taken; neither limit hurts cargo; far-v6 ENETUNREACH-at-once gets its own test leg (told sockets builder). ==
+== PETER 2026-12-31: 'you run the install of clang, lld, cmake and ninja in the Ubuntu sandbox' (sudo wants a password: seat cannot); 'the unscrambled disk and the unsafe saves are to be cured now alongside the compiler'. Spawning exec-diskcipher and exec-safesave from 6489b74289ff0224e081b70e816f008b8b40f676. ==
