@@ -228,7 +228,7 @@ fn load(st: &mut ColState) {
 /// Write the widths and the sort (only changed keys are re-saved by `prefs::set`). Quarry's service
 /// pass — chained from `live::service`, never from a router.
 pub fn service() {
-    facts_pass(); // QUARRYIO (B660): the listing's facts, a few rows a pass, read with no Quarry lock held
+    facts_step(); // QUARRYIO (B660), SR11068: the listing's facts, a few rows at a time, read by a task of its own with no Quarry lock held
     super::attrcols::service(); // ATTRCOLUMNS (B402): the listed folder's facts, a few files a pass
     super::folderview::service(); // FOLDERVIEW (B424): the View menu's latch, the window frame, the folder's latched view write
     if !PERSIST.swap(false, Ordering::AcqRel) {
@@ -563,35 +563,83 @@ static FACTS: crate::sync::Mutex<Facts> = crate::sync::Mutex::new(Facts::EMPTY);
 /// lock, read, then re-take MODEL → COLS → ATTRS and install by name into the same epoch. The pass that leaves
 /// nothing pending applies FOLDERVIEW's attribute sort, re-sorts and prints the listing line. `true` = it read.
 pub(super) fn facts_pass() -> bool {
-    if !FACTS_POSTED.load(Ordering::Acquire) {
-        return false;
+    facts_plan().and_then(facts_read).is_some_and(|got| {
+        facts_land(got);
+        true
+    })
+}
+
+/// The service's step: the drawing task never waits for the disk (SR11068). It asks the reader, and a later pass puts the answer in; the
+/// rows stand without their facts meanwhile. A read for a folder that was left is thrown away by its epoch.
+fn facts_step() {
+    if crate::arch::sched::current_id().is_none() {
+        let _ = facts_pass(); // no scheduler: nobody to ask
+        return;
     }
-    // 1. Snapshot: what is pending, in which folder and epoch. No read.
-    let (epoch, cwd, trash, rows, files) = {
-        let g = MODEL.lock();
-        let Some(m) = g.as_ref() else {
-            FACTS_POSTED.store(false, Ordering::Release);
-            return false;
-        };
-        let st = COLS.lock();
-        let epoch = EPOCH.load(Ordering::Acquire);
-        let rows: Vec<DirEnt> = m
-            .list
-            .iter()
-            .enumerate()
-            .filter(|(i, e)| st.meta.get(*i).map_or(true, |mm| mm.name != e.name || mm.pending))
-            .map(|(_, e)| e.clone())
-            .take(FACTS_PER_PASS)
-            .collect();
-        let need_ctx = { let f = FACTS.lock(); f.epoch != epoch || !f.ready };
-        let files: Option<Vec<DirEnt>> = need_ctx.then(|| m.list.iter().filter(|e| !e.name.contains('/')).cloned().collect());
-        (epoch, m.cwd.clone(), st.trash, rows, files)
+    if let Some(got) = FACTS_READER.take().flatten() {
+        facts_land(got);
+    }
+    if !FACTS_READER.going() {
+        if let Some(plan) = facts_plan() {
+            FACTS_READER.start(plan, facts_task);
+        }
+    }
+}
+
+pub(super) static FACTS_READER: super::livedir::Reader<FactsPlan, Option<FactsRead>> = super::livedir::Reader::new("quarry-rows");
+
+fn facts_task(_: usize) {
+    FACTS_READER.work(facts_read);
+}
+
+/// What is to be read, and for which listing.
+pub(super) struct FactsPlan {
+    epoch: u64,
+    cwd: String,
+    trash: bool,
+    rows: Vec<DirEnt>,
+    files: Option<Vec<DirEnt>>,
+}
+
+pub(super) struct FactsRead {
+    epoch: u64,
+    cwd: String,
+    got: Vec<RowMeta>,
+    avail: Vec<(String, &'static str)>,
+}
+
+/// Snapshot (MODEL → COLS): what is pending, in which folder and epoch. No read.
+fn facts_plan() -> Option<FactsPlan> {
+    if !FACTS_POSTED.load(Ordering::Acquire) {
+        return None;
+    }
+    let g = MODEL.lock();
+    let Some(m) = g.as_ref() else {
+        FACTS_POSTED.store(false, Ordering::Release);
+        return None;
     };
-    // 2. The reads, with NO Quarry lock held.
+    let st = COLS.lock();
+    let epoch = EPOCH.load(Ordering::Acquire);
+    let rows: Vec<DirEnt> = m
+        .list
+        .iter()
+        .enumerate()
+        .filter(|(i, e)| st.meta.get(*i).map_or(true, |mm| mm.name != e.name || mm.pending))
+        .map(|(_, e)| e.clone())
+        .take(FACTS_PER_PASS)
+        .collect();
+    let need_ctx = { let f = FACTS.lock(); f.epoch != epoch || !f.ready };
+    let files: Option<Vec<DirEnt>> = need_ctx.then(|| m.list.iter().filter(|e| !e.name.contains('/')).cloned().collect());
+    Some(FactsPlan { epoch, cwd: m.cwd.clone(), trash: st.trash, rows, files })
+}
+
+/// The reads, with NO Quarry lock held. `None`: nobody is at the glass, or a newer listing took the context.
+fn facts_read(plan: FactsPlan) -> Option<FactsRead> {
+    let FactsPlan { epoch, cwd, trash, rows, files } = plan;
     let _svc = ServiceMark::new();
     let Ok(mt) = Actor::person() else {
         FACTS_POSTED.store(false, Ordering::Release); // QUARRYPRINCIPAL C3 (SR10298): nobody at the glass; the next listing posts it again
-        return false;
+        return None;
     };
     io_note();
     if let Some(files) = files {
@@ -609,7 +657,7 @@ pub(super) fn facts_pass() -> bool {
     let (attrs, origins, mut names, keys, mut sniffs, scanned) = {
         let f = FACTS.lock();
         if f.epoch != epoch || f.cwd != cwd {
-            return false; // a newer listing took the context; its own pass reads
+            return None; // a newer listing took the context; its own pass reads
         }
         (f.attrs, f.origins.clone(), f.names.clone(), f.keys.clone(), f.sniffs, f.scanned)
     };
@@ -629,13 +677,17 @@ pub(super) fn facts_pass() -> bool {
             f.passes += 1;
         }
     }
-    drop(_svc);
-    // 3. Install, by name, into the same epoch. No read.
+    Some(FactsRead { epoch, cwd, got, avail })
+}
+
+/// Install, by name, into the same epoch. No read.
+fn facts_land(read: FactsRead) {
+    let FactsRead { epoch, cwd, got, avail } = read;
     let mut g = MODEL.lock();
-    let Some(m) = g.as_mut() else { return true };
+    let Some(m) = g.as_mut() else { return };
     let mut st = COLS.lock();
     if EPOCH.load(Ordering::Acquire) != epoch || m.cwd != cwd {
-        return true; // the folder moved under the read: the new listing's pending rows are read by the next pass
+        return; // the folder moved under the read: the new listing's pending rows are read by the next pass
     }
     if st.meta.len() != m.list.len() {
         let old = core::mem::take(&mut st.meta);
@@ -661,12 +713,11 @@ pub(super) fn facts_pass() -> bool {
             "[quarry2] list cwd={} rows={} typed={} trash={} origins={} sort={} desc={}",
             m.cwd, m.list.len(), typed, st.trash as u8, n_or, st.key.name(), st.desc as u8
         );
-        serial_println!("[quarryio] facts dir={} rows={} passes={} ms={} (read on the service pass, no Quarry lock held)", m.cwd, m.list.len(), passes, ms);
+        serial_println!("[quarryio] facts dir={} rows={} passes={} ms={} (read by a task of its own, no Quarry lock held)", m.cwd, m.list.len(), passes, ms);
     }
     drop(st);
     drop(g);
     super::repaint();
-    true
 }
 
 /// Rows still pending in the open window (the fixture's count).
@@ -731,7 +782,8 @@ pub(super) fn painting() -> bool {
 pub(super) fn io_note() {
     let me = here();
     if super::livedir::on_reader() {
-        IO_OTHER.fetch_add(1, Ordering::Relaxed); // a reader holds no lock of Quarry's: one held now is the painter's
+        // a reader holds no lock of Quarry's: one held now is the painter's
+        if SERVICER.load(Ordering::Acquire) == me { &IO_SERVICE } else { &IO_OTHER }.fetch_add(1, Ordering::Relaxed);
         return;
     }
     if PAINTER.load(Ordering::Acquire) == me {

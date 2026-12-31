@@ -395,7 +395,7 @@ mod busywit;
 // ── The readers (SR10885, review H1) ──
 
 /// One read at a time on a task of its own: what to read goes in, what was read comes out, no lock is held meanwhile.
-struct Reader<P, R> {
+pub(super) struct Reader<P, R> {
     name: &'static str,
     going: core::sync::atomic::AtomicBool,
     ask: crate::sync::Mutex<Option<P>>,
@@ -403,15 +403,15 @@ struct Reader<P, R> {
 }
 
 impl<P, R> Reader<P, R> {
-    const fn new(name: &'static str) -> Self {
+    pub(super) const fn new(name: &'static str) -> Self {
         Reader { name, going: core::sync::atomic::AtomicBool::new(false), ask: crate::sync::Mutex::new(None), got: crate::sync::Mutex::new(None) }
     }
 
-    fn going(&self) -> bool {
+    pub(super) fn going(&self) -> bool {
         self.going.load(Ordering::Acquire)
     }
 
-    fn start(&self, plan: P, task: fn(usize)) {
+    pub(super) fn start(&self, plan: P, task: fn(usize)) {
         if self.going.swap(true, Ordering::AcqRel) {
             return;
         }
@@ -423,7 +423,7 @@ impl<P, R> Reader<P, R> {
     }
 
     /// The task's body.
-    fn work(&self, read: fn(P) -> R) {
+    pub(super) fn work(&self, read: fn(P) -> R) {
         let plan = self.ask.lock().take();
         let got = plan.map(read);
         *self.got.lock() = got;
@@ -431,7 +431,7 @@ impl<P, R> Reader<P, R> {
     }
 
     /// The answer, once.
-    fn take(&self) -> Option<R> {
+    pub(super) fn take(&self) -> Option<R> {
         if self.going() {
             return None;
         }
@@ -505,7 +505,7 @@ pub(super) fn again(then: impl FnOnce(&mut Model)) {
 
 /// Is the calling task one of the readers?
 pub(super) fn on_reader() -> bool {
-    crate::arch::sched::current_name().is_some_and(|n| n == LISTER.name || n == OPENER.name)
+    crate::arch::sched::current_name().is_some_and(|n| n == LISTER.name || n == OPENER.name || n == super::columns::FACTS_READER.name)
 }
 
 /// How long a disk that did not answer is left alone: 1, 2, 4, then 8 s.
