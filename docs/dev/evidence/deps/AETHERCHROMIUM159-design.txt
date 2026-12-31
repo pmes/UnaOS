@@ -1,0 +1,64 @@
+AETHERCHROMIUM159 - how the typed answers of a browser are asked again. DESIGN ONLY: nothing here is built, nothing
+was fetched for it. QUEUE row AETHERCHROMIUM159.
+
+WHAT THERE IS (counted at 2d016480b)
+ handlers/aether/src/engine_tests.rs: 1,135 lines name "Chromium 158" (1,142 answers, 1,063 of the 3,170 tests).
+ The browser was 158.0.8127.36, headless, no network. Page, question and answer stand inside each Rust test, so no
+ other program can read them. Same kind, smaller: css_core, layout_core and js_core tests (ANSWER-PROGRAMS.txt).
+ The pages are made by few helpers. Tests per road:
+   243 audit_layout_rects        139 audit_gfx_cv (+ audit_gfx_nums)      69 audit_gfx_js    50 audit_gfx_px / _near
+   ~160 audit_scroll_page        ~220 audit_input_page (moves, presses, keys)               61 audit_layout_framed/_probe
+   ~34 pixel read from a page (imgalt_px, audit_css_stack_px)              the rest: a page of the test's own
+ 857 of the 1,063 have the answer twice, in the comment and in the assertion; 56 are KNOWN DEFECT: the comment has
+ Chromium's answer and the assertion has ours.
+
+THE IDEA: the tests write down what they ask; a second program asks the browser the same.
+ 1. A recorder in the helpers (test builds only, on when UNAOS_ASK_DIR names a directory). Each test writes one file
+    <test name>.json: the viewport, the page's bytes, then the steps in order:
+      {eval: <script>} {move|press|release|wheel|key: ...} {pixel: x,y} {log: <the data-log wanted>} {frames: n}
+    and what the test compared with. The recorder sits in the few functions that all roads pass: load_html, eval_string
+    (page side), handle_event, the pixel read. The test's name is the name of its thread. No test changes its text.
+ 2. tools/ask-chromium/ask.mjs (Node, playwright-core): for each file a new page at that viewport, content served from
+    127.0.0.1 or by route() at the test's own https://example.com/ address, every other request aborted and counted
+    (a run with one is a failure). The steps go through CDP Input.* and page.evaluate; a pixel is read from a PNG
+    screenshot at scale 1. Settling: two animation frames after each step, and for a log up to 200 frames, the bound
+    the tests have. Each page is asked three times; three answers that are not the same are written as UNSTEADY.
+ 3. The answers go to handlers/aether/tests/chromium/answers.json: the browser's version, and per test the sha256 of
+    its question and the answer. A test asks `chromium("name")` in place of the typed text when it is next touched;
+    until then a Rust test compares each typed answer with the file, so a wrong copy is red.
+ 4. A changed question (its sha256 is another) is red until it is asked again. That is what is missing today.
+ 5. The deps row reads the version from answers.json, so it turns green only when all were asked again.
+
+WHAT MAKES IT DIFFICULT
+ - Fonts. 829 pixels of red ink depend on the face. It runs with the container's fonts (as ORDER D's asks did) and the
+   file says which, by sha256.
+ - Our own words. 21 tests call no known helper, and some comments round an answer or tell it in prose. These come out
+   as NOT ASKED, by name, and are read by a person. The 857 above are the safe part; up to 206 may need reading.
+ - KNOWN DEFECT tests: Chromium's answer is in the comment only; compared there, not in the assertion.
+ - An answer that moved is not taken over by the program. It is printed beside the old one. Whether we follow it is the
+   test owner's work (border-image's serialization is known to differ).
+
+THE BROWSER
+ What:   Chrome for Testing, chrome-headless-shell, linux64, the newest stable (159.0.8154.112 on 2026-12-30), and
+         playwright-core from npm (1.66.1; 3.3 MB packed).
+ Where:  https://storage.googleapis.com/chrome-for-testing-public/<version>/linux64/chrome-headless-shell-linux64.zip
+         the newest version is named at googlechromelabs.github.io/chrome-for-testing/last-known-good-versions.json
+ Size:   282 MB unpacked, playwright-core and playwright 19 MB unpacked.
+ sha256: 698e182d4e1144476a76e1453057a7cd8b4a5532270ff8813942df620b02a802 for the zip of 159.0.8154.112
+ Kept:   in the fetched cache, never in the tree, never on UnaOS. No install, no root, no system library: it starts
+         as an ordinary program (without `ulimit -v`: it reserves far more address space than it uses).
+ A copy of this build is in the builder's scratch from 2026-12-30. Any other build is a download for the owner to allow,
+ one for each new stable version.
+
+WHAT RUNS, AND WHEN
+ by hand:    cargo test with UNAOS_ASK_DIR set (as long as the test run), then node ask.mjs <dir>.
+             1,063 pages, three times each, in one browser. Time and memory not measured; step a measures them.
+ every gate: only the comparison with answers.json. No browser, no network.
+
+ORDER OF WORK, each step useful alone
+ a. recorder + ask.mjs for audit_layout_rects, audit_gfx_* and audit_layout_* (about 560 tests, no input, no scrolling)
+ b. scroll and input pages (about 380)
+ c. the rest by name; the typed answers in css_core, layout_core and js_core with the same ask.mjs, their recorder
+    being a list of pages in a file
+ d. the deps row reads answers.json
+ Most of the work is in b and in reading what differs.
