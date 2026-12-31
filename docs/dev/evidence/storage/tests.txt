@@ -249,3 +249,4 @@ EJECTSAID's first run on that road: FAIL in this boot, in two more SKIP and FAIL
 :: SDHOLD: render=busy(0) look=ok(0) other=busy(1500) lost=error next=ok -> PASS ::
 :: USBSHORT: whole=ok short=error counted=error after=ok sectors4k=refused -> PASS ::
 Two-boot lane: twoboot-fourth.log.
+Two-boot at dc28077f2 (the code of d92ac2f1e): PASS. Kernel wall there: red=56, none of a file this branch changed. Ledger check: rc=1 as before, no line about SR10840 to SR10869.
