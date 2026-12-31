@@ -354,6 +354,8 @@ const NOT_SAVED: &str = "The disk did not confirm that it saved everything. Do n
 pub struct BootLast {
     first: u64,
     head: alloc::vec::Vec<u8>,
+    /// What stands in the first sector meanwhile: zeros, or [`beside_mark`].
+    meanwhile: [u8; super::SECTOR],
 }
 
 /// The sectors kept back.
@@ -363,20 +365,24 @@ const HEAD: usize = 8;
 #[cfg(feature = "ahci-write")]
 impl BootLast {
     /// Empties the place, and has that confirmed (`flush`) before anything else is written: an earlier install's head may be there.
-    fn begin<T: InstallTarget>(disk: &mut T, first: u64, flush: &dyn Fn() -> bool) -> Option<Self> {
+    fn begin<T: InstallTarget>(disk: &mut T, first: u64, meanwhile: [u8; super::SECTOR], flush: &dyn Fn() -> bool) -> Option<Self> {
         let head = alloc::vec![0u8; HEAD * super::SECTOR];
-        (disk.write_sectors(first, &head).is_ok() && flush()).then_some(BootLast { first, head })
+        // The first sector first: once it is written, nothing starts.
+        let ok = disk.write_sectors(first, &meanwhile).is_ok() && disk.write_sectors(first + 1, &head[super::SECTOR..]).is_ok() && flush();
+        ok.then_some(BootLast { first, head, meanwhile })
     }
 
-    /// The rest is confirmed, then the head is written and confirmed. `false`: the place is empty again, as far as the disk obeys.
+    /// Everything but the first sector is confirmed, then that one sector is written and confirmed: a disk writes one sector whole
+    /// or not at all. `false`: what stood there meanwhile is back, as far as the disk obeys.
     fn finish<T: InstallTarget>(self, disk: &mut T, flush: &dyn Fn() -> bool) -> bool {
-        if !flush() {
+        let (start, rest) = self.head.split_at(super::SECTOR);
+        if disk.write_sectors(self.first + 1, rest).is_err() || !flush() {
             return false;
         }
-        if disk.write_sectors(self.first, &self.head).is_ok() && flush() {
+        if disk.write_sectors(self.first, start).is_ok() && flush() {
             return true;
         }
-        let _ = disk.write_sectors(self.first, &alloc::vec![0u8; self.head.len()]);
+        let _ = disk.write_sectors(self.first, &self.meanwhile);
         let _ = flush();
         false
     }
@@ -593,7 +599,7 @@ fn write_ssd_inner(out: &mut dyn FnMut(&str), force: bool, _confirm: Option<&str
     #[cfg(not(feature = "ahciroot"))]
     let flush = || true; // that build has no flush to ask
     let start = plan.part(amber_core::PartKind::Esp).expect("plan carries an ESP").first;
-    let Some(mut last) = BootLast::begin(&mut disk, start, &flush) else {
+    let Some(mut last) = BootLast::begin(&mut disk, start, [0; super::SECTOR], &flush) else {
         out(&alloc::format!("install ssd --write: {}", NOT_SAVED));
         stage("flush", "fail");
         return oc(true, false, NOT_SAVED);
@@ -700,12 +706,16 @@ struct RamDisk {
     at: alloc::collections::BTreeMap<u64, [u8; super::SECTOR]>,
     first: u64,
     head_last: bool,
+    size: u64,
+    /// So many sectors more, then one write fails; every later one too if it `dies`.
+    left: u64,
+    dies: bool,
 }
 
 #[cfg(all(feature = "ahci-write", feature = "witness"))]
 impl InstallTarget for RamDisk {
     fn capacity_sectors(&self) -> u64 {
-        1 << 20
+        self.size
     }
     fn id(&self) -> String {
         String::from("ram")
@@ -718,6 +728,11 @@ impl InstallTarget for RamDisk {
     }
     fn write_sectors(&mut self, lba: u64, buf: &[u8]) -> Result<(), InstallError> {
         for (i, s) in buf.chunks(super::SECTOR).enumerate() {
+            if self.left == 0 {
+                self.left = if self.dies { 0 } else { u64::MAX };
+                return Err(InstallError::Io);
+            }
+            self.left -= 1;
             if s.iter().all(|&b| b == 0) {
                 self.at.remove(&(lba + i as u64));
                 continue;
@@ -741,7 +756,7 @@ pub fn bootlast_leg() {
     let root = super::clone::SnapDir { files: alloc::vec![file], subdirs: alloc::vec::Vec::new() };
     let tree = super::clone::SnapTree { root, file_count: 1, total_bytes: 40_960 };
     let run = |refuse: u32| {
-        let mut disk = RamDisk { at: alloc::collections::BTreeMap::new(), first: FIRST, head_last: false };
+        let mut disk = RamDisk { at: alloc::collections::BTreeMap::new(), first: FIRST, head_last: false, size: 1 << 20, left: u64::MAX, dies: false };
         let mut old = [0u8; super::SECTOR];
         old[510..].copy_from_slice(&[0x55, 0xAA]);
         let _ = disk.write_sectors(FIRST, &old);
@@ -750,7 +765,7 @@ pub fn bootlast_leg() {
             asked.set(asked.get() + 1);
             asked.get() != refuse
         };
-        let said = BootLast::begin(&mut disk, FIRST, &flush).is_some_and(|mut last| {
+        let said = BootLast::begin(&mut disk, FIRST, [0; super::SECTOR], &flush).is_some_and(|mut last| {
             let w = partition::write_partition(&mut Withheld(&mut disk, &mut last), &entry, &tree, partition::no_grant());
             matches!(w, Ok(w) if w.files > 0 && w.verified == w.files) && last.finish(&mut disk, &flush)
         });
@@ -769,10 +784,131 @@ pub fn bootlast_leg() {
     );
 }
 
+/// BESIDERERUN (SR10861): the installer's own steps beside a stranger on a disk in memory, stopped at each step (the disk gone from
+/// then on, one write refused, one flush refused), then run again on a well disk: it must start, in the same two partitions, with
+/// the stranger's as they were. And what only looks like ours is not taken.
+/// `:: BESIDERERUN: stopped=N said_ok=0 started=0 stranger=N/N rerun=N/N same_place=N/N alike_taken=0/5 finished_taken=0 -> PASS ::`
+#[cfg(all(feature = "ahciroot", feature = "witness"))]
+pub fn beside_rerun_leg() {
+    use amber_core::gpt::{encode_array, Entry, Header};
+    use core::cell::Cell;
+    const SIZE: u64 = 1 << 24;
+    let theirs = Entry::new([0xAF; 16], [7; 16], 2048, 2048 + 0xFFFF, "Macintosh HD");
+    let table = |d: &mut RamDisk, entries: &[Entry], guid: u8| {
+        let raw = encode_array(entries).unwrap_or_default();
+        let crc = amber_core::crc32(&raw);
+        let _ = d.write_sectors(1, &Header::standard(1, SIZE - 1, 34, SIZE - 34, [guid; 16], 2, crc).encode());
+        let _ = d.write_sectors(2, &raw);
+        let _ = d.write_sectors(SIZE - 33, &raw);
+        let _ = d.write_sectors(SIZE - 1, &Header::standard(SIZE - 1, 1, 34, SIZE - 34, [guid; 16], SIZE - 33, crc).encode());
+    };
+    let fresh = || {
+        let mut d = RamDisk { at: alloc::collections::BTreeMap::new(), first: 0, head_last: false, size: SIZE, left: u64::MAX, dies: false };
+        table(&mut d, &[theirs], 9);
+        let _ = d.write_sectors(0, &[0x4D; super::SECTOR]);
+        let _ = d.write_sectors(theirs.first_lba, &[0x58; super::SECTOR]);
+        d
+    };
+    let file = super::clone::SnapFile { name: String::from("KERNEL.ELF"), data: alloc::vec![7u8; 4_096] };
+    let root = super::clone::SnapDir { files: alloc::vec![file], subdirs: alloc::vec::Vec::new() };
+    let tree = super::clone::SnapTree { root, file_count: 1, total_bytes: 4_096 };
+    // Where it went and whether it says it is done. `refuse`: that flush is refused; so is every one of a disk that is gone.
+    let install = |d: &mut RamDisk, refuse: u32| -> (Option<(u64, u64)>, bool) {
+        let Ok(b) = beside_find(d, None) else { return (None, false) };
+        let (esp, ufs) = (&b.plan.parts[0], &b.plan.parts[1]);
+        let (asked, gone) = (Cell::new(0), Cell::new(false));
+        let flush = || {
+            asked.set(asked.get() + 1);
+            asked.get() != refuse && !gone.get()
+        };
+        d.first = esp.first;
+        let entry = super::gpt::GptEntryView { index: b.slots[0], type_guid: super::gpt::ESP_TYPE_GUID, first_lba: esp.first, last_lba: esp.last };
+        let mut steps = || {
+            let mut last = BootLast::begin(d, esp.first, beside_mark(&b.plan), &flush)?;
+            beside_lay(d, &b, &flush).ok()?;
+            let w = partition::write_partition(&mut Withheld(d, &mut last), &entry, &tree, partition::no_grant()).ok()?;
+            d.write_sectors(ufs.first, &[0x55; super::SECTOR]).ok()?;
+            gone.set(d.dies && d.left == 0);
+            (w.files > 0 && w.verified == w.files && last.finish(d, &flush)).then_some(())
+        };
+        let done = steps().is_some();
+        (Some((esp.first, ufs.last)), done)
+    };
+    let starts = |d: &RamDisk, at: u64| {
+        let mut b = [0u8; super::SECTOR];
+        d.read_sectors(at, &mut b).is_ok() && b[510..] == [0x55, 0xAA]
+    };
+    let kept = |d: &RamDisk| {
+        let (mut a, mut b) = ([0u8; super::SECTOR], [0u8; super::SECTOR]);
+        let read = d.read_sectors(0, &mut a).is_ok() && d.read_sectors(theirs.first_lba, &mut b).is_ok();
+        read && a == [0x4D; super::SECTOR] && b == [0x58; super::SECTOR]
+            && super::gpt::read_cut_table(d).is_ok_and(|t| t.entries.first() == Some(&(0, theirs)))
+    };
+    let mut whole = fresh();
+    whole.left = 1 << 40;
+    let (place, done) = install(&mut whole, 0);
+    let n = (1 << 40) - whole.left;
+    let good = done && place.is_some_and(|p| starts(&whole, p.0));
+    // Sectors written before the stop: the mark (8), the backup table (32 + 1), the primary (32 + 1), the partitions, the head (7 + 1).
+    let at = [0, 1, 5, 8, 9, 30, 40, 41, 42, 60, 73, 74, 75, 5_000, n / 2, n - 40, n - 9, n - 8, n - 4, n - 1];
+    let stops = at.iter().flat_map(|&k| [(k, true, 0), (k, false, 0)]).chain((1..=5).map(|r| (u64::MAX, false, r)));
+    let (mut stopped, mut said, mut started, mut stranger, mut rerun, mut same) = (0, 0, 0, 0, 0, 0);
+    let mut half = fresh();
+    for (left, dies, refuse) in stops {
+        let mut d = fresh();
+        (d.left, d.dies) = (left, dies);
+        let (p, ok) = install(&mut d, refuse);
+        stopped += 1;
+        said += ok as u32;
+        started += p.map_or(true, |p| starts(&d, p.0)) as u32;
+        let mut well = kept(&d);
+        (d.left, d.dies) = (u64::MAX, false);
+        if left == 5_000 {
+            half = RamDisk { at: d.at.clone(), ..fresh() };
+        }
+        let (p2, ok) = install(&mut d, 0);
+        let entries = super::gpt::read_raw_table(&d).map_or(0, |t| t.entries.len());
+        well &= kept(&d);
+        stranger += well as u32;
+        rerun += (ok && entries == 3 && p2.is_some_and(|p| starts(&d, p.0) && !unfinished_on(&d))) as u32;
+        same += (p2 == place) as u32;
+    }
+    // Each differs in one thing from an install of ours that did not finish; the first is it.
+    let is_ours = unfinished_on(&half);
+    let (e, u) = place.map_or((0, 0), |p| (p.0, p.1));
+    let ours: alloc::vec::Vec<Entry> = super::gpt::read_raw_table(&half).map_or(alloc::vec::Vec::new(), |t| t.entries.iter().map(|x| x.1).collect());
+    let mut alike = 0;
+    for k in 0..5 {
+        let mut d = RamDisk { at: half.at.clone(), ..fresh() };
+        let mut v = ours.clone();
+        if v.len() != 3 {
+            alike = 5;
+            break;
+        }
+        match k {
+            0 => drop(d.write_sectors(e, &[0; super::SECTOR])),
+            1 => v[2].last_lba = u - 2048,
+            2 => v[1].unique_guid[0] ^= 1,
+            3 => v[1].name = theirs.name,
+            _ => {}
+        }
+        table(&mut d, &v, if k == 4 { 8 } else { 9 });
+        alike += (unfinished_on(&d) || beside_find(&d, None).is_ok_and(|b| b.again)) as u32;
+    }
+    let finished = (unfinished_on(&whole) || beside_find(&whole, None).is_ok()) as u32;
+    let pass = good && is_ours && said == 0 && started == 0 && stranger == stopped && rerun == stopped && same == stopped && alike == 0 && finished == 0;
+    serial_println!(
+        ":: BESIDERERUN: sectors={} stopped={} said_ok={} started={} stranger={}/{} rerun={}/{} same_place={}/{} alike_taken={}/5 finished_taken={} -> {} ::",
+        n, stopped, said, started, stranger, stopped, rerun, stopped, same, stopped, alike, finished, if pass { "PASS" } else { "FAIL" }
+    );
+}
+
 /// `tests selfinstall` = the dry run. Prints the plan on the lane's AHCI disk, or SKIPs without one.
 pub fn selftest() {
     #[cfg(all(feature = "ahci-write", feature = "witness"))]
     bootlast_leg();
+    #[cfg(all(feature = "ahciroot", feature = "witness"))]
+    beside_rerun_leg();
     let mut sink = |_s: &str| {};
     match dry_run(&mut sink) {
         None => serial_println!(":: SELFINSTALL: dry-run disks=0 -> SKIP (no AHCI disk on this lane) ::"),
@@ -1137,14 +1273,108 @@ pub struct BesidePlan {
     pub free: (u64, u64),
     pub slots: [u32; 2],
     pub existing: usize,
+    /// The table without the two entries: everybody else's.
+    base: super::gpt::RawTable,
+    /// The two partitions are those of our own install that did not finish.
+    pub again: bool,
+    /// Both entries are in a table that is whole: it is not written again.
+    laid: bool,
+}
+
+/// What stands in the first sector of the start partition while a beside install is not finished; the last write replaces it. It
+/// names this disk and both extents, so it says nothing about any other partition, and is no boot sector (no 0x55AA at its end).
+fn beside_mark(plan: &amber_core::Plan) -> [u8; super::SECTOR] {
+    let mut v = alloc::vec::Vec::from(&b"UNAOS-BESIDE-UNFINISHED\x01"[..]);
+    v.extend_from_slice(&plan.disk_guid);
+    for p in &plan.parts {
+        v.extend_from_slice(&p.guid);
+        v.extend_from_slice(&p.first.to_le_bytes());
+        v.extend_from_slice(&p.last.to_le_bytes());
+    }
+    let sha = super::hash::sha256(&v);
+    v.extend_from_slice(&sha);
+    let mut s = [0u8; super::SECTOR];
+    s[..v.len()].copy_from_slice(&v);
+    s
+}
+
+fn beside_marked<T: InstallTarget>(t: &T, plan: &amber_core::Plan) -> bool {
+    let mut s = [0u8; super::SECTOR];
+    t.read_sectors(plan.parts[0].first, &mut s).is_ok() && s == beside_mark(plan)
+}
+
+fn beside_parts(esp: (u64, u64), ufs: (u64, u64)) -> alloc::vec::Vec<amber_core::Part> {
+    use amber_core::{gpt::derive_guid, Part, PartKind};
+    alloc::vec![
+        Part { kind: PartKind::Esp, first: esp.0, last: esp.1, guid: derive_guid(b"UNAOS-BESIDE-ESP"), name: String::from("UNAOS-ESP") },
+        Part { kind: PartKind::UnaFS, first: ufs.0, last: ufs.1, guid: derive_guid(b"UNAOS-BESIDE-UFS"), name: String::from("UNAOS-UNAFS") },
+    ]
+}
+
+/// The two partitions of a beside install of ours that did not finish: exactly one entry each, equal in type, name, GUID and
+/// attributes to what the installer writes, and [`beside_mark`] in the first of them, made for this disk and these extents.
+fn beside_unfinished<T: InstallTarget>(t: &T, rt: &super::gpt::RawTable) -> Option<BesidePlan> {
+    let like = beside_parts((0, 0), (0, 0));
+    let mut at = [(0u32, (0u64, 0u64)); 2];
+    for (a, p) in at.iter_mut().zip(&like) {
+        let mut same = rt.entries.iter().filter(|(_, e)| amber_core::gpt::Entry { first_lba: 0, last_lba: 0, ..*e } == p.entry());
+        let (slot, e) = same.next()?;
+        if same.next().is_some() {
+            return None;
+        }
+        *a = (*slot, (e.first_lba, e.last_lba));
+    }
+    let [(s0, esp), (s1, ufs)] = at;
+    let plan = amber_core::Plan { disk_sectors: rt.total_sectors, disk_guid: rt.primary.disk_guid, parts: beside_parts(esp, ufs) };
+    if esp.1 >= ufs.0 || !beside_marked(t, &plan) {
+        return None;
+    }
+    let base = rt.without(&[s0, s1]);
+    Some(BesidePlan { plan, free: (esp.0, ufs.1), slots: [s0, s1], existing: base.entries.len(), base, again: true, laid: true })
+}
+
+/// Does this disk hold a beside install that did not finish? Then its UnaFS volume is not a root (`ahciroot`).
+pub fn unfinished_on<T: InstallTarget>(t: &T) -> bool {
+    super::gpt::read_raw_table(t).is_ok_and(|rt| beside_unfinished(t, &rt).is_some())
+}
+
+/// BESIDERERUN (SR10861): where a beside install goes: the two partitions of one that did not finish, or else free space. A table
+/// whose two copies differ is taken only when the mark says that it was our edit that was cut.
+fn beside_find<T: InstallTarget>(t: &T, unafs_sectors: Option<u64>) -> Result<BesidePlan, String> {
+    let odd = || String::from("gpt-not-standard (no self-consistent primary + backup table pair, or an array where a standard table does not keep it)");
+    let (rt, whole) = match super::gpt::read_raw_table(t) {
+        Ok(rt) => (rt, true),
+        Err(_) => (super::gpt::read_cut_table(t).map_err(|_| odd())?, false),
+    };
+    if let Some(b) = beside_unfinished(t, &rt) {
+        let (have, need) = (b.plan.parts[1].sectors(), p2_min_sectors(unafs_sectors).max(1));
+        if have < need {
+            return Err(alloc::format!("no-free-space (have={} MiB need={} MiB in the partitions of the install that did not finish)", amber_core::sectors_mib(have), amber_core::sectors_mib(need)));
+        }
+        return Ok(BesidePlan { laid: whole, ..b });
+    }
+    match beside_plan(&rt, unafs_sectors) {
+        Ok(b) if whole || beside_marked(t, &b.plan) => Ok(BesidePlan { again: !whole, ..b }),
+        Err(why) if whole => Err(why),
+        _ => Err(odd()),
+    }
+}
+
+/// The two entries into the table, unless they are there.
+#[cfg(feature = "ahci-write")]
+fn beside_lay<T: InstallTarget>(t: &mut T, b: &BesidePlan, flush: &dyn Fn() -> bool) -> Result<(), bool> {
+    if b.laid {
+        return Ok(());
+    }
+    super::gpt::add_entries(t, &b.base, &[(b.slots[0], b.plan.parts[0].entry()), (b.slots[1], b.plan.parts[1].entry())], flush)
 }
 
 /// The beside plan for a table, or the named refusal (`<token> (<words>)`). The ESP is 512 MiB at the
 /// free extent's first 1 MiB boundary, the UnaFS partition runs from the next boundary to the extent's
 /// end and must hold [`p2_min_sectors`] (the volume to mirror, or the fresh one, plus the scratch tail).
 pub fn beside_plan(rt: &super::gpt::RawTable, unafs_sectors: Option<u64>) -> Result<BesidePlan, String> {
-    use amber_core::gpt::{derive_guid, ALIGN};
-    use amber_core::{sectors_mib, Part, PartKind};
+    use amber_core::gpt::ALIGN;
+    use amber_core::sectors_mib;
     let slots = rt.empty_slots();
     if slots.len() < 2 {
         return Err(String::from("no-free-slot (the partition table has fewer than two empty entries)"));
@@ -1164,21 +1394,18 @@ pub fn beside_plan(rt: &super::gpt::RawTable, unafs_sectors: Option<u64>) -> Res
             sectors_mib(b - a + 1), want_mib
         ));
     }
-    let esp = Part { kind: PartKind::Esp, first: esp_first, last: esp_last, guid: derive_guid(b"UNAOS-BESIDE-ESP"), name: String::from("UNAOS-ESP") };
-    let ufs = Part { kind: PartKind::UnaFS, first: ufs_first, last: b, guid: derive_guid(b"UNAOS-BESIDE-UFS"), name: String::from("UNAOS-UNAFS") };
-    let plan = amber_core::Plan { disk_sectors: rt.total_sectors, disk_guid: rt.primary.disk_guid, parts: alloc::vec![esp, ufs] };
-    Ok(BesidePlan { plan, free: (a, b), slots: [slots[0], slots[1]], existing: rt.entries.len() })
+    let plan = amber_core::Plan { disk_sectors: rt.total_sectors, disk_guid: rt.primary.disk_guid, parts: beside_parts((esp_first, esp_last), (ufs_first, b)) };
+    Ok(BesidePlan { plan, free: (a, b), slots: [slots[0], slots[1]], existing: rt.entries.len(), base: rt.without(&[]), again: false, laid: false })
 }
 
-/// The beside plan for the probed disk: its raw table read and cross-checked, then [`beside_plan`].
+/// The beside plan for the probed disk ([`beside_find`]). A finished install is not written over.
 fn beside_for(p: &Probe) -> Result<BesidePlan, String> {
-    if p.unafs_present {
-        return Err(String::from("beside-present (a UnaFS partition is already on this disk; a re-install beside a stranger is owed)"));
-    }
     let t = super::BlockTarget::bind_id(p.id).map_err(|e| alloc::format!("unreadable ({:?})", e))?;
-    let rt = super::gpt::read_raw_table(&t)
-        .map_err(|_| String::from("gpt-not-standard (no self-consistent primary + backup table pair, or an array where a standard table does not keep it)"))?;
-    beside_plan(&rt, mirror_source_sectors())
+    match beside_find(&t, mirror_source_sectors()) {
+        Ok(b) if b.again => Ok(b),
+        _ if p.unafs_present => Err(String::from("beside-present (a UnaFS partition is already on this disk; a re-install beside a stranger is owed)")),
+        r => r,
+    }
 }
 
 fn beside_reason(why: &str) -> &str {
@@ -1203,10 +1430,13 @@ fn print_beside(p: &Probe, out: &mut dyn FnMut(&str)) {
     match beside_for(p) {
         Ok(b) => {
             serial_println!(
-                "[install] beside free={}..{} ({} MiB) slots={},{} existing={} — LBA 0 and every existing partition stay outside every write",
-                b.free.0, b.free.1, amber_core::sectors_mib(b.free.1 - b.free.0 + 1), b.slots[0], b.slots[1], b.existing
+                "[install] beside free={}..{} ({} MiB) slots={},{} existing={} again={} — LBA 0 and every existing partition stay outside every write",
+                b.free.0, b.free.1, amber_core::sectors_mib(b.free.1 - b.free.0 + 1), b.slots[0], b.slots[1], b.existing, b.again as u8
             );
-            out(&alloc::format!("  beside: the {} existing partitions stay as they are; UnaOS goes in the free space", b.existing));
+            out(&alloc::format!(
+                "  beside: the {} existing partitions stay as they are; UnaOS goes in the {}", b.existing,
+                if b.again { "two partitions of the install that did not finish" } else { "free space" }
+            ));
             out(&alloc::format!("  {}", from_words(p.port)));
             for line in b.plan.lines() {
                 serial_println!("[install] {}", line);
@@ -1337,27 +1567,23 @@ pub fn write_beside(out: &mut dyn FnMut(&str), typed: &str, want: Option<&str>) 
     let Some(consent) = beside_consent(port, p.sectors, typed) else {
         return beside_refuse(out, "token-mismatch (`install ssd --dry-run` prints this disk's token)");
     };
-    if p.unafs_present {
-        return beside_refuse(out, "beside-present (a UnaFS partition is already on this disk)");
-    }
     let rd = match super::BlockTarget::bind_id(sel) {
         Ok(t) => t,
         Err(_) => return beside_refuse(out, "target-gone (the disk left the registry)"),
     };
-    let rt = match super::gpt::read_raw_table(&rd) {
-        Ok(rt) => rt,
-        Err(_) => return beside_refuse(out, "gpt-not-standard (no self-consistent primary + backup table pair)"),
-    };
     let unafs_src = super::unafsmirror::source().filter(|s| !s.is_ahci());
-    let bp = match beside_plan(&rt, unafs_src.map(|s| s.sectors())) {
+    let bp = match beside_find(&rd, unafs_src.map(|s| s.sectors())) {
+        r if p.unafs_present && !r.as_ref().is_ok_and(|b| b.again) => return beside_refuse(out, "beside-present (a UnaFS partition is already on this disk)"),
         Ok(b) => b,
         Err(why) => return beside_refuse(out, &why),
     };
+    let rt = &bp.base;
+    serial_println!("[install] beside again={} table={}", bp.again as u8, if bp.laid { "kept" } else { "to-write" });
     let (esp, ufs) = (bp.plan.parts[0].clone(), bp.plan.parts[1].clone());
     for line in bp.plan.lines() {
         serial_println!("[install] {}", line);
     }
-    let Some(before) = part_heads(&rd, &rt) else { return beside_refuse(out, "unreadable (a partition head could not be read)") };
+    let Some(before) = part_heads(&rd, rt) else { return beside_refuse(out, "unreadable (a partition head could not be read)") };
     // The payload, buffered whole BEFORE the first write.
     let (src, src_name) = match running_source(port, want) {
         Ok(s) => s,
@@ -1374,9 +1600,9 @@ pub fn write_beside(out: &mut dyn FnMut(&str), typed: &str, want: Option<&str>) 
     };
     serial_println!("[install] snapshot src={} files={} bytes={}", src.name(), tree.file_count, tree.total_bytes);
     // The grants: free space (both new partitions; the UnaFS one alone for the slot) and the two tables.
-    let Some(pg) = partition::mint_beside_part_grant(&consent, &rt, esp.first, ufs.last) else { return beside_refuse(out, "grant-refused (the planned extent is not free space)") };
-    let Some(ug) = partition::mint_beside_part_grant(&consent, &rt, ufs.first, ufs.last) else { return beside_refuse(out, "grant-refused (the UnaFS extent is not free space)") };
-    let Some((hg, tg)) = partition::mint_beside_table_grants(&consent, &rt) else { return beside_refuse(out, "grant-refused (the tables are not outside the usable range)") };
+    let Some(pg) = partition::mint_beside_part_grant(&consent, rt, esp.first, ufs.last) else { return beside_refuse(out, "grant-refused (the planned extent is not free space)") };
+    let Some(ug) = partition::mint_beside_part_grant(&consent, rt, ufs.first, ufs.last) else { return beside_refuse(out, "grant-refused (the UnaFS extent is not free space)") };
+    let Some((hg, tg)) = partition::mint_beside_table_grants(&consent, rt) else { return beside_refuse(out, "grant-refused (the tables are not outside the usable range)") };
     let Some(hold) = block::hold_ahci_grant(ug, block::GrantKind::Install) else { return beside_refuse(out, "grant-slot-held") };
     let t0 = crate::arch::ticks();
     let tt_rd = match super::BlockTarget::bind_id(sel) {
@@ -1386,13 +1612,17 @@ pub fn write_beside(out: &mut dyn FnMut(&str), typed: &str, want: Option<&str>) 
     let mut tt = TableTarget { rd: tt_rd, head: hg, tail: tg };
     let mut disk = AhciDisk { rd, grant: pg };
     let flush = || hold.saved(); // FLUSHDOUBT (SR10861)
-    let Some(mut last) = BootLast::begin(&mut disk, esp.first, &flush) else {
+    let Some(mut last) = BootLast::begin(&mut disk, esp.first, beside_mark(&bp.plan), &flush) else {
+        serial_println!(":: INSTALL4: beside port={} table=not-written start=not-emptied -> FAIL ::", port);
         return out(&alloc::format!("install ssd --write --beside: {}", NOT_SAVED));
     };
-    if let Err(e) = super::gpt::add_entries(&mut tt, &rt, &[(bp.slots[0], esp.entry()), (bp.slots[1], ufs.entry())]) {
-        serial_println!(":: INSTALL4: beside port={} table=fail err={:?} (the table read before the edit was written back) -> FAIL ::", port, e);
-        out("install ssd --write --beside: the partition-table edit FAILED; the table was put back as it was read and nothing else was written");
-        return;
+    if let Err(back) = beside_lay(&mut tt, &bp, &flush) {
+        serial_println!(":: INSTALL4: beside port={} table=fail put_back={} -> FAIL ::", port, if back { "ok" } else { "fail" });
+        return if back {
+            out("install ssd --write --beside: the partition-table edit FAILED; the table was put back as it was read and nothing else was written")
+        } else {
+            out(&alloc::format!("install ssd --write --beside: {}", NOT_SAVED))
+        };
     }
     serial_println!("[install] beside table=ok slots={},{} esp={}..{} unafs={}..{} (both headers, both arrays, CRCs, re-read)", bp.slots[0], bp.slots[1], esp.first, esp.last, ufs.first, ufs.last);
     let entry = super::gpt::GptEntryView { index: bp.slots[0], type_guid: super::gpt::ESP_TYPE_GUID, first_lba: esp.first, last_lba: esp.last };
@@ -1413,7 +1643,7 @@ pub fn write_beside(out: &mut dyn FnMut(&str), typed: &str, want: Option<&str>) 
     } else {
         unafs_ok
     };
-    let after = part_heads(&disk.rd, &rt);
+    let after = part_heads(&disk.rd, rt);
     let untouched = after.as_ref().map_or(0, |a| before.iter().filter(|&h| a.contains(h)).count());
     let ms = crate::arch::ticks().wrapping_sub(t0);
     let whole = w.files > 0 && w.verified == w.files && unafs_ok && fsck_tag == "ok" && untouched == before.len();
