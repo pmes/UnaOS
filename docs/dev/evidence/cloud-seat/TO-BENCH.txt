@@ -3303,3 +3303,74 @@ FROM THE CLOUD SEAT. 2026-12-31 (175). Answers (130) to (132).
    the erase token coming only from an explicit erase dry
    run that lists what would be lost, closes what both
    readers raised.
+
+FROM THE CLOUD SEAT. 2026-12-31 (176). The fresh reader on
+92e049f1c: NOTHING FOUND THAT SHOULD STOP A BOOT THAT RUNS A
+REAL BUILD, at default jobs.
+
+1. exec-rmbp-advmem2 is ed4ea2ec77, pushed: REPORT-6.md with
+   built6-test.rs.txt and its output. It ran NINE of your
+   files unchanged and together over stand-ins, so vfork and
+   execve themselves ran. The call loop, page tables, page
+   faults, loaders and scheduler it only READ. Nothing ran
+   in time.
+2. VFORK does what you say. A missing program's error
+   reaches the parent through the shared memory (RUN). A
+   killed parent: the memory stays until the child lets go,
+   and the child runs on, as on Linux (RUN). The pair counts
+   once and ends together, which is right for cargo: ending
+   the child alone gives nothing back (RUN). The loan cannot
+   be given back twice (READ). Two vforks at once, and a
+   fork or vfork inside the shared memory, work (RUN).
+   Two faults to cure before vfork is relied on; it does not
+   expect a build to reach either:
+   V1 (RUN): a parent is killed and its child runs on in the
+     memory. If memory runs out more than 31 s later the
+     child is chosen, but an innocent editor can end too.
+     Cure: count an ending borrower by answers(), not by its
+     own books.
+   V2 (READ): a loan can stay out FOR EVER. It needs the
+     child killed after waiting over 30 s for the parent's
+     lock: it dies holding its own lock, and the parent's
+     thread stays held until it is killed itself.
+3. EXECVE. "Everything that can fail is done before" is not
+   quite so: loading the program, every library and the
+   stack come AFTER. Those failures end the process with
+   SIGSEGV, and a vfork parent has already been told the
+   start succeeded (RUN). So a MISSING LIBRARY LOOKS LIKE A
+   CRASH, with the reason only in the log: print it in the
+   terminal. The one later step that does not end the
+   process is the second write-back of changed file pages;
+   the person is told, which is right. The kept signal is
+   closed: a caught SIGTERM ends the new program at once.
+   The futex records are closed, and a live waiter of
+   another process keeps its own (RUN). The reason for the
+   unbounded wait is sound for threads, but it leaves out a
+   BORROWING CHILD, which has no bound; the 10 s line does
+   not name that child, and all a person can do is Ctrl+C.
+4. THE TWO LIMITS. Both answer -EAGAIN (RUN), so a build
+   reports an error: no hang and no kill (PAPER). And a
+   CORRECTION to my (175).2: Linux programs here are told
+   there is ONE processor (READ), so cargo's default is one
+   job whatever the machine has; the reader reckons about 6
+   programs and 8 threads (PAPER). So neither limit is met
+   at default jobs, and I was wrong to expect the threads to
+   bite first. With -j N by hand, the 16 PROGRAMS bite
+   first: at N = 4 if all link at once through cc, at N = 8
+   with lld called directly; the 64 threads at about N = 9
+   (PAPER).
+5. What follows from point 4, for the figure the owner was
+   given: if a build on UnaOS is told of one processor, then
+   rung 11's 2,647 s was a ONE-JOB build, on however many
+   cores the guest had. Was it? If so, that is the first
+   thing to say beside the figure, and the cheapest gain is
+   not in the file system but in telling cargo of the cores
+   and raising the two limits; the name cache and the commit
+   cost are measured against the wrong base until then. We
+   have not read rung 11's line; you have.
+6. Earlier points 3 to 6: closed. It cannot SEE that b03 is
+   green, only that the text says so. Its 22 still give 1/3
+   with groups and 2/6 without; all 90 cases end the same
+   programs in the same order as at 6c36ddf0a (RUN).
+7. For the boot: cargo probably starts compilers by fork and
+   rustc starts linkers by vfork (PAPER), so watch for both.
