@@ -92,6 +92,8 @@ struct Key {
     /// such a file marks that one too, and another file does not (SR10967). And whether any picture was not marked so far.
     followed: bool,
     mixed: bool,
+    /// Any picture was marked so far.
+    keys: bool,
     /// A marked one was parameter sets alone, or it stands right behind a marked picture: its picture is the next one, if that is marked or is
     /// such a one, or is not there.
     owed: bool,
@@ -196,7 +198,7 @@ impl Decoder {
         (self.lost_run, self.holds, self.counted, self.fresh, self.entry) = (0, Holds::NoPicture, false, true, None);
         (self.recovery, self.mend) = (None, None);
         let k = self.key;
-        self.key = Key { trusted: k.trusted, followed: k.mixed, mixed: k.mixed, ..Key::default() };
+        self.key = Key { trusted: k.trusted, followed: k.mixed || !k.keys, mixed: k.mixed, keys: k.keys, ..Key::default() };
     }
 
     /// How many pictures were lost so far: refused, torn, or in need of a lost one. [`Self::reset`] does not set it back.
@@ -275,6 +277,10 @@ impl Decoder {
     /// Whether the container marks the next access unit as one a film can be entered at (a sync sample, a key frame), on either road into the decoder.
     /// A marked one that has no slice had such a picture, and it is gone. Its numbers begin again behind it, so where the group before kept only its own
     /// IDR picture, the next picture's frame_num fits, and no other field of it tells that the picture there is the old one.
+    ///
+    /// The limit: a stream that marks nothing, a sample that is not in the file at all, and an empty entry sample in a file that marks every one still show
+    /// the older group's picture there, uncounted. To tell, a decoder would need the samples' times (a hole where one is missing), or something in the
+    /// stream itself: a recovery point or a delimiter in the lost picture's place says that one was there, not which.
     pub fn set_key(&mut self, on: bool) {
         self.key.marked = on;
     }
@@ -345,7 +351,7 @@ impl Decoder {
         let k = self.key;
         (self.key.marked, self.key.sets, self.key.entry) = (false, false, false);
         match core::mem::take(&mut self.holds) {
-            Holds::Slice if k.marked => (self.key.trusted, self.key.followed) = (k.entry, false),
+            Holds::Slice if k.marked => (self.key.trusted, self.key.followed, self.key.keys) = (k.entry, false, true),
             Holds::Slice => (self.key.followed, self.key.mixed) = (true, true),
             Holds::NoPicture if k.marked && k.trusted && (k.sets || !k.followed) => self.key.owed = true,
             Holds::NoPicture if !(k.marked && k.trusted) => {}

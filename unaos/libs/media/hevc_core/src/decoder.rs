@@ -89,6 +89,8 @@ struct Key {
     /// such a file marks that one too, and another file does not (SR10967). And whether any picture was not marked so far.
     followed: bool,
     mixed: bool,
+    /// Any picture was marked so far.
+    keys: bool,
     /// A marked one was parameter sets alone, or it stands right behind a marked picture: its picture is the next one, if that is marked or is
     /// an entry one, or is not there.
     owed: bool,
@@ -377,7 +379,7 @@ impl Decoder {
         self.lost = None;
         (self.lost_run, self.begun, self.dropped, self.cut, self.holds) = (0, None, false, false, Holds::NoPicture);
         let k = self.key;
-        self.key = Key { trusted: k.trusted, followed: k.mixed, mixed: k.mixed, ..Key::default() };
+        self.key = Key { trusted: k.trusted, followed: k.mixed || !k.keys, mixed: k.mixed, keys: k.keys, ..Key::default() };
         self.settle();
     }
 
@@ -403,6 +405,10 @@ impl Decoder {
 
     /// Whether the container marks the next access unit as an entry one (a sync sample, a key frame), on either road into the decoder. A marked one
     /// that has no slice had an entry picture that is gone: no picture behind it may find an old one under its reference's order count (SR10967).
+    ///
+    /// The limit: a stream that marks nothing, a sample that is not in the file at all, and an empty entry sample in a file that marks every one still show
+    /// the older group's picture there, uncounted. To tell, a decoder would need the samples' times (a hole where one is missing), or something in the
+    /// stream itself: a picture hash (SEI) in what follows, which the old reference would not give.
     pub fn set_key(&mut self, on: bool) {
         self.key.marked = on;
     }
@@ -496,7 +502,7 @@ impl Decoder {
         let k = self.key;
         (self.key.marked, self.key.sets, self.key.entry) = (false, false, false);
         match core::mem::take(&mut self.holds) {
-            Holds::Slice if k.marked => (self.key.trusted, self.key.followed) = (k.entry, false),
+            Holds::Slice if k.marked => (self.key.trusted, self.key.followed, self.key.keys) = (k.entry, false, true),
             Holds::Slice => (self.key.followed, self.key.mixed) = (true, true),
             Holds::NoPicture if k.marked && k.trusted && (k.sets || !k.followed) => self.key.owed = true,
             Holds::NoPicture if !(k.marked && k.trusted) => {}

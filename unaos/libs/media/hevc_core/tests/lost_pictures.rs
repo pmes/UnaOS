@@ -406,6 +406,20 @@ fn a_marked_sample_without_a_picture_behind_a_group_of_one() {
     }
 }
 
+/// The first sample of a film is empty, and the decoder was set back before it (a player's open): lost there and then, not with the next one.
+#[test]
+fn a_missing_first_picture_is_lost_at_its_own_time() {
+    for back in [false, true] {
+        let mut d = decoder(0);
+        if back {
+            d.reset();
+        }
+        d.set_key(true);
+        assert!(d.decode_sample(&[]).is_err());
+        assert_eq!(d.lost_pictures(), 1, "set back: {back}");
+    }
+}
+
 /// SR10967: a missing entry picture is counted once, though the next sample cannot be read either.
 #[test]
 fn a_missing_picture_is_not_counted_twice() {
