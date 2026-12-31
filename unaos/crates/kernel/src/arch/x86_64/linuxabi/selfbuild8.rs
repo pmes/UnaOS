@@ -66,12 +66,13 @@ fn step(s: &Step) {
 /// One step; `beside` is started before it in the same shell. Whether it was built well.
 fn step_with(s: &Step, beside: &str, jobs: u32) -> bool {
     let (n, what) = (s.n, s.what);
+    let two = if jobs == JOBS { "" } else { "J2" }; // a line of its own: it never stands for the base
     if ["/lib/src/tree", "/lib/rustc/bin/cargo", SH].iter().any(|p| super::sys::vfs(|mt| mt.stat(p)).is_err()) {
-        serial_println!(":: SELFBUILD{}: what={} -> SKIP reason=not-staged ::", n, what);
+        serial_println!(":: SELFBUILD{}{}: what={} -> SKIP reason=not-staged ::", n, two, what);
         return false;
     }
     if let Err(why) = super::selfbuild::fx_begin("SELFBLD8") {
-        serial_println!(":: SELFBUILD{}: what={} -> SKIP reason={} ::", n, what, why);
+        serial_println!(":: SELFBUILD{}{}: what={} -> SKIP reason={} ::", n, two, what, why);
         return false;
     }
     let h = super::selfbuild::fx_prefix();
@@ -115,8 +116,8 @@ fn step_with(s: &Step, beside: &str, jobs: u32) -> bool {
     let _ = sh("tidy", &alloc::format!("rm -rf {h}target {h}ch {h}tmp"), 600_000);
     super::selfbuild::fx_end();
     serial_println!(
-        ":: SELFBUILD{}: what={} built={} same={} sha256={} wall_s={} largest_mib={} all_mib={} threads_max={} jobs={} nproc={} eagain={} steal_ms={} disk_commands={} enosys={:?} -> {} ::",
-        n, what, if built { "ok" } else { "fail" }, same, sum, secs, one, all, threads, jobs, told, again, stolen, commands, missing,
+        ":: SELFBUILD{}{}: what={} built={} same={} sha256={} wall_s={} largest_mib={} all_mib={} threads_max={} jobs={} nproc={} eagain={} steal_ms={} disk_commands={} enosys={:?} -> {} ::",
+        n, two, what, if built { "ok" } else { "fail" }, same, sum, secs, one, all, threads, jobs, told, again, stolen, commands, missing,
         if built && sum != "none" && same != "no" { "PASS" } else { "FAIL" }
     );
     built && sum != "none" && same != "no"

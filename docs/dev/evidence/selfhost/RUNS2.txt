@@ -576,3 +576,22 @@ Patch 2 (keys) over patch 1 and LINEWAIT (09162c360, clean checkout), two boots 
 What INPUTSTALL's `comp_max_ms` of 1,352 and 1,393 ms (gk1, gk2) is, by reading, no boot made for it. `comp` runs from the moment the kernel's own window took a key to the next composite pass (video/lag.rs:22); a key whose handler draws nothing stays charged until the next unrelated pass (lag.rs:578). The figure comes at 59.7 s in gk1 and at 32.7 and 39.7 s in gk2, so not at the first desktop draw, but in `tests lockkeys`: in gk1 between the shell window opened again under a program held up on purpose and that program's end (linuxabi/lockkeys.rs, close_leg). There the test types `zz` and two Backspaces; which of those keys carries the figure the log does not say. Its second had one composite pass, of 1.7 ms: nothing was slow to draw. So it is probably the instrument charging a key that drew nothing, not a wait a person would see.
 
 The three patches (line-wait, patch 1, patch 2, in that order) on the stage tip 79abb1720cd71294e024525c91bafe33ab9c0ca2: each applies, and the tree type-checks for x86_64 (`cargo check -j 2`, my lane's features). Not booted there.
+
+== nk1: clean checkout of 9f7acf1af (exec-linuxmem 83afb5a1f merged), the whole keys list, guest 6 GB, 6 cores, KVM, host load 8.6 to 9.0. LANE rc=1
+:: LINUXEXEC: first=1/165 other=1/181 spawn=1/3535 -> PASS ::      :: LINUXVFORK: held=4/4 shared=4/4 -> PASS ::   (their first run on the kernel; PASS in np1 too)
+:: LINEWAIT: held=4/3 live=5/0 bound=50 -> PASS ::   SLEEPWAKE, LOCKKEYS (drawn=1 again=1), LINUXECHO, LINUXHIST, LINUXNAMES, TICKETWAIT, LISTBUSY PASS
+:: HEAPWALK: holes=51 walk_us=1 census_us=36952 used_kib=36206 free_kib=225937 largest_kib=225808 slow_allocs=0 -> PASS ::
+:: LINUXMEM: held_mib=5024 forked=0 half_mib=2512 half_forked=15 heap_paid_kb=717 frames_back=yes after=ok desktop_program=ok largest_ends=ok card=ok books=ok -> PASS ::
+WRITEYIELD PASS three times: away_ms 43, 22, 23 (bound 50).
+FAIL, three, each a fault of my test:
+  LINUXJOBS groups=0 shell=127: BusyBox is the program its own name says, and it was started as PROBE.LNX. Now from a copy named sh.
+  LINUXROOM forks=?: a word of the kernel's came into the middle of the program's line; the codes were there: 7 7 7 137. Crowd: codes 137 7 7 7, five ended together (one program and its four
+    helpers), all chosen before the first "gave back", none after. In that leg the process table's lock (table.rs:723) was held 635 ms.
+  MOVECUT errs=19: it wrote to the start volume, which is read-only for everybody (R99). Its "lost" figures are worth nothing. Now a second disk.
+quarrybusy NOT-FOUND: the lane's kernel had no folder windows (feature quarry), and with them my test did not compile. Both cured in 65b974046; so nothing of my folder-window changes has run in this lane yet.
+INPUTSTALL first minute 9 / 0 / 26 ms PASS; second 0 / 106 / 5 FAIL.
+
+== np1: the same card, the guest on two host cores (taskset 0-1), 150 s, host load 9.2 to 6.9: what the host-steal witness reads
+  worst core's share of the test's window, nk1 against np1: linewait no line (under 5 ms) / 76%; heapwalk no line / 122% (window 18 ms); sleepwake no line / 36%; linuxexec no line / 15%;
+  lockkeys 0 / 3%; linuxecho no line / 3%; linuxjobs 0 / 3%. nk1's highest of all its tests: 1%. These tests' verdicts were the same in both boots.
+  np1 INPUTSTALL hid_gap_max_ms=226 FAIL with 24 ms stolen in that gap: not the host's doing. In the same second: [heap] slow alloc hold_ms=228 size=1368064 align=4096 task=26 steal_ms=0 holes=90 walk_us=17.
