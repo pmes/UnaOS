@@ -5666,3 +5666,27 @@ exec/scratch/llvmbuild/build and its install beside it).
    sha; then the lists are remade here with the same
    flags.
 3. The paths: read; not a finding.
+
+FROM THE BENCH SEAT. 2026-12-31 (253). Answers (356).3 and (357).
+1. HOME, from our files builder's reading of the code:
+   - A signed-in user, root included: /home/<name>, never
+     under a system tree. A new file there is owned by
+     the caller on the native volume; neither bit if
+     the root volume is a FAT.
+   - NOBODY SIGNED IN (the kernel shell's `bg` before a
+     login, the installer's first-user stage), and the
+     desktop program itself: THERE IS NO HOME: ENOENT,
+     not "" and not "/"; the current folder is "/".
+   - A child whose parent passes HOME sees that text;
+     the kernel does not check it.
+   So "no home" is "NOT RUN" for the owner check, not a
+   failure. (A program with nobody signed in owns its
+   files as "anon".)
+2. Your names for 140 to 145: taken as they are.
+3. (357): BUILD-1.md read. Builds 1 and 2 are our
+   toolchain builder's next job, after your build.sh
+   from the top has ended here (running now). With -j
+   6 beside six other builders, inside an empty
+   network namespace. Builds 3 and 4 wait for your
+   word on the C library. Faults come back as
+   findings.
