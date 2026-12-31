@@ -135,7 +135,8 @@ pub struct Decoder {
     begun: Option<(i32, bool)>,
     /// The picture whose slices come now is counted lost already.
     dropped: bool,
-    /// A picture was lost that may have been an IDR or BLA one, before its header was read: nothing held before it is a reference behind it.
+    /// A picture was lost before its header was read. It may have been an IDR one, and the PicOrderCntVal of the next may be read a cycle off, so a
+    /// picture held from before it could answer to another's: none is a reference any more (SR10960).
     cut: bool,
     /// The access unit going on met a slice of the base layer, read or not, or its picture is counted lost.
     sliced: bool,
@@ -262,7 +263,7 @@ impl Decoder {
 
     /// SR10875, the one rule for a film with a lost picture: it goes on. The lost one is neither shown nor referred to; every later picture whose
     /// reference picture set needs one that is not there is lost with it, and its call answers so, also where nobody saw the first one go (a sample
-    /// that is not in the file, SR10879); the first that needs none of them is decoded
+    /// that is not in the file, SR10879); one lost before its header was read takes all that was held as references with it; the first that needs none of them is decoded
     /// and shown, an IDR or BLA one at the latest, or a CRA one with those of its leading pictures that need none. So an error of the kinds
     /// [`Error::Invalid`] and [`Error::Truncated`] costs pictures and not the film, and a player holds the last picture. Not so (false) when more
     /// than [`LOST_RUN`] in a row were lost: the last error is then the film's end.
@@ -278,7 +279,10 @@ impl Decoder {
         match if self.cur.is_none() { self.begun.take() } else { None } {
             Some((poc, true)) => self.dpb.store_lost(poc, self.bump.0, self.bump.1, &mut self.out),
             Some(_) => {}
-            None => self.cut |= ty.is_none_or(|t| (16..=20).contains(&t)),
+            None => {
+                self.cut = true;
+                self.skip_rasl &= ty.is_some_and(|t| t != CRA_NUT); // a lost CRA's leading pictures are not the last one's: they are lost, and counted
+            }
         }
     }
 

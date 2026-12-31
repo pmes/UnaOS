@@ -261,6 +261,22 @@ fn a_sample_without_a_picture_is_a_lost_one() {
     }
 }
 
+/// SR10960: so many pictures lost before their headers were read that the next one's order count is an old picture's again: it is not decoded over that.
+#[test]
+fn an_old_picture_does_not_answer_for_a_lost_one() {
+    let mut f = vec![(0, intra(19, 0, 50, 4))];
+    f.extend((1..300).map(|k| (k, inter(1, k as u32 % 256, &[-1], &[], 4))));
+    f.push((300, intra(19, 0, 80, 4)));
+    for bad in [nal(1, &[0x80]), nal(1, &[0xff; 2]), vec![]] {
+        let mut g = f.clone();
+        g[6..6 + 256].iter_mut().for_each(|s| s.1 = bad.clone());
+        let mut d = decoder(0);
+        let (shown, _) = play(&mut d, &g);
+        assert_eq!(shown, (0..6).map(|k| (k, 50)).chain([(300, 80)]).collect::<Vec<_>>());
+        assert_eq!(d.lost_pictures(), 294);
+    }
+}
+
 /// SR10878: `n` blocks from block `at` on of an IDR picture; `dep`: a dependent slice segment, its contexts those of the segment before it.
 fn idr_part(at: u32, n: usize, v: u8, dep: bool) -> Vec<u8> {
     let part = |at: u32, n: usize, dep: bool, state: Option<[u8; 460]>| {
