@@ -27,6 +27,8 @@ triple=x86_64-unknown-unaos
 # clang's target for UnaOS does by itself (unaos/llvm): the macro, code for any address, calls that reach an absent weak
 # function, and no red zone.
 flags="-D__unaos__ -fPIE -fno-plt -mno-red-zone"
+# The same bytes from any folder.
+flags="$flags -ffile-prefix-map=$out/=/unaos/ -ffile-prefix-map=$here/=/unaos/"
 cmake -G Ninja -S "$out/src/runtimes" -B "$out/build" -DCMAKE_BUILD_TYPE=MinSizeRel \
     -DLLVM_ENABLE_RUNTIMES="libc;compiler-rt" -DCMAKE_INSTALL_PREFIX="$out/sysroot" \
     -DCMAKE_SYSTEM_NAME=UnaOS -DCMAKE_MODULE_PATH="$here/cmake" -DCMAKE_TRY_COMPILE_TARGET_TYPE=STATIC_LIBRARY \
