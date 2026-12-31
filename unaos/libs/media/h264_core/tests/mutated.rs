@@ -73,3 +73,42 @@ fn damaged_films_stay_in_their_budget() {
         });
     });
 }
+
+/// The same films by the road of a file, a unit a sample: any of them marked, some empty, recovery points between, a seek now and then.
+#[test]
+fn damaged_samples_stay_in_their_budget() {
+    let secs = 5;
+    let films = [film(), made(Entropy::Cavlc, true, 2, true, BiPred::Implicit), made(Entropy::Cabac, true, 3, false, BiPred::Explicit)];
+    sizes_kit::within("damaged_samples_stay_in_their_budget", mutate_kit::wall(secs), 24, Vec::new, |_| {
+        let budget = Budget { max_work: 1 << 27, ..Budget::new(1 << 28, 12 << 20, 5 << 35) };
+        mutate_kit::rounds(secs, |n| {
+            let mut d = Decoder::with_budget(budget);
+            let mut dice = n.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
+            let (mut lost, mut led) = (0, 0);
+            for p in mutate_kit::round(n, &films[(n % 3) as usize], &[0], 12) {
+                dice ^= dice << 13;
+                dice ^= dice >> 7;
+                dice ^= dice << 17;
+                let mut s = Vec::new();
+                if dice % 11 == 0 {
+                    // recovery_frame_cnt 0 to 6
+                    s.extend([0, 0, 0, 5, 6, 6, 1, [0b1100_0100, 0b0101_0001, 0b0010_0100, 0b0011_1000][(dice >> 8) as usize % 4], 0x80]);
+                }
+                if dice % 13 != 0 {
+                    s.extend((p.len() as u32).to_be_bytes().iter().chain(&p));
+                }
+                d.set_key(dice >> 16 & 3 == 0 || n % 5 == 0);
+                let _ = d.decode_sample(&s);
+                if dice % 97 == 0 {
+                    d.reset();
+                }
+                assert!(d.held_bytes() <= budget.max_bytes, "held {}", d.held_bytes());
+                assert!(d.work_done() <= budget.max_work);
+                assert!(d.lost_pictures() >= lost && d.lead_in_pictures() >= led, "a count went back");
+                (lost, led) = (d.lost_pictures(), d.lead_in_pictures());
+                d.take_frames();
+            }
+            d.flush();
+        });
+    });
+}
