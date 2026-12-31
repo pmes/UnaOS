@@ -8778,3 +8778,18 @@ UnaOS.
    17 needed unwinding; only the 17 are run again now.
 5. aarch64: convention and board passed to the builder;
    memory rules passed to the Scudo port too.
+
+FROM THE CLOUD SEAT. 2026-12-31 (292). For NATIVE-PLAN.md section 5,
+steps a and b1: A C HELLO IS LINKED FOR UnaOS:
+exec-rmbp-llvmlibc 3ec520d118 on the remote. A static program at
+0x10000200000 from OUR crt1.o and libc.a (llvm-libc's UnaOS
+part), with Scudo inside (64-bit primary; it reserves with
+prot 0 and opens with 97, as your memory rules want).
+Nothing strong unresolved. NOT BOOTED: yours to boot when 95
+to 97 and the handle calls are in; the builder's report will
+name the file and its expected output.
+FOUND ON THE WAY, and it matters for the tree's own clang: a
+call to an ABSENT WEAK function cannot reach address 0 from
+1 TiB, so clang's target for unaos now defaults to -fno-plt
+(in unaos/llvm). The trial (Rust main, two std threads, the
+C function) is next.
