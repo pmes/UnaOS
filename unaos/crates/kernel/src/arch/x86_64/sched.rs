@@ -2706,7 +2706,7 @@ pub fn spawn_user_in_space(
     // ZEOLITEHOG (SR10256): a private space is always preemptible (IF=1 in ring 3): masked was U1a's rule, kept by every later
     // caller, and one polling program then owned its CPU. Only the shared window (`user_cr3 == 0`, the U1 witness fixtures,
     // which share one stack and run one after another) is still cooperative.
-    spawn_user_inner(name, user_entry, user_rsp, target_cpu, user_cr3, user_cr3 != 0, None)
+    spawn_user_inner(name, user_entry, user_rsp, target_cpu, user_cr3, user_cr3 != 0, None, &|_| {})
 }
 
 /// U3.5: like `spawn_user_in_space`, but the task drops to ring 3 PREEMPTIBLE (RFLAGS.IF set, so the
@@ -2722,7 +2722,21 @@ pub fn spawn_user_preemptible(
     user_cr3: u64,
     kill: Arc<KillSwitch>,
 ) -> u64 {
-    spawn_user_inner(name, user_entry, user_rsp, target_cpu, user_cr3, true, Some(kill))
+    spawn_user_inner(name, user_entry, user_rsp, target_cpu, user_cr3, true, Some(kill), &|_| {})
+}
+
+/// PIPENAME: [`spawn_user_preemptible`], with `named` called with the task's id before the task is on a run queue: what the
+/// program can ask about itself by its pid stands before it runs. `named` runs outside every scheduler lock.
+pub fn spawn_user_preemptible_named(
+    name: &'static str,
+    user_entry: u64,
+    user_rsp: u64,
+    target_cpu: usize,
+    user_cr3: u64,
+    kill: Arc<KillSwitch>,
+    named: &dyn Fn(u64),
+) -> u64 {
+    spawn_user_inner(name, user_entry, user_rsp, target_cpu, user_cr3, true, Some(kill), named)
 }
 
 /// Shared ring-3 spawn: build the user task (cooperative or `preemptible`, with an optional external
@@ -2736,6 +2750,7 @@ fn spawn_user_inner(
     user_cr3: u64,
     preemptible: bool,
     kill: Option<Arc<KillSwitch>>,
+    named: &dyn Fn(u64),
 ) -> u64 {
     // SMPBAL-X86: pin contract from the REQUESTED value; `!preemptible` here means a COOPERATIVE
     // ring-3 task, which `pick_cpu` must keep off core 0 (the global ms-clock) — and which
@@ -2747,7 +2762,7 @@ fn spawn_user_inner(
     let mut stack: Box<[u8]> = alloc::vec![0u8; USER_TASK_STACK_SIZE + STACK_GUARD].into_boxed_slice();
     paint_stack(&mut stack); super::stackguard::arm(stack.as_ptr() as u64, stack.len(), name); // SMALLFIX M6 (STACKGUARD): the guard page goes NOT-PRESENT after the paint. ⚠ SAME-LINE fold, line-neutral.
     let ctx_rsp = build_initial_frame(&mut stack[STACK_GUARD..], user_task_trampoline);
-    let id = NEXT_TID.fetch_add(1, Ordering::Relaxed); crate::prof::note_user_task(id, name);
+    let id = NEXT_TID.fetch_add(1, Ordering::Relaxed); crate::prof::note_user_task(id, name); named(id);
     let task = Box::new(Task {
         id,
         name,

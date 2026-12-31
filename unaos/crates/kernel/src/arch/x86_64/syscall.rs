@@ -17148,13 +17148,20 @@ fn spawn_user_image_bg_inner(
     let kill = alloc::sync::Arc::new(crate::arch::sched::KillSwitch::new());
     // SMPBAL-X86: load-balanced placement. See `bg_place_cpu`.
     let cpu = bg_place_cpu();
-    let pid = crate::arch::sched::spawn_user_preemptible(
+    let pid = crate::arch::sched::spawn_user_preemptible_named(
         BG_TASK_NAME,
         mapped.entry,
         mapped.sp,
         cpu,
         mapped.cr3,
         kill.clone(),
+        &|pid| {
+            // PIPENAME: a running child finds its pipe and its record by its pid, so both are named first.
+            pipe_named(pipe, pid);
+            if let Some(w) = wait {
+                crate::waitpid::named(w, pid);
+            }
+        },
     );
     PROCS[pi].pid.store(pid, Ordering::Release);
     bg_kill_register(pid, kill);
@@ -31014,7 +31021,7 @@ fn spawn_path_checked(path: &str, words: &[alloc::string::String], who: &str, ro
     match spawn_user_image_bg_inner(&bytes, false, &argv, Some(row), pipe_idx, Some(rec), Some(path), false) { // BUSREG-ARM-EARLY-RING3 (B1172): the kernel-opened path, never ring-3 argv
         Ok((pid, slot, entry)) => {
             crate::video::wm::app_name_arm(crate::video::wm::owner_of_launch(slot), path);
-            crate::fs::appres::sight(path); pipe_named(pipe_idx, pid); crate::waitpid::named(rec, pid); // RING3PIPE (B609): the pid names the pipe. ⚠ LINE-NEUTRAL fold.
+            crate::fs::appres::sight(path); // the pipe was named inside the spawn (PIPENAME)
             serial_println!(
                 "[spawnpath] path={} principal={} bytes={} note={} pid={} slot={} entry={:#x} argc={} -> started",
                 path, who, bytes.len(), note, pid, slot, entry, argv.len()

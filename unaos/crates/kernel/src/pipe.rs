@@ -14,7 +14,7 @@
 //!   not a hook: the child is alive while its row's generation is still the one bound here.
 //! * [`reserve`] (the launcher, before the spawn: a full table refuses the launch before a slot exists) →
 //!   [`bind`] (inside the spawn, in the pre-run window, so the child's first write is captured) → [`set_pid`]
-//!   (after the spawn: the pid names the pipe). A launch that fails after the reserve calls [`release`].
+//!   (also before the child runs: the pid names the pipe, and the child may ask about its own). A launch that fails after the reserve calls [`release`].
 //! * [`feed`] is called by the arch's `SYS_WRITE` Console path with the writer's `(key, gen)`: one atomic load
 //!   when no pipe is bound, else the matching ring takes what fits and counts the rest as dropped.
 //! * [`read`] is `SYS_PIPE_READ`'s body: data (oldest first), else EOF once the child's generation moved (the pipe
@@ -102,7 +102,7 @@ pub fn bind(idx: usize, child: usize, child_gen: u64) {
     }
 }
 
-/// Name bound pipe `idx` by the child's pid (after the spawn returned it).
+/// Name bound pipe `idx` by the child's pid, before the child is on a run queue.
 pub fn set_pid(idx: usize, pid: u64) {
     let keys = {
         let mut t = PIPES.lock();

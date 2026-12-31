@@ -10,7 +10,8 @@
 //!
 //! A record's life, all of it driven by the arch's syscall layer:
 //! * [`open`] before the spawn (memory is asked for in the parent's name; none = -ENOMEM and nothing is started), [`bind`]
-//!   once the child's address space exists and before it can run, [`named`] when the spawn answered, [`cancel`] if it failed.
+//!   once the child's address space exists and [`named`] once it has a pid, both before it can run; [`cancel`] if the spawn
+//!   failed.
 //! * [`note`] when the child's end is known: its SYS_EXIT value, its fault, or a kill. The first note stands.
 //! * [`ended`] when the child's last thread is gone and its address space is free again. That wakes the parent's sleepers.
 //! * It is freed by [`collect`], or by [`parent_gone`] when the parent's own address space is torn down. A parent that
@@ -34,7 +35,7 @@ struct Record {
     token: u64,
     parent: Tenant,
     child: Option<Tenant>,
-    /// 0 until the spawn answered; no caller can ask for it before.
+    /// 0 until the child has one; it matches no caller's pid.
     pid: u64,
     /// How the child ended, once known.
     how: Option<(u32, u64)>,
@@ -154,7 +155,7 @@ pub fn bind(token: u64, child: Tenant) {
     });
 }
 
-/// The spawn answered `pid`.
+/// The child's pid is `pid`; it has not run yet.
 pub fn named(token: u64, pid: u64) {
     with(|h| {
         if let Some(r) = find(h, |r| r.token == token) {

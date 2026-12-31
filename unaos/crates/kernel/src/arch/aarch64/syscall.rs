@@ -8522,12 +8522,19 @@ pub fn spawn_user_image_bg_argv(bytes: &[u8], argv: &[&str]) -> Result<(u64, u64
     // its co-location invariant is real.
     // EXEC1-M publish order — see the block comment in `run_user_image`; identical window, identical fix.
     PROCS[pi].asid.store(asid, Ordering::Release);
-    let pid = super::sched::spawn_user_slot(
+    let pid = super::sched::spawn_user_slot_named(
         "bg-user",
         mapped.base,
         mapped.sp,
         mapped.ttbr0,
         super::sched::CPU_AUTO,
+        &|pid| {
+            // PIPENAME: a running child finds its pipe and its record by its pid, so both are named first.
+            pipe_named(pipe, pid);
+            if let Some(w) = wait {
+                crate::waitpid::named(w, pid);
+            }
+        },
     );
     PROCS[pi].pid.store(pid, Ordering::Release);
     Ok((pid, asid, mapped.base))
@@ -27299,7 +27306,6 @@ fn spawn_path_checked(path: &str, words: &[alloc::string::String], who: &str, ca
         Ok((pid, asid, entry)) => {
             crate::video::wm::app_name_arm(crate::video::wm::owner_of_launch(asid), path);
             crate::fs::appres::sight(path);
-            pipe_named(pipe_idx, pid); crate::waitpid::named(rec, pid);
             serial_println!(
                 "[spawnpath] path={} principal={} bytes={} note={} pid={} asid={} entry={:#x} argc={} -> started",
                 path, who, bytes.len(), note, pid, asid, entry, argv.len()

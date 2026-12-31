@@ -3810,7 +3810,7 @@ pub fn spawn_auto(name: &'static str, entry: fn(usize), arg: usize) -> u64 {
 /// CAPABILITY: it reaches into `super::uslots`, the per-board user-MMU facade. Pi, Orin, and (JV1) virt.
 #[cfg(feature = "aarch64_el0")]
 pub fn spawn_user(name: &'static str, user_entry: u64, user_sp: u64, cpu: usize) -> u64 {
-    spawn_user_inner(name, user_entry, user_sp, super::uslots::boot_ttbr0(), cpu, EL0_KSTACK_SIZE)
+    spawn_user_inner(name, user_entry, user_sp, super::uslots::boot_ttbr0(), cpu, EL0_KSTACK_SIZE, &|_| {})
 }
 
 /// STACKFIX (LEDGER SR10277) — the KERNEL stack of an EL0 task (its syscalls and exceptions run on it): 32 KiB, the size
@@ -3833,7 +3833,22 @@ pub fn spawn_user_slot(
     user_ttbr0: u64,
     cpu: usize,
 ) -> u64 {
-    spawn_user_inner(name, user_entry, user_sp, user_ttbr0, cpu, EL0_KSTACK_SIZE)
+    spawn_user_inner(name, user_entry, user_sp, user_ttbr0, cpu, EL0_KSTACK_SIZE, &|_| {})
+}
+
+/// PIPENAME: [`spawn_user_slot`], with `named` called with the task's id before the task is on a run queue: what the
+/// program can ask about itself by its pid stands before it runs. `named` runs outside every scheduler lock.
+/// A refused spawn has no task and calls nothing.
+#[cfg(feature = "aarch64_el0")]
+pub fn spawn_user_slot_named(
+    name: &'static str,
+    user_entry: u64,
+    user_sp: u64,
+    user_ttbr0: u64,
+    cpu: usize,
+    named: &dyn Fn(u64),
+) -> u64 {
+    spawn_user_inner(name, user_entry, user_sp, user_ttbr0, cpu, EL0_KSTACK_SIZE, named)
 }
 
 /// EL0STK — `spawn_stack`'s EL0 twin: like `spawn_user_slot`, but with a caller-sized KERNEL stack for
@@ -3855,7 +3870,7 @@ pub fn spawn_user_slot_stack(
     cpu: usize,
     stack_bytes: usize,
 ) -> u64 {
-    spawn_user_inner(name, user_entry, user_sp, user_ttbr0, cpu, stack_bytes)
+    spawn_user_inner(name, user_entry, user_sp, user_ttbr0, cpu, stack_bytes, &|_| {})
 }
 
 #[cfg(feature = "aarch64_el0")]
@@ -3866,6 +3881,7 @@ fn spawn_user_inner(
     user_ttbr0: u64,
     requested_cpu: usize,
     stack_bytes: usize,
+    named: &dyn Fn(u64),
 ) -> u64 {
     // SPREAD-10: bias toward the core(s) already holding this address space's tasks. For a fresh
     // slot the count is zero everywhere and this is byte-identical to the plain key chain.
@@ -3893,7 +3909,7 @@ fn spawn_user_inner(
     // note on STACK_POISON). Read back at retirement by `el0_stk_report`.
     let mut stack = KStack::new(name, stack_bytes);
     let ctx_sp = build_initial_frame(&mut stack, user_task_trampoline);
-    let id = NEXT_TID.fetch_add(1, Ordering::Relaxed); stack.own(id); crate::prof::note_user_task(id, name);
+    let id = NEXT_TID.fetch_add(1, Ordering::Relaxed); stack.own(id); crate::prof::note_user_task(id, name); named(id);
     let task = Box::new(Task {
         id,
         name,
