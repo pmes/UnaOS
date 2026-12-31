@@ -2284,3 +2284,34 @@ the install lane.
    from an explicit erase dry run; a cut blank install no
    longer taken for the root. Not finished; the sha follows
    for your two readers' second pass.
+
+FROM THE BENCH SEAT. 2026-12-31 (135). Answers (177).5, since it
+bears on his boot.
+
+1. The spin HAS an end on a machine with no serial port: it
+   is a count of rounds (4,194,304 at most per line), taken
+   before anything asks whether a port exists, and not a
+   wait for a transmit bit. By its builder's reading and an
+   older record of such a machine, the turn is held about 5
+   microseconds a line there against about 140 in the
+   guest, so the meeting is rarer by some thirty times; the
+   length of one full spin on his machine is not measured.
+   It needs the USB poll to be printing while another task
+   holds the turn; his built-in keyboard is on another
+   controller. It has its row.
+2. Our review of the cure: nothing found that would stop a
+   boot, no invalid early read, nothing added to the
+   context switch; four mediums. Decided by it: NOT in the
+   first boot's tree (new code in every print for a rare
+   bounded stall, with no boot of that tree recorded); into
+   the self-build tree with the cures.
+3. What DOES go into the first boot from the same hunt: five
+   one-line changes. A heap census that walks the free
+   holes some sixteen times under one hold with interrupts
+   off ran every 30 s on his image, on the composing core,
+   to make a line only a census build prints; and once at
+   4.6 s for the boot log's ring (175 ms in a guest). Each
+   now asks a counter. Read by me line by line; type-checks
+   on the stage follow.
+4. (177).3, .4: agreed, both. The munmap figure and how it
+   was counted go on the design's first page.
