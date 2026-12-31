@@ -1,0 +1,288 @@
+The lines of the Rust project's own files that name UnaOS. Written by mkpatch.sh; do not edit.
+Against: rustc 1.101.0-nightly (76456a688 2026-10-25)
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -350,4 +350,5 @@
+  "rustc-demangle",
+  "std_detect",
++ "unaos-abi",
+  "unwind",
+  "vex-sdk",
+@@ -387,4 +388,11 @@
+ ]
+ 
++[[package]]
++name = "unaos-abi"
++version = "0.1.0"
++dependencies = [
++ "rustc-std-workspace-core",
++]
++
+ [[package]]
+ name = "unwind"
+--- a/compiler-builtins/compiler-builtins/build.rs
++++ b/compiler-builtins/compiler-builtins/build.rs
+@@ -38,4 +38,5 @@
+         || cfg.target_triple.contains("uefi")
+         || cfg.target_triple.contains("xous")
++        || cfg.target_triple.contains("unaos")
+     {
+         println!("cargo:rustc-cfg=feature=\"mem\"");
+--- a/std/Cargo.toml
++++ b/std/Cargo.toml
+@@ -63,5 +63,5 @@
+ rand_xorshift = "0.4.0"
+ 
+-[target.'cfg(any(all(target_family = "wasm", not(any(unix, target_os = "wasi"))), target_os = "xous", target_os = "vexos", all(target_vendor = "fortanix", target_env = "sgx")))'.dependencies]
++[target.'cfg(any(all(target_family = "wasm", not(any(unix, target_os = "wasi"))), target_os = "xous", target_os = "vexos", target_os = "unaos", all(target_vendor = "fortanix", target_env = "sgx")))'.dependencies]
+ dlmalloc = { version = "0.2.10", features = ['rustc-dep-of-std'] }
+ 
+@@ -74,4 +74,7 @@
+ moto-rt = { version = "0.17", features = ['rustc-dep-of-std'], public = true }
+ 
++[target.'cfg(target_os = "unaos")'.dependencies]
++unaos-abi = { path = "../unaos-abi", features = ['rustc-dep-of-std'], public = true }
++
+ [target.'cfg(target_os = "hermit")'.dependencies]
+ hermit-abi = { version = "0.5.3", features = [
+--- a/std/build.rs
++++ b/std/build.rs
+@@ -59,4 +59,5 @@
+         || target_os == "cygwin"
+         || target_os == "vexos"
++        || target_os == "unaos"
+ 
+         // See src/bootstrap/src/core/build_steps/synthetic_targets.rs
+--- a/std/src/env.rs
++++ b/std/src/env.rs
+@@ -1160,4 +1160,5 @@
+     /// * `"tvos"`
+     /// * `"uefi"`
++    /// * `"unaos"`
+     /// * `"vexos"`
+     /// * `"visionos"`
+--- a/std/src/sys/alloc/mod.rs
++++ b/std/src/sys/alloc/mod.rs
+@@ -93,4 +93,8 @@
+         use uefi as imp;
+     }
++    target_os = "unaos" => {
++        mod unaos;
++        use unaos as imp;
++    }
+     target_os = "vexos" => {
+         mod vexos;
+--- a/std/src/sys/args/mod.rs
++++ b/std/src/sys/args/mod.rs
+@@ -8,4 +8,5 @@
+     target_os = "hermit",
+     target_os = "motor",
++    target_os = "unaos",
+     target_os = "uefi",
+     target_os = "wasi",
+@@ -41,4 +42,8 @@
+         pub use motor::*;
+     }
++    target_os = "unaos" => {
++        mod unaos;
++        pub use unaos::*;
++    }
+     target_os = "uefi" => {
+         mod uefi;
+--- a/std/src/sys/env/mod.rs
++++ b/std/src/sys/env/mod.rs
+@@ -7,4 +7,5 @@
+     target_os = "hermit",
+     target_os = "motor",
++    target_os = "unaos",
+     all(target_vendor = "fortanix", target_env = "sgx"),
+     target_os = "solid_asp3",
+@@ -40,4 +41,8 @@
+         pub use solid::*;
+     }
++    target_os = "unaos" => {
++        mod unaos;
++        pub use unaos::*;
++    }
+     target_os = "uefi" => {
+         mod uefi;
+--- a/std/src/sys/env_consts.rs
++++ b/std/src/sys/env_consts.rs
+@@ -335,4 +335,15 @@
+ }
+ 
++#[cfg(target_os = "unaos")]
++pub mod os {
++    pub const FAMILY: &str = "";
++    pub const OS: &str = "unaos";
++    pub const DLL_PREFIX: &str = "";
++    pub const DLL_SUFFIX: &str = "";
++    pub const DLL_EXTENSION: &str = "";
++    pub const EXE_SUFFIX: &str = ".ELF";
++    pub const EXE_EXTENSION: &str = "ELF";
++}
++
+ #[cfg(target_os = "vexos")]
+ pub mod os {
+--- a/std/src/sys/exit.rs
++++ b/std/src/sys/exit.rs
+@@ -133,4 +133,5 @@
+             libc::exit(code as crate::ffi::c_int)
+         },
++        target_os = "unaos" => crate::sys::pal::exit(code),
+         target_os = "vexos" => {
+             let _ = code;
+--- a/std/src/sys/fs/mod.rs
++++ b/std/src/sys/fs/mod.rs
+@@ -44,4 +44,8 @@
+         use uefi as imp;
+     }
++    target_os = "unaos" => {
++        mod unaos;
++        use unaos as imp;
++    }
+     target_os = "vexos" => {
+         mod vexos;
+--- a/std/src/sys/io/error/mod.rs
++++ b/std/src/sys/io/error/mod.rs
+@@ -28,4 +28,8 @@
+         pub use windows::*;
+     }
++    target_os = "unaos" => {
++        mod unaos;
++        pub use unaos::*;
++    }
+     target_os = "xous" => {
+         mod xous;
+--- a/std/src/sys/pal/mod.rs
++++ b/std/src/sys/pal/mod.rs
+@@ -29,4 +29,8 @@
+         pub use self::trusty::*;
+     }
++    target_os = "unaos" => {
++        mod unaos;
++        pub use self::unaos::*;
++    }
+     target_os = "vexos" => {
+         mod vexos;
+--- a/std/src/sys/path/unix.rs
++++ b/std/src/sys/path/unix.rs
+@@ -59,5 +59,11 @@
+ 
+ pub(crate) fn is_absolute(path: &Path) -> bool {
+-    if cfg!(any(unix, target_os = "hermit", target_os = "wasi", target_os = "motor")) {
++    if cfg!(any(
++        unix,
++        target_os = "hermit",
++        target_os = "wasi",
++        target_os = "motor",
++        target_os = "unaos",
++    )) {
+         path.has_root()
+     } else {
+--- a/std/src/sys/paths/mod.rs
++++ b/std/src/sys/paths/mod.rs
+@@ -39,4 +39,8 @@
+         use uefi as imp;
+     }
++    target_os = "unaos" => {
++        mod unaos;
++        use unaos as imp;
++    }
+     target_family = "unix" => {
+         mod unix;
+--- a/std/src/sys/pipe/mod.rs
++++ b/std/src/sys/pipe/mod.rs
+@@ -10,4 +10,9 @@
+         pub use windows::{Pipe, pipe};
+     }
++    target_os = "unaos" => {
++        mod unaos;
++        pub(crate) use unaos::Link;
++        pub use unaos::{Pipe, pipe};
++    }
+     target_os = "motor" => {
+         mod motor;
+--- a/std/src/sys/process/mod.rs
++++ b/std/src/sys/process/mod.rs
+@@ -12,4 +12,8 @@
+         use uefi as imp;
+     }
++    target_os = "unaos" => {
++        mod unaos;
++        use unaos as imp;
++    }
+     target_os = "motor" => {
+         mod motor;
+--- a/std/src/sys/random/mod.rs
++++ b/std/src/sys/random/mod.rs
+@@ -82,4 +82,8 @@
+         pub use uefi::fill_bytes;
+     }
++    target_os = "unaos" => {
++        mod unaos;
++        pub use unaos::fill_bytes;
++    }
+     target_os = "vxworks" => {
+         mod vxworks;
+--- a/std/src/sys/stdio/mod.rs
++++ b/std/src/sys/stdio/mod.rs
+@@ -34,4 +34,8 @@
+         pub use uefi::*;
+     }
++    target_os = "unaos" => {
++        mod unaos;
++        pub use unaos::*;
++    }
+     target_os = "vexos" => {
+         mod vexos;
+--- a/std/src/sys/thread/mod.rs
++++ b/std/src/sys/thread/mod.rs
+@@ -119,4 +119,14 @@
+         };
+     }
++    target_os = "unaos" => {
++        mod unaos;
++        pub use unaos::{sleep, yield_now};
++
++        #[expect(dead_code)]
++        mod unsupported;
++        pub use unsupported::{
++            DEFAULT_MIN_STACK_SIZE, Thread, available_parallelism, current_os_id, set_name,
++        };
++    }
+     target_os = "xous" => {
+         mod xous;
+--- a/std/src/sys/thread_local/mod.rs
++++ b/std/src/sys/thread_local/mod.rs
+@@ -41,4 +41,5 @@
+         target_os = "trusty",
+         target_os = "vexos",
++        target_os = "unaos",
+     ) => {
+         mod no_threads;
+@@ -116,4 +117,5 @@
+             target_os = "trusty",
+             target_os = "vexos",
++            target_os = "unaos",
+         ) => {
+             pub(crate) fn enable() {
+--- a/std/src/sys/time/mod.rs
++++ b/std/src/sys/time/mod.rs
+@@ -19,4 +19,8 @@
+         use unix as imp;
+     }
++    target_os = "unaos" => {
++        mod unaos;
++        use unaos as imp;
++    }
+     target_os = "vexos" => {
+         mod vexos;
+--- a/test/src/lib.rs
++++ b/test/src/lib.rs
+@@ -670,4 +670,5 @@
+                 && !cfg!(target_family = "wasm")
+                 && !cfg!(target_os = "zkvm")
++                && !cfg!(target_os = "unaos")
+                 && !cfg!(target_os = "uefi");
+             if supports_threads {

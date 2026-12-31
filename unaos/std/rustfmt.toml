@@ -1,0 +1,8 @@
+# The Rust project's own settings (rust-lang/rust, rustfmt.toml), so that these files read as theirs do. rust-src does
+# not carry that file: written from knowledge, to be checked against their tree.
+style_edition = "2024"
+use_small_heuristics = "Max"
+merge_derives = false
+group_imports = "StdExternalCrate"
+imports_granularity = "Module"
+use_field_init_shorthand = true
