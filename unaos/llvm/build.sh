@@ -26,7 +26,9 @@ libc="$here/../llvm-libc"
 mkdir -p "$2"
 out="$(cd "$2" && pwd)"
 [ -d "$out/src" ] || "$here/lay.sh" "$1" "$out/src"
-jobs="$(awk -v n="$(nproc)" '/^MemTotal/{m = int($2 / 1572864); print m < 1 ? 1 : m < n ? m : n}' /proc/meminfo)"
+jobs="${JOBS:-$(awk -v n="$(nproc)" '/^MemTotal/{m = int($2 / 1572864); print m < 1 ? 1 : m < n ? m : n}' /proc/meminfo)}"
+# The libraries are builds inside this one, which do not see its -j.
+export CMAKE_BUILD_PARALLEL_LEVEL="$jobs"
 
 lld=()
 command -v ld.lld > /dev/null && lld=(-DLLVM_USE_LINKER=lld)
@@ -36,8 +38,8 @@ cmake -G Ninja -S "$out/src/llvm" -B "$out/build" \
     -C "$out/src/clang/cmake/caches/UnaOS.cmake" \
     -DCMAKE_C_COMPILER="${CC:-cc}" -DCMAKE_CXX_COMPILER="${CXX:-c++}" "${lld[@]}" \
     -DLLVM_PARALLEL_LINK_JOBS="${LINKS:-2}" -DCMAKE_INSTALL_PREFIX="$out/install"
-ninja -C "$out/build" -j "${JOBS:-$jobs}"
-ninja -C "$out/build" -j "${JOBS:-$jobs}" install
+ninja -C "$out/build" -j "$jobs"
+ninja -C "$out/build" -j "$jobs" install
 
 for arch in x86_64 aarch64; do
     mkdir -p "$out/$arch"

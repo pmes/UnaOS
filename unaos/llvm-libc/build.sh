@@ -94,7 +94,7 @@ run cmake cmake "${common[@]}" "${absent[@]}" "${present[@]}" -S "$out/src/runti
     -DLIBCXX_ENABLE_SHARED=OFF -DLIBCXX_USE_COMPILER_RT=ON -DLIBCXX_CXX_ABI=libcxxabi \
     -DLIBCXX_ENABLE_STATIC_ABI_LIBRARY=ON -DLIBCXX_INCLUDE_BENCHMARKS=OFF -DLIBCXX_ENABLE_TIME_ZONE_DATABASE=OFF
 run ninja ninja -C "$out/build" -j "${JOBS:-2}" libc libm libc-startup
-run ninja ninja -C "$out/build" install-libc
+run ninja ninja -C "$out/build" -j "${JOBS:-2}" install-libc
 cp -r "$here/kernel-headers/." "$include/"
 
 # The builtins have a build of their own, as in every LLVM toolchain, and take nothing from a C library. The installed
