@@ -3901,9 +3901,10 @@ pub const ETIMEDOUT: i64 = -110;
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ThreadStart {
-    /// The first instruction, in the program's executable memory.
+    /// The first instruction, in the program's executable memory. Entered as if by a jump: no return address is on the
+    /// stack, and no register but the argument's and the thread pointer holds anything. So is a program's first thread.
     pub entry: u64,
-    /// The top of the thread's stack, 16-aligned.
+    /// The top of the thread's stack, 16-aligned: its stack pointer at `entry`, exactly.
     pub sp: u64,
     /// Given to `entry` in the first argument register.
     pub arg: u64,
@@ -3962,7 +3963,7 @@ pub const MAP_END_ARM: u64 = 512 << 30;
 pub const USER_STACK_MAIN: u64 = 8 << 20;
 
 // =================================================================================================
-// NATIVEFILE — HANDLES, FILES AND FOLDERS FOR NATIVE PROGRAMS (numbers 100..=119 are this block's).
+// NATIVEFILE — HANDLES, FILES AND FOLDERS FOR NATIVE PROGRAMS (numbers 100..=129 are this block's).
 //   handle   a small number of the program's own, the lowest that is free: a file, a folder, one end of a pipe, the console,
 //            or nothing at all (reads end at once, writes are taken and thrown away). All threads share them, and all are
 //            closed when the program ends, however it ends. A program starts with 0 its input, 1 its output, 2 its error
@@ -4035,6 +4036,49 @@ pub const SYS_FOLDER_SET: u64 = 116;
 /// `SYS_START_INFO(which, buf, len) -> length`: `START_*`, what the program was started with: the whole length, of which at most
 /// `len` bytes are written. It does not change while the program runs. -ENOENT: there is none.
 pub const SYS_START_INFO: u64 = 117;
+/// `SYS_FILE_LOCK(handle, op) -> 0`, `op` = `FILE_LOCK_*`: a lock on the whole of a file or folder, however the handle was opened. It
+/// stops other lockers, never a read or a write. The holder is the open object: duplicates of a handle, in whatever program, are one
+/// holder, and it is given back when the last of them is closed. It stays on its file when the name is renamed, removed or replaced.
+/// A TRY looks only at what is held: -EAGAIN at once. The others wait in order, a shared one behind an exclusive one that came first.
+/// Asked again by its holder: the same kind is 0, shared for exclusive is 0. Exclusive for shared: a TRY that fails keeps the shared
+/// one, a wait gives it back first. UNLOCK without a lock is 0. -EINVAL: another `op`, a pipe, the console.
+pub const SYS_FILE_LOCK: u64 = 118;
+/// `SYS_FILE_SET_TIMES(handle, times, len) -> STAT_HAS_* / -errno`: set the times of a file or folder that `times.flags`
+/// names, on any handle to it, if the caller may change it (-EACCES). The answer is which of them the volume kept. Rounded down:
+/// UnaFS to 1 s; a FAT to 2 s, and to the day for `accessed`. A later write or change of length sets `modified` as always, a close or
+/// a sync does not. After an error nothing is changed. -EINVAL: another flag or length, a nanosecond part that is a second or more, a
+/// time the volume has no form for (a FAT: before 1980, after 2107; UnaFS: 1970-01-01 00:00:00 itself), a pipe, the console. A file
+/// on a FAT that has lost its name keeps none: 0. -ENOTSUP: the volume cannot.
+pub const SYS_FILE_SET_TIMES: u64 = 119;
+/// `SYS_FILE_FLAGS(handle, mask, value) -> the FILE_FLAG_* it had`: those in `mask` become as in `value`; `mask` 0 only asks. They are
+/// the handle's own: every new handle starts with none, a duplicate and a child's too. -EINVAL: a flag in `mask` that there is not.
+pub const SYS_FILE_FLAGS: u64 = 120;
+
+pub const FILE_LOCK_SHARED: u64 = 1;
+pub const FILE_LOCK_EXCLUSIVE: u64 = 2;
+pub const FILE_LOCK_TRY_SHARED: u64 = 3;
+pub const FILE_LOCK_TRY_EXCLUSIVE: u64 = 4;
+pub const FILE_LOCK_UNLOCK: u64 = 5;
+
+
+/// A read or write that would wait answers -EAGAIN at once: a read gives what is there, a write takes what fits. It counts at the
+/// start of a call. Files and folders never wait in this sense, and [`SYS_FILE_LOCK`] does not look at it.
+pub const FILE_FLAG_NOWAIT: u64 = 1;
+
+/// For [`SYS_FILE_SET_TIMES`]: Unix seconds and nanoseconds, as in [`FileStat`].
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct FileTimes {
+    /// [`STAT_HAS_MTIME`], [`STAT_HAS_ACCESSED`]: which to set.
+    pub flags: u32,
+    pub reserved: u32,
+    pub modified: u64,
+    pub accessed: u64,
+    pub modified_ns: u32,
+    pub accessed_ns: u32,
+}
+pub const FILE_TIMES_LEN: usize = 32;
+const _: () = assert!(core::mem::size_of::<FileTimes>() == FILE_TIMES_LEN);
 /// Its environment: each `NAME=value` ended by a zero byte.
 pub const START_ENV: u64 = 0;
 /// The folder it was started in: its launcher's word, or its person's home.

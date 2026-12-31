@@ -304,18 +304,38 @@ pub fn read_obj(pin: &Pin, off: u64, len: usize) -> Result<Vec<u8>, VfsError> {
     }
 }
 
-/// `(is_dir, size, mtime)` of the pinned object.
-pub fn stat_obj(pin: &Pin) -> Result<(bool, u64, Option<u64>), VfsError> {
+/// `(is_dir, size, mtime, atime)` of the pinned object; `atime` 0: not kept, or a FAT's, which [`fat_times`] has.
+pub fn stat_times_obj(pin: &Pin) -> Result<(bool, u64, Option<u64>, u64), VfsError> {
     match &pin.key {
         #[cfg(any(target_arch = "aarch64", feature = "unafs"))]
         ObjKey::Native(id) => {
             gone_check(*id)?;
-            crate::fs::vfs::native_obj_stat(*id)
+            crate::fs::vfs::native_obj_times(*id)
         }
         #[cfg(not(any(target_arch = "aarch64", feature = "unafs")))]
         ObjKey::Native(_) => Err(VfsError::Unsupported),
-        ObjKey::Fat { .. } => fat_stat(pin),
-        ObjKey::Path(p) => crate::fs::bootdisk::live_table().stat(p).map(|s| (s.kind == crate::fs::vfs::NodeKind::Dir, s.size, s.mtime)),
+        ObjKey::Fat { .. } => fat_stat(pin).map(|(d, s, m)| (d, s, m, 0)),
+        ObjKey::Path(p) => crate::fs::bootdisk::live_table().stat(p).map(|s| (s.kind == crate::fs::vfs::NodeKind::Dir, s.size, s.mtime, 0)),
+    }
+}
+
+/// `(is_dir, size, mtime)` of the pinned object.
+pub fn stat_obj(pin: &Pin) -> Result<(bool, u64, Option<u64>), VfsError> {
+    stat_times_obj(pin).map(|(d, s, m, _)| (d, s, m))
+}
+
+/// NATIVEFILE: set the times that are given (Unix seconds), as the opener's principal. `false`: it has no entry to keep them.
+pub fn set_times_obj(pin: &Pin, modified: Option<u64>, accessed: Option<u64>) -> Result<bool, VfsError> {
+    match &pin.key {
+        #[cfg(any(target_arch = "aarch64", feature = "unafs"))]
+        ObjKey::Native(id) => {
+            let st = gone_check(*id)?;
+            let abs = crate::fs::vfs::native_volume_abs(&crate::fs::bootdisk::live_table(), &pin.path).ok();
+            crate::fs::vfs::native_obj_set_times(*id, modified, accessed, &pin.who, st != State::Orphan, abs.as_deref()).map(|()| true)
+        }
+        ObjKey::Fat { .. } if fat_now(pin)?.0 == State::Orphan => Ok(false),
+        ObjKey::Fat { .. } => fat_put(pin, FatPinOp::Times(modified, accessed)).map(|_| true),
+        _ => Err(VfsError::Unsupported),
     }
 }
 
@@ -514,7 +534,7 @@ fn fat_stat(pin: &Pin) -> Result<(bool, u64, Option<u64>), VfsError> {
 fn fat_put(pin: &Pin, op: FatPinOp<'_>) -> Result<FatPut, VfsError> {
     let ObjKey::Fat { serial, .. } = pin.key else { return Err(VfsError::Unsupported) };
     let (state, _, _, dir) = fat_now(pin)?;
-    if dir {
+    if dir && !matches!(op, FatPinOp::Times(..)) {
         return Err(VfsError::IsADirectory);
     }
     // The slot of this moment, asked under the volume lock.
@@ -554,8 +574,12 @@ fn fat_truncate(pin: &Pin, len: u64) -> Result<(), VfsError> {
         return Ok(());
     }
     let len: u32 = len.try_into().map_err(|_| VfsError::Backend("nospace"))?; // a FAT holds a length in 32 bits
+    let said = |step: &str, e: VfsError| {
+        serial_println!("[openobj] fat length {} -> {} step={} err={:?}", size, len, step, e);
+        e
+    };
     if len < size {
-        return fat_put(pin, FatPinOp::Cut(len)).map(|_| ());
+        return fat_put(pin, FatPinOp::Cut(len)).map(|_| ()).map_err(|e| said("cut", e));
     }
     // In pieces: the zeros of one step are in memory. A step that fails takes the others back.
     const STEP: u32 = 1 << 20;
@@ -566,26 +590,26 @@ fn fat_truncate(pin: &Pin, len: u64) -> Result<(), VfsError> {
             if to - size > STEP {
                 let _ = fat_put(pin, FatPinOp::Cut(size));
             }
-            return Err(e);
+            return Err(said("grow", e));
         }
     }
     Ok(())
 }
 
 /// NATIVEFILE: the times the pinned FAT entry carries, `(modified, created)` in Unix seconds (0 = none, or no entry any more).
-pub fn fat_times(pin: &Pin) -> Result<(u64, u64), VfsError> {
-    let ObjKey::Fat { source, .. } = pin.key else { return Ok((0, 0)) };
+pub fn fat_times(pin: &Pin) -> Result<(u64, u64, u64), VfsError> {
+    let ObjKey::Fat { source, .. } = pin.key else { return Ok((0, 0, 0)) };
     if fat_now(pin)?.0 == State::Orphan {
-        return Ok((0, 0));
+        return Ok((0, 0, 0));
     }
     let (lba, off) = fat_slot_now(pin)?;
     let raw = crate::fs::fat::mount_source(source).map_err(fat_io)?.entry_raw_at(lba, off).map_err(fat_io)?;
     let at = |t: usize, d: usize| {
-        let (t, d) = (u16::from_le_bytes([raw[t], raw[t + 1]]), u16::from_le_bytes([raw[d], raw[d + 1]]));
+        let (t, d) = (if t == 0 { 0 } else { u16::from_le_bytes([raw[t], raw[t + 1]]) }, u16::from_le_bytes([raw[d], raw[d + 1]]));
         let v = crate::fs::vfs::VfsTime { year: 1980 + (d >> 9), month: ((d >> 5) & 15) as u8, day: (d & 31) as u8, hour: (t >> 11) as u8, min: ((t >> 5) & 63) as u8, sec: ((t & 31) * 2) as u8 };
         if d == 0 { 0 } else { v.unix_secs() }
     };
-    Ok((at(22, 24), at(14, 16)))
+    Ok((at(22, 24), at(14, 16), at(0, 18))) // the last access is a day alone
 }
 
 /// `fat.rs` hook (top of `mark_dir_deleted`): a live pinned entry at this slot is gone (an `Unlinking` one is this

@@ -22,7 +22,7 @@ use crate::fs::diskflush::{self, Failed, Reached, Which};
 use crate::fs::openobj::{self, ObjKey, ObjRef, Pin};
 use crate::fs::pathauth::{self, hide_absent, Intent};
 use crate::fs::vfs::{DirEnt, Keep, MountTable, NodeKind, VfsError};
-use crate::fs::{diskwait, ns_bump};
+use crate::fs::{diskwait, filelock, ns_bump};
 use crate::handle::{self, Caller, Object, Turn, Using};
 
 /// One open file or folder.
@@ -37,6 +37,8 @@ pub struct OpenFile {
     moving: AtomicU64,
     /// The disk's count of lost writes at the open, or at the last sync ([`diskflush::run_since`]).
     lost: AtomicU32,
+    /// What it is to `SYS_FILE_LOCK`.
+    locker: filelock::Owner,
     /// A folder's names, last first, from the first [`list`](Self::list) on.
     names: crate::sync::Mutex<Option<Vec<DirEnt>>>,
 }
@@ -53,6 +55,7 @@ impl Object for OpenFile {
     }
     fn left(&self, task: u64) {
         Turn::left(&self.moving, task);
+        self.locker.left(&self.pin, task);
     }
     fn as_file(&self) -> Option<&OpenFile> {
         Some(self)
@@ -172,6 +175,12 @@ fn disk_of(pin: &Pin) -> Which {
     }
 }
 
+impl Drop for OpenFile {
+    fn drop(&mut self) {
+        self.locker.closed(&self.pin); // while the pin keeps the file's number its own
+    }
+}
+
 impl OpenFile {
     fn new(pin: Arc<Pin>, flags: u64) -> OpenFile {
         let on = |f: u64| flags & f != 0;
@@ -184,6 +193,7 @@ impl OpenFile {
             pos: AtomicU64::new(0),
             moving: AtomicU64::new(0),
             lost: AtomicU32::new(0),
+            locker: filelock::Owner::new(),
             names: crate::sync::Mutex::new(None),
         }
     }
@@ -293,6 +303,43 @@ impl OpenFile {
         ns_bump(diskwait::run(|| openobj::truncate_obj(&self.pin, len))).map_err(|e| errno(&e))
     }
 
+    /// `FILE_LOCK_*`.
+    pub fn lock(&self, op: u64) -> Result<(), i64> {
+        self.locker.ask(&self.pin, op)
+    }
+
+    /// The times that `t.flags` names, for whoever may change the object, however it was opened. Which of them the volume kept.
+    pub fn set_times(&self, t: &FileTimes) -> Result<u32, i64> {
+        let of = |flag: u32, s: u64, ns: u32| match t.flags & flag {
+            0 => Ok(None),
+            _ if ns >= 1_000_000_000 => Err(EINVAL),
+            _ => Ok(Some(s)),
+        };
+        let (m, a) = (of(STAT_HAS_MTIME, t.modified, t.modified_ns)?, of(STAT_HAS_ACCESSED, t.accessed, t.accessed_ns)?);
+        if t.flags & !(STAT_HAS_MTIME | STAT_HAS_ACCESSED) != 0 || t.reserved != 0 {
+            return Err(EINVAL);
+        }
+        if (m, a) == (None, None) {
+            return Ok(0);
+        }
+        if !self.write {
+            // Opened to read: the question a writer was asked at its open. An object without a name has no rule to ask.
+            let path = diskwait::run(|| openobj::current_path(&self.pin)).map_err(|e| if crate::fs::vfs::is_busy(&e) { EAGAIN } else { EACCES })?;
+            may(&crate::fs::bootdisk::live_table(), &path, &self.pin.who, Intent::Object)?;
+        }
+        let has_form = |s: u64| match self.pin.key {
+            ObjKey::Fat { .. } => crate::fs::vfs::fat_when(s).is_some(),
+            _ => s != 0, // UnaFS writes "not kept" so
+        };
+        if ![m, a].into_iter().flatten().all(has_form) {
+            return Err(EINVAL);
+        }
+        ns_bump(diskwait::run(|| openobj::set_times_obj(&self.pin, m, a))).map(|kept| if kept { t.flags } else { 0 }).map_err(|e| match e {
+            VfsError::Unsupported => ENOTSUP,
+            e => errno(&e),
+        })
+    }
+
     /// `FILE_SYNC_*`. A lost write is told once to every handle that was open then.
     pub fn sync(&self) -> Result<i64, i64> {
         let was = self.lost.load(Acquire);
@@ -379,11 +426,11 @@ impl OpenFile {
 }
 
 fn stat_pin(pin: &Pin) -> Result<FileStat, VfsError> {
-    let (dir, size, mut modified) = diskwait::run(|| openobj::stat_obj(pin))?;
+    let (dir, size, mut modified, mut accessed) = diskwait::run(|| openobj::stat_times_obj(pin))?;
     let mut created = 0;
     if matches!(pin.key, ObjKey::Fat { .. }) {
-        let (m, c) = diskwait::run(|| openobj::fat_times(pin))?;
-        (modified, created) = ((m != 0).then_some(m), c);
+        let (m, c, a) = diskwait::run(|| openobj::fat_times(pin))?;
+        (modified, created, accessed) = ((m != 0).then_some(m), c, a);
     }
     let mut flags = STAT_HAS_ID;
     if modified.is_some() {
@@ -391,6 +438,9 @@ fn stat_pin(pin: &Pin) -> Result<FileStat, VfsError> {
     }
     if created != 0 {
         flags |= STAT_HAS_CREATED;
+    }
+    if accessed != 0 {
+        flags |= STAT_HAS_ACCESSED;
     }
     Ok(FileStat {
         kind: if dir { FILE_KIND_FOLDER } else { FILE_KIND_FILE },
@@ -400,6 +450,7 @@ fn stat_pin(pin: &Pin) -> Result<FileStat, VfsError> {
         volume: pin.mk.vol ^ (pin.mk.inst as u64).rotate_left(32),
         modified: modified.unwrap_or(0),
         created,
+        accessed,
         ..FileStat::default()
     })
 }

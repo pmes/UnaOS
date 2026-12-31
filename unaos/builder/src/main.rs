@@ -1514,6 +1514,14 @@ fn main() {
     } else {
         println!("   FILES: target/FILES-X86.ELF absent — ESP has no FILES.ELF (run via ./arroyo esp-x86)");
     }
+    // `tests stdcheck`: Rust's std on this kernel, where the two programs were built (unaos/std/lay.sh).
+    for name in ["std-check.ELF", "std-child.ELF"] {
+        let elf = target_dir.join(name);
+        if elf.exists() {
+            std::fs::copy(&elf, esp_apps.join(name)).unwrap();
+            println!("   STD: copied {} into APPS/ on the ESP (tests stdcheck)", name);
+        }
+    }
     // MICSTAGE (B744): the `tests micring3` fixture program (arroyo's build_user_micring3_x86 -> target/MICRING3-X86.ELF).
     let micring3_elf = target_dir.join("MICRING3-X86.ELF");
     if micring3_elf.exists() {
@@ -1716,6 +1724,8 @@ fn main() {
         (target_dir.join("BIG-X86.ELF"), "BIG.ELF"),
         (target_dir.join("NATIVE-X86.ELF"), "NATIVE.ELF"), // NATIVETHREADS: `tests nativethreads`
         (target_dir.join("MEMORY-X86.ELF"), "MEMORY.ELF"), // NATIVEMEMORY: `tests nativememory`
+        (target_dir.join("std-check.ELF"), "std-check.ELF"), // `tests stdcheck`, where they were built (unaos/std/lay.sh)
+        (target_dir.join("std-child.ELF"), "std-child.ELF"),
         (target_dir.join("FILES-X86.ELF"), "FILES.ELF"), // NATIVEFILE: `tests nativefile` reads /apps/FILES.ELF there
         (target_dir.join("MICRING3-X86.ELF"), "MICRING3.ELF"), // MICSTAGE (B744): `tests micring3` reads /apps/MICRING3.ELF there
         (target_dir.join("WAITPID-X86.ELF"), "WAITPID.ELF"), // WAITPID: `tests waitpid` reads /apps/WAITPID.ELF there

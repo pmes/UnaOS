@@ -45,6 +45,8 @@ pub fn ensure() {
     if !DONE.swap(true, core::sync::atomic::Ordering::AcqRel) {
         crate::tests::register_root("nativefile", selftest);
         crate::tests::register_root("filesfat", fat_selftest);
+        crate::tests::register_root("filelock", lock_selftest);
+        crate::tests::register_root("stdcheck", std_selftest);
         #[cfg(feature = "witness")]
         crate::tests::register_root("fatover", crate::fs::fat::nameover::fixture::selftest);
     }
@@ -55,27 +57,38 @@ fn orphans(t: &MountTable) -> usize {
     t.read_dir(ORPHANS).map_or(0, |v| v.iter().filter(|e| e.name != "." && e.name != "..").count())
 }
 
-/// `files legs <dir>` to its end: its exit status, or why there is none.
+/// `/apps/FILES.ELF <mode> <dir>` to its end: its exit status, or why there is none.
 fn run_legs(bytes: &[u8], mode: &str, dir: &str) -> Result<u32, &'static str> {
-    let (pid, slot, _) = sc::spawn_user_image_bg_argv(bytes, &["files", mode, dir])?;
-    // What the spawn call will record; the program waits for it. More words than the argument page can hold.
+    // More words than the argument page can hold.
     let args = b"files\0".iter().copied().chain((0..WORDS).flat_map(|i| [b'w', b'a' + (i % 26) as u8, 0])).collect();
-    crate::startinfo::set(slot as usize, crate::startinfo::StartInfo {
+    run(bytes, &["files", mode, dir], crate::startinfo::StartInfo {
         env: b"A=1\0LONG=a\nb =\0\0".to_vec(),
         args,
         folder: Some("/".to_string()),
         program: Some(PATH.to_string()),
-    });
+    })
+}
+
+/// A program to its end, with `info` as the spawn call will record it.
+fn run(bytes: &[u8], argv: &[&str], info: crate::startinfo::StartInfo) -> Result<u32, &'static str> {
+    let (pid, slot, _) = sc::spawn_user_image_bg_argv(bytes, argv)?;
+    crate::startinfo::set(slot as usize, info);
     wait(RUN_MS, || !matches!(sc::bg_poll(pid, false), BgPoll::Running));
     match sc::bg_poll(pid, true) {
         BgPoll::Exited(s) => Ok(s as u32),
         BgPoll::Running => {
-            serial_println!("[files] legs still running after {} ms: {}", RUN_MS, sc::bg_kill(pid, slot));
+            serial_println!("[files] {} still running after {} ms: {}", argv[0], RUN_MS, sc::bg_kill(pid, slot));
             Err("the program did not end")
         }
         BgPoll::Faulted => Err("the program faulted"),
         _ => Err("the program is gone without a status"),
     }
+}
+
+/// The whole file, if it is there.
+fn file(mt: &MountTable, p: &str) -> Option<alloc::vec::Vec<u8>> {
+    let st = mt.stat(p).ok()?;
+    mt.read(p, 0, st.size as usize).ok().filter(|b| !b.is_empty() && b.len() as u64 == st.size)
 }
 
 /// `files hold <dir>` until its file has no name, then killed: the file goes with it.
@@ -104,6 +117,26 @@ fn home() -> Option<(String, String)> {
     Some((who, home))
 }
 
+/// The legs on a disk that is busy again and again. `None`: the disk was never refused, or nothing here can make it busy.
+#[cfg(any(target_arch = "aarch64", feature = "unafs"))]
+fn busy_leg(mt: &MountTable, home: &str, who: &str, bytes: &[u8], base: usize, r: &Result<u32, &'static str>) -> Option<bool> {
+    let mut fx = crate::fs::fixture::Fx::open_as(mt, home, "FILESBSY", who).ok()?;
+    let flaky = crate::fs::unafs::writeheal::flaky::Flaky::start();
+    let t0 = crate::arch::ms();
+    let b = run_legs(bytes, "legs", fx.dir());
+    let (n, ms) = (flaky.refused(), crate::arch::ms() - t0);
+    drop(flaky);
+    fx.own_tree(mt);
+    fx.close(mt);
+    serial_println!("[files] leg=busy refused={} ms={} status={:x?}", n, ms, b);
+    (n > 0 && wait(STEP_MS, || orphans(mt) == base)).then(|| b == *r)
+}
+/// This build has no native volume, and it is that volume's reads that the leg makes fail.
+#[cfg(not(any(target_arch = "aarch64", feature = "unafs")))]
+fn busy_leg(_: &MountTable, _: &str, _: &str, _: &[u8], _: usize, _: &Result<u32, &'static str>) -> Option<bool> {
+    None
+}
+
 fn selftest() {
     let not_run = |why: &str| serial_println!(":: NATIVEFILE: -> NOT RUN reason={} ::", why);
     let mt = crate::shell::vfs_mount_table();
@@ -120,6 +153,8 @@ fn selftest() {
     let base = orphans(&mt);
     let r = run_legs(&bytes, "legs", fx.dir());
     let left = wait(STEP_MS, || orphans(&mt) == base);
+    // The same on a disk that is busy again and again: the program sees the same answers, later.
+    let busy = r.is_ok().then(|| busy_leg(&mt, &home, &who, &bytes, base, &r)).flatten();
     let kill = r.is_ok().then(|| kill_holding(&mt, &bytes, fx.dir(), base)).flatten();
     let after = orphans(&mt);
     fx.own_tree(&mt);
@@ -131,7 +166,7 @@ fn selftest() {
 
     let (ran, passed) = (status >> RAN_SHIFT, status & ((1 << RAN_SHIFT) - 1));
     let program = LEGS.iter().enumerate().map(|(i, n)| (*n, (ran >> i & 1 == 1).then_some(passed >> i & 1 == 1)));
-    let (mut line, bad, missing) = verdict(program.chain([("left", Some(left)), ("kill", kill)]));
+    let (mut line, bad, missing) = verdict(program.chain([("left", Some(left)), ("busy", busy), ("kill", kill)]));
     line.push_str(&alloc::format!("orphans={}/{} ", base, after));
     match (bad, missing) {
         (true, _) => serial_println!(":: NATIVEFILE: {}-> FAIL ::", line),
@@ -191,5 +226,105 @@ fn fat_selftest() {
         (true, _) => serial_println!(":: FILESFAT: {}-> FAIL ::", line),
         (false, Some(leg)) => serial_println!(":: FILESFAT: {}-> NOT RUN reason=leg {} did not run ::", line, leg),
         (false, None) => serial_println!(":: FILESFAT: {}-> PASS ::", line),
+    }
+}
+
+/// The program's legs of `files more`.
+const MORE: [&str; 3] = ["lock", "times", "flags"];
+
+/// `tests filelock`: `files more` in the person's home and, where there is one, on the removable FAT disk; and what a kill leaves of a
+/// lock: a holder's goes to who waits, a waiter leaves no place in the line.
+fn lock_selftest() {
+    use crate::fs::filelock::count;
+    let not_run = |why: &str| serial_println!(":: FILELOCK: -> NOT RUN reason={} ::", why);
+    let mt = crate::shell::vfs_mount_table();
+    let Some((who, home)) = home() else { return not_run("nobody is logged in, and a program that is nobody's may write nowhere") };
+    let Some(bytes) = file(&mt, PATH) else { return not_run("/apps/FILES.ELF could not be read") };
+    let fat = crate::fs::removable::mounted_names().into_iter().find(|n| crate::fs::removable::source_named(n).is_some_and(|s| crate::fs::fat::mount_source(s).is_ok()));
+    let Some(fat) = fat.map(|n| alloc::format!("/volumes/{}", n)) else { return not_run("no removable FAT disk") };
+    let base = count();
+    let (mut line, mut bad) = (String::new(), false);
+    for (vol, at) in [("unafs", &home), ("fat", &fat)] {
+        let mut fx = match crate::fs::fixture::Fx::open_as(&mt, at, "FILELOCK", &who) {
+            Ok(fx) => fx,
+            Err(why) => return not_run(&why),
+        };
+        let r = run_legs(&bytes, if vol == "fat" { "fatmore" } else { "more" }, fx.dir());
+        let killed = (vol == "unafs").then(|| lock_kills(&mt, &bytes, fx.dir(), base));
+        fx.own_tree(&mt);
+        fx.close(&mt);
+        let status = match r {
+            Ok(s) => s,
+            Err(why) => return not_run(why),
+        };
+        let (ran, passed) = (status >> RAN_SHIFT, status);
+        let legs = MORE.iter().enumerate().map(|(i, n)| (*n, (ran >> i & 1 == 1).then_some(passed >> i & 1 == 1)));
+        let (words, b, missing) = verdict(legs.chain(killed.into_iter().flatten()));
+        if let (false, Some(leg)) = (b, missing) {
+            serial_println!("[files] {}: {}", vol, words);
+            return not_run(leg);
+        }
+        bad |= b;
+        line.push_str(&alloc::format!("{}: {}", vol, words));
+    }
+    let left = wait(STEP_MS, || count() == base);
+    bad |= !left;
+    line.push_str(&alloc::format!("left={} locks={:?}/{:?} ", if left { "ok" } else { "FAIL" }, base, count()));
+    serial_println!(":: FILELOCK: {}-> {} ::", line, if bad { "FAIL" } else { "PASS" });
+}
+
+/// One program holds the lock, two wait; a waiter is killed, then the holder. The other waiter writes its byte, and nothing is left.
+fn lock_kills(mt: &MountTable, bytes: &[u8], dir: &str, base: (usize, usize)) -> [(&'static str, Option<bool>); 2] {
+    use crate::fs::filelock::count;
+    let none = [("kill-waiter", None), ("kill-holder", None)];
+    let p = alloc::format!("{}/killed", dir);
+    let who = home().map(|h| h.0).unwrap_or_default();
+    if mt.create(&p, crate::fs::vfs::NodeKind::File, &who).is_err() {
+        return none;
+    }
+    let start = |mode: &str| sc::spawn_user_image_bg_argv(bytes, &["files", mode, &p]).ok();
+    let there = |b: &[u8]| file(mt, &p).as_deref() == Some(b);
+    let Some(holder) = start("keep") else { return none };
+    let held = wait(STEP_MS, || there(b"k"));
+    let first = start("wait");
+    let one = wait(STEP_MS, || count() == (base.0 + 1, base.1 + 1));
+    let second = start("wait");
+    let two = wait(STEP_MS, || count() == (base.0 + 1, base.1 + 2));
+    let end = |p: Option<(u64, u64, u64)>| p.map(|(pid, slot, _)| (sc::bg_kill(pid, slot), sc::bg_poll(pid, true)));
+    let ready = held && one && two;
+    end(first.map(|(a, b, c)| (a as u64, b as u64, c as u64)));
+    let waiter = wait(STEP_MS, || count() == (base.0 + 1, base.1 + 1)) && there(b"k");
+    end(Some((holder.0 as u64, holder.1 as u64, holder.2 as u64)));
+    let goes = wait(STEP_MS, || there(b"kx")) && wait(STEP_MS, || count() == base);
+    if !goes {
+        end(second.map(|(a, b, c)| (a as u64, b as u64, c as u64)));
+    } else if let Some((pid, ..)) = second {
+        wait(STEP_MS, || !matches!(sc::bg_poll(pid, false), BgPoll::Running));
+        let _ = sc::bg_poll(pid, true);
+    }
+    serial_println!("[files] leg=lock-kills held={} waiting={}/{} waiter={} holder={}", held as u8, one as u8, two as u8, waiter as u8, goes as u8);
+    [("kill-waiter", ready.then_some(waiter)), ("kill-holder", ready.then_some(goes))]
+}
+
+/// What this kernel has, for `std-check` (its own words: unaos/crates/user-std-check).
+const STD_CALLS: &str = "82,91,92,94,100,106,107,109,110,111,113,114,115,117,118,119,120";
+
+/// `tests stdcheck`: Rust's own std on this kernel. The program says itself whether the kernel lacks exactly what it was told.
+fn std_selftest() {
+    const CHECK: &str = "/apps/std-check.ELF";
+    const CHILD: &str = "/apps/std-child.ELF";
+    let not_run = |why: &str| serial_println!(":: STDCHECK: -> NOT RUN reason={} ::", why);
+    let mt = crate::shell::vfs_mount_table();
+    let Some((_, home)) = home() else { return not_run("nobody is logged in, and a program that is nobody's may write nowhere") };
+    let Some(bytes) = file(&mt, CHECK) else { return not_run("no /apps/std-check.ELF on this volume: it is built with unaos/std") };
+    if file(&mt, CHILD).is_none() {
+        return not_run("no /apps/std-child.ELF on this volume");
+    }
+    let argv = [CHECK, CHILD, STD_CALLS];
+    let args = argv.iter().flat_map(|w| w.bytes().chain([0])).collect();
+    let info = crate::startinfo::StartInfo { env: b"HOME=/\0".to_vec(), args, folder: Some(home), program: Some(CHECK.to_string()) };
+    match run(&bytes, &argv, info) {
+        Ok(status) => serial_println!(":: STDCHECK: calls={} exit={} -> {} ::", STD_CALLS, status, if status == 0 { "PASS" } else { "FAIL" }),
+        Err(why) => not_run(why),
     }
 }

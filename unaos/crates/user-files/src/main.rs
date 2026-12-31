@@ -7,6 +7,9 @@
 //
 //   legs <folder>     every leg below, in that empty folder; one line for each that is not good; exit(ran << 15 | passed)
 //   append <file>     write RECORDS records of its own to the end of the file, then end
+//   more <folder>     as `legs`, for locks, times and handle flags; fatmore the same on a FAT
+//   keep <file>       lock the file alone, write "k" to its end, and wait for a key: the kernel test kills it there
+//   wait <file>       lock the file alone, waiting for it, and write "x" to its end; waits: the same shared, with "s"
 //   hold <folder>     open a file, remove it, say so, and wait for a key: the kernel test kills it there
 use una_abi::*;
 
@@ -473,6 +476,123 @@ fn leg_console(l: &mut Leg) {
     l.is(b"cut", write(1, b"[files] cut \xC3", FILE_AT_POS), 13).is(b"rest", write(1, b"\xA9 \xFF\n", FILE_AT_POS), 4);
 }
 
+fn lock(h: i64, op: u64) -> i64 {
+    sys(SYS_FILE_LOCK, h as u64, op, 0, 0)
+}
+
+/// Start this program again as `files <mode> <file of the current folder>`.
+fn again(mode: &[u8], file: &[u8]) -> i64 {
+    const ME: &[u8] = b"/apps/FILES.ELF";
+    let mut p = [0u8; 200];
+    let n = sys(SYS_FOLDER_GET, p.as_mut_ptr() as u64, 190, 0, 0).clamp(0, 190) as usize;
+    p[n] = b'/';
+    p[n + 1..n + 1 + file.len()].copy_from_slice(file);
+    let w = |s: &[u8]| SpawnArg { ptr: s.as_ptr() as u64, len: s.len() as u64 };
+    let v = [w(ME), w(mode), w(&p[..n + 1 + file.len()])];
+    sys(SYS_SPAWN_PATH, ME.as_ptr() as u64, ME.len() as u64, v.as_ptr() as u64, 3)
+}
+
+/// `n` bytes in the file, within `ms`?
+fn grows_to(h: i64, n: u64, ms: u64) -> bool {
+    for _ in 0..ms / 20 {
+        if stat(h).1.size >= n {
+            break;
+        }
+        sys(SYS_SLEEP_MS, 20, 0, 0, 0);
+    }
+    stat(h).1.size >= n
+}
+
+fn leg_lock(l: &mut Leg) {
+    use una_abi::{FILE_LOCK_EXCLUSIVE as X, FILE_LOCK_SHARED as S, FILE_LOCK_TRY_EXCLUSIVE as TX, FILE_LOCK_TRY_SHARED as TS, FILE_LOCK_UNLOCK as U};
+    l.yes(b"make", make(b"lk", b""));
+    let (a, b) = (open(b"lk", RW), open(b"lk", FILE_O_READ));
+    let d = dup(a, FILE_DUP_ANY);
+    l.is(b"alone", lock(a, X), 0).is(b"other", lock(b, TS), EAGAIN).is(b"other-x", lock(b, TX), EAGAIN).is(b"dup", lock(d, X), 0);
+    l.is(b"write-goes", write(open(b"lk", RW), b"", 0), 0).is(b"eased", lock(a, S), 0).is(b"both", lock(b, TS), 0);
+    l.is(b"upgrade", lock(a, TX), EAGAIN).is(b"kept", lock(b, TX), EAGAIN).is(b"unlock", lock(b, U), 0).is(b"again", lock(b, U), 0);
+    l.is(b"upgrade-2", lock(a, TX), 0).is(b"close", close(a), 0).is(b"dup-keeps", lock(b, TS), EAGAIN);
+    l.is(b"move", rename(b"lk", b"lk2"), 0).yes(b"new-of-name", make(b"lk", b""));
+    let (n, o) = (open(b"lk", FILE_O_READ), open(b"lk2", FILE_O_READ));
+    l.is(b"new-free", lock(n, TX), 0).is(b"moved-held", lock(o, TX), EAGAIN).is(b"close-last", close(d), 0).is(b"free", lock(o, X), 0);
+    l.is(b"op-0", lock(o, 0), EINVAL).is(b"op-6", lock(o, 6), EINVAL).is(b"console", lock(1, TS), EINVAL).is(b"none", lock(900, TS), EBADF);
+    let f = open(b".", FILE_O_READ);
+    l.is(b"folder", lock(f, X), 0);
+    for h in [b, n, o, f] {
+        close(h);
+    }
+    // Two others wait while this one holds it shared: first one that wants it alone, then a shared one, which may not pass it.
+    let a = open(b"lk", RW);
+    l.is(b"hold", lock(a, S), 0).yes(b"child-x", again(b"wait", b"lk") > 0);
+    sys(SYS_SLEEP_MS, 700, 0, 0, 0);
+    l.yes(b"child-s", again(b"waits", b"lk") > 0);
+    sys(SYS_SLEEP_MS, 700, 0, 0, 0);
+    l.is(b"both-wait", stat(a).1.size as i64, 0).is(b"let-go", lock(a, U), 0);
+    l.yes(b"both-went", grows_to(a, 2, 20_000)).yes(b"in-order", holds(b"lk", b"xs"));
+    close(a);
+}
+
+fn leg_times(l: &mut Leg) {
+    const T: u64 = 1_600_000_000; // even, for a FAT
+    const DAY: u64 = 86_400;
+    let set = |h: i64, t: &FileTimes, len: usize| sys(SYS_FILE_SET_TIMES, h as u64, t as *const FileTimes as u64, len as u64, 0);
+    let both = STAT_HAS_MTIME | STAT_HAS_ACCESSED;
+    let t = FileTimes { flags: both, modified: T, accessed: T, ..FileTimes::default() };
+    l.yes(b"make", make(b"tm", b"abc"));
+    let r = open(b"tm", FILE_O_READ);
+    l.is(b"set", set(r, &t, FILE_TIMES_LEN), both as i64);
+    let s = stat(r).1;
+    l.is(b"modified", s.modified as i64, T as i64).yes(b"accessed", s.flags & both == both && s.accessed / DAY == T / DAY);
+    l.is(b"one", set(r, &FileTimes { flags: STAT_HAS_MTIME, modified: T + 3 * DAY + 1, modified_ns: 999_999_999, ..t }, FILE_TIMES_LEN), STAT_HAS_MTIME as i64);
+    l.is(b"down", ((T + 3 * DAY + 1 - stat(r).1.modified) < 2) as i64, 1).is(b"other-kept", (stat(r).1.accessed / DAY) as i64, (T / DAY) as i64);
+    let was = stat(r).1;
+    l.is(b"nothing", set(r, &FileTimes { flags: 0, ..t }, FILE_TIMES_LEN), 0).is(b"flag", set(r, &FileTimes { flags: STAT_HAS_CREATED, ..t }, FILE_TIMES_LEN), EINVAL);
+    l.is(b"ns", set(r, &FileTimes { accessed_ns: 1_000_000_000, ..t }, FILE_TIMES_LEN), EINVAL).is(b"length", set(r, &t, 31), EINVAL);
+    l.is(b"console", set(1, &t, FILE_TIMES_LEN), EINVAL).is(b"pointer", sys(SYS_FILE_SET_TIMES, r as u64, 8, 32, 0), EFAULT);
+    l.yes(b"unchanged", stat(r).1 == was);
+    // Neither a sync nor the close of a writer changes it back.
+    let w = open(b"tm", RW);
+    l.is(b"writer", set(w, &t, FILE_TIMES_LEN), both as i64);
+    l.yes(b"sync", sys(SYS_FILE_SYNC, w as u64, 0, 0, 0) >= 0).is(b"close", close(w), 0).is(b"holds", path_stat(b"tm").1.modified as i64, T as i64);
+    l.is(b"folder", path1(SYS_FOLDER_MAKE, b"tmd"), 0);
+    let f = open(b"tmd", FILE_O_READ);
+    l.is(b"folder-set", set(f, &t, FILE_TIMES_LEN), both as i64).is(b"folder-is", path_stat(b"tmd").1.modified as i64, T as i64);
+    // No program's: the machine's own settings, which the kernel alone writes.
+    let p = open(b"/settings", FILE_O_READ);
+    l.yes(b"settings", p >= 0).is(b"not-mine", set(p, &t, FILE_TIMES_LEN), EACCES);
+    for h in [r, f, p] {
+        close(h);
+    }
+}
+
+fn leg_flags(l: &mut Leg) {
+    let flags = |h: i64, mask: u64, value: u64| sys(SYS_FILE_FLAGS, h as u64, mask, value, 0);
+    let on = FILE_FLAG_NOWAIT;
+    let c = dup(0, FILE_DUP_ANY);
+    l.is(b"none", flags(c, 0, 0), 0).is(b"set", flags(c, on, on), 0).is(b"ask", flags(c, 0, on), 1).is(b"unknown", flags(c, 2, 2), EINVAL);
+    l.is(b"empty", read(c, &mut [0; 8], FILE_AT_POS), EAGAIN).is(b"nothing", read(c, &mut [], FILE_AT_POS), 0);
+    let d = dup(c, FILE_DUP_ANY);
+    l.is(b"dup", flags(d, 0, 0), 0).is(b"onto", dup(d, c as u64), c).is(b"onto-waits", flags(c, 0, 0), 0);
+    l.is(b"set-2", flags(c, on, on), 0).is(b"clear", flags(c, on, 0), 1).is(b"cleared", flags(c, 0, 0), 0);
+    l.is(b"not-open", flags(900, 0, 0), EBADF).yes(b"file", make(b"fl", b"abc"));
+    let f = open(b"fl", FILE_O_READ);
+    l.is(b"file-set", flags(f, on, on), 0).yes(b"file-reads", holds_h(f, b"abc"));
+    for h in [c, d, f] {
+        close(h);
+    }
+}
+
+const MORE: [(&[u8], fn(&mut Leg)); 3] = [(b"lock", leg_lock), (b"times", leg_times), (b"flags", leg_flags)];
+
+/// Lock `p` as `op` says and write `b` to its end; the handle, or an errno.
+fn locked(p: &[u8], op: u64, b: &[u8]) -> i64 {
+    let h = open(p, FILE_O_WRITE | FILE_O_APPEND);
+    if h < 0 || lock(h, op) != 0 || write(h, b, FILE_AT_POS) != 1 {
+        return EIO;
+    }
+    h
+}
+
 const LEGS: [(&[u8], fn(&mut Leg)); 15] = [
     (b"start", leg_start),
     (b"folder", leg_folder),
@@ -519,6 +639,26 @@ extern "C" fn main_entry() -> ! {
             }
             exit(bits)
         }
+        b"more" | b"fatmore" => {
+            if path1(SYS_FOLDER_SET, arg(2)) != 0 {
+                exit(COULD_NOT);
+            }
+            let mut bits = 0u64;
+            for (i, (name, f)) in MORE.iter().enumerate() {
+                let mut l = Leg { name, ok: true };
+                f(&mut l);
+                bits |= (1 << 15 | l.ok as u64) << i;
+            }
+            exit(bits)
+        }
+        b"keep" => {
+            if locked(arg(2), FILE_LOCK_EXCLUSIVE, b"k") >= 0 {
+                read(0, &mut [0; 8], FILE_AT_POS);
+            }
+            exit(COULD_NOT)
+        }
+        b"wait" => exit((locked(arg(2), FILE_LOCK_EXCLUSIVE, b"x") >= 0) as u64),
+        b"waits" => exit((locked(arg(2), FILE_LOCK_SHARED, b"s") >= 0) as u64),
         b"append" => exit((records(arg(2), b'C') == REC as i64) as u64),
         b"hold" => {
             path1(SYS_FOLDER_SET, arg(2));

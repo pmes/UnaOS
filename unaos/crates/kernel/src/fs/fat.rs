@@ -4161,7 +4161,9 @@ impl FatFs {
                 self.rd_sector(self.fat_start + f * self.fat_sz as u64 + sec, &mut b)?;
                 was.push(b);
             }
-            for f in 0..was.len() {
+            // Copy 0 last: it is the one that says which clusters are free. Until it is written nobody takes them, so a disk that is
+            // busy half way is asked again from the start (`with_fat_lock_src`), and that writes the same.
+            for f in (0..was.len()).rev() {
                 let mut b = was[f];
                 for &c in list {
                     let w = (at(c) % SECTOR_SIZE as u64) as usize;
@@ -4173,11 +4175,14 @@ impl FatFs {
                     }
                 }
                 if let Err(e) = self.wr_sector(self.fat_start + f as u64 * self.fat_sz as u64 + sec, &b) {
-                    if f == 0 && e == FatError::Busy {
-                        return Err(e); // nothing written: a retry
+                    if e == FatError::Busy {
+                        if f + 1 < was.len() {
+                            serial_println!("[fat] free: the disk was busy at copy={} of the FAT with {} written: sector={} asked again", f, was.len() - 1 - f, sec);
+                        }
+                        return Err(e);
                     }
                     let mut back = true;
-                    for (g, old) in was[..=f].iter().enumerate() {
+                    for (g, old) in was.iter().enumerate().skip(f) {
                         back &= self.wr_sector(self.fat_start + g as u64 * self.fat_sz as u64 + sec, old).is_ok();
                     }
                     return Err(if back { e } else { FatError::Io });
@@ -8221,5 +8226,26 @@ impl FatFs {
             self.free_chain(chain[keep])?;
         }
         Ok(())
+    }
+}
+
+impl FatFs {
+    /// NATIVEFILE: the last change `(time, date)` and the day of the last access of the live file at this slot, whose chain is `first`.
+    pub fn times_located(&self, lba: u64, off: usize, first: u32, modified: Option<(u16, u16)>, accessed: Option<u16>) -> Result<(), FatError> {
+        with_dir_lock_src(self.source, "times_located", || {
+            let mut b = [0u8; SECTOR_SIZE];
+            self.rd_sector(lba, &mut b)?;
+            if !replace::slot_entry_is(&b, off, None, Some(first)) {
+                return Err(FatError::Stale);
+            }
+            if let Some(day) = accessed {
+                b[off + 18..off + 20].copy_from_slice(&day.to_le_bytes());
+            }
+            if let Some((time, date)) = modified {
+                b[off + 22..off + 24].copy_from_slice(&time.to_le_bytes());
+                b[off + 24..off + 26].copy_from_slice(&date.to_le_bytes());
+            }
+            self.wr_sector(lba, &b)
+        })
     }
 }

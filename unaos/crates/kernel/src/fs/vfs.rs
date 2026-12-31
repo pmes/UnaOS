@@ -2191,7 +2191,8 @@ impl VfsBackend for NativeBackend {
         crate::fs::unafs::with_unafs_read(|fs| {
             tx.start(); let id = fs.resolve_path(&path); tx.resolved(fs.root_generation()); let id = id.map_err(native_miss)?;
             let entries = fs.ls(id).map_err(native_ls_miss)?;
-            Ok(entries
+            let mut busy = false; // the record of an entry could not be read because the disk was busy: this listing is no answer
+            let list: Vec<DirEnt> = entries
                 .into_iter()
                 .filter(|e| {
                     // `.`/`..` are not names in this namespace (see `DirEnt`); `System` objects are
@@ -2199,7 +2200,7 @@ impl VfsBackend for NativeBackend {
                     // arc deleted — the filter moves here rather than disappearing.
                     e.name != "." && e.name != ".." && e.kind != ::unafs::FileKind::System
                 })
-                .map(|e| { let ino = fs.read_inode(e.inode_id).map_err(|_| serial_println!("[vfs] list {}: the record of {} could not be read; its size shows as 0", path, e.name)).ok(); DirEnt {
+                .map(|e| { let ino = if busy { None } else { fs.read_inode(e.inode_id).map_err(|_| if crate::fs::unafs::runs_again(fs) { busy = true } else { serial_println!("[vfs] list {}: the record of {} could not be read; its size shows as 0", path, e.name) }).ok() }; DirEnt {
                     name: e.name,
                     kind: native_kind(e.kind),
                     // unafs holds size on the inode, not the directory entry, so the listing costs
@@ -2210,7 +2211,8 @@ impl VfsBackend for NativeBackend {
                     // 0 = unknown (pre-v6 volume, unanchored clock) renders `None`, never fabricated.
                     mtime: ino.as_ref().and_then(|i| crate::fs::unafstime::vfs_time(i.mtime)),
                 } })
-                .collect())
+                .collect();
+            if busy { Err(VfsError::Backend("busy")) } else { Ok(list) }
         })
         .map_err(unafs_err).and_then(|r| { tx.report("list", &path); r }) // VFSTXCOST (B522): `[vfs] tx` over 20 ms, after the hold
     }
@@ -5914,10 +5916,24 @@ pub fn native_obj_read(id: u64, off: u64, len: usize) -> Result<Vec<u8>, VfsErro
 
 /// `(is_dir, size, mtime)` of the bound native object `id`.
 #[cfg(any(target_arch = "aarch64", feature = "unafs"))]
-pub fn native_obj_stat(id: u64) -> Result<(bool, u64, Option<u64>), VfsError> {
+pub fn native_obj_times(id: u64) -> Result<(bool, u64, Option<u64>, u64), VfsError> {
     crate::fs::unafs::with_unafs_read(|fs| {
         let ino = fs.read_inode(id).map_err(obj_gone)?;
-        Ok((matches!(native_kind(ino.kind), NodeKind::Dir), ino.size, if ino.mtime == 0 { None } else { Some(ino.mtime) }))
+        Ok((matches!(native_kind(ino.kind), NodeKind::Dir), ino.size, if ino.mtime == 0 { None } else { Some(ino.mtime) }, ino.atime))
+    })
+    .map_err(unafs_err)?
+}
+
+/// NATIVEFILE: set the times that are given of the bound native object, as [`native_obj_write`] writes to it.
+#[cfg(any(target_arch = "aarch64", feature = "unafs"))]
+pub fn native_obj_set_times(id: u64, modified: Option<u64>, accessed: Option<u64>, principal: &str, named: bool, abs: Option<&str>) -> Result<(), VfsError> {
+    crate::fs::unafs::with_unafs_write(|fs| {
+        if named {
+            let p = abs.filter(|a| fs.resolve_path(a).ok() == Some(id));
+            native_write_or_say(fs, id, principal, pathauth_core::Want::Modify, p)?;
+        }
+        let ino = fs.read_inode(id).map_err(obj_gone)?;
+        fs.set_times(id, ino.ctime, modified.unwrap_or(ino.mtime), accessed.unwrap_or(ino.atime)).map_err(truncate_err)
     })
     .map_err(unafs_err)?
 }
@@ -6005,18 +6021,21 @@ fn native_orphans_dir(fs: &mut crate::fs::unafs::KernelUnaFS) -> Result<u64, ::u
 /// PATHAUTH3 R2.5 (SR10269) step 3 of a native unlink of a PINNED file, in the caller's one `with_unafs_write` hold (no
 /// new pin can bind meanwhile: binding takes the same hold): move it to `/var/orphans/<id 16 hex>`, make it the
 /// kernel's (owner row `kernel`, every grant gone), then mark it `Orphan` — or free it now if its last pin went.
-/// Failure → `Live` again and `Backend("busy")` (`[openobj] unlink busy id= reason=`).
+/// Failure → `Live` again: `Backend("busy")` when the disk was busy (the call runs again), else what failed, said once per call.
 #[cfg(any(target_arch = "aarch64", feature = "unafs"))]
 fn native_unlink_pinned(fs: &mut crate::fs::unafs::KernelUnaFS, id: u64, parent_id: u64, leaf: &str) -> Result<(), VfsError> {
     use crate::fs::openobj;
-    let busy = |why: &str| {
+    let failed = |fs: &crate::fs::unafs::KernelUnaFS, why: &str, e: ::unafs::fs::FileSystemError| {
         openobj::native_set_state(id, openobj::State::Live);
-        serial_println!("[openobj] unlink busy id={} reason={}", id, why);
-        VfsError::Backend("busy")
+        if crate::fs::unafs::runs_again(fs) {
+            return VfsError::Backend("busy");
+        }
+        serial_println!("[openobj] unlink failed id={} step={} reason={:?}", id, why, e);
+        VfsError::Backend(if matches!(e, ::unafs::fs::FileSystemError::NoSpace) { "nospace" } else { "unafs-unlink" })
     };
-    let od = native_orphans_dir(fs).map_err(|_| busy("no-orphan-dir"))?;
+    let od = native_orphans_dir(fs).map_err(|e| failed(fs, "orphans-folder", e))?;
     let ol = openobj::orphan_leaf(id);
-    fs.rename(parent_id, leaf, od, &ol).map_err(|_| busy("rename"))?;
+    fs.rename(parent_id, leaf, od, &ol).map_err(|e| failed(fs, "rename", e))?;
     let _ = fs.set_attribute(id, String::from("owner"), ::unafs::inode::AttributeValue::String(String::from(KERNEL_PRINCIPAL)));
     let grants: Vec<String> = fs.read_inode(id).map(|i| i.attributes.keys().filter(|k| k.starts_with("grants:")).cloned().collect()).unwrap_or_default();
     for g in grants.iter() {
@@ -6114,6 +6133,8 @@ pub enum FatPinOp<'a> {
     Grow(u32),
     /// The file ends at this length (a shorter file is left alone).
     Cut(u32),
+    /// The last change and the last access, in Unix seconds that [`fat_when`] has a form for.
+    Times(Option<u64>, Option<u64>),
 }
 
 /// Where a [`FatPinWrite`] wrote and how much, and the file's first cluster now.
@@ -6167,6 +6188,10 @@ impl FatBackend {
             FatPinOp::Cut(len) => return self.fat_pin_cut(&fs, slot, cluster, len).map(|first| FatPut { at: len, n: 0, first }),
             FatPinOp::Grow(len) if len <= size => return Ok(still),
             FatPinOp::Grow(len) => { zeros = crate::usermem::try_zeroed((len - size) as usize).ok_or(VfsError::Backend("nomem"))?; (size, &zeros[..]) }
+            FatPinOp::Times(m, a) => {
+                let form = |t: Option<u64>| t.and_then(fat_when);
+                return if named { fs.times_located(slot.0, slot.1, cluster, form(m), form(a).map(|w| w.1)).map(|()| still).map_err(fat_err) } else { Err(VfsError::Unsupported) };
+            }
             FatPinOp::At(off, data) => (off, data),
             FatPinOp::End(data) => (size, data),
         };
@@ -6199,20 +6224,24 @@ impl FatBackend {
             return Ok(first);
         }
         // To nothing: the steps of `truncate(0)` (R16, R17), and the open files of this slot stay open.
-        fs.chain_clusters(first).map_err(fat_err)?;
+        fs.chain_clusters(first).map_err(|e| { serial_println!("[openobj] fat to nothing: the chain {} cannot be walked err={:?}", first, e); fat_err(e) })?;
         let ns = replace::ns_hold(self.source);
         let mut adm = replace::admit_old(&ns, slot.0, slot.1).map_err(|_| VfsError::Backend(BUSY))?;
         replace::acl_emptied(fs, self.source, slot.0, slot.1).map_err(row_err)?;
         crate::fs::openobj::fat_first_is(self.source, slot, 0); // before the entry says so: no reader takes it for another file
         if let Err(e) = fs.empty_located(slot.0, slot.1, first) {
             crate::fs::openobj::fat_first_is(self.source, slot, first);
+            serial_println!("[openobj] fat to nothing: the entry was not written err={:?}", e);
             return Err(fat_err(e));
         }
         replace::seq_moved();
         let held = replace::defer_old(&ns, &mut adm, self.source, slot.0, slot.1, first, false);
         drop(ns);
         if first != 0 && !held {
-            fs.free_chain(first).map_err(fat_err)?;
+            fs.free_chain(first).map_err(|e| {
+                serial_println!("[openobj] fat emptied, but the chain {} was not freed err={:?} (lost clusters)", first, e);
+                fat_err(e)
+            })?;
         }
         Ok(0)
     }
@@ -6583,4 +6612,11 @@ fn native_replace_dir(fs: &mut crate::fs::unafs::KernelUnaFS, old: u64, from: (u
         Err(FileSystemError::NoSpace) => Err(VfsError::Backend("nospace")),
         Err(_) => Err(VfsError::Backend("unafs-rename")),
     }
+}
+
+/// NATIVEFILE: a Unix second as a FAT writes it, `(time, date)`, to the 2 s below. `None`: before 1980 or after 2107.
+pub fn fat_when(secs: u64) -> Option<(u16, u16)> {
+    let (y, mo, d, h, mi, s) = crate::clock::civil_from_unix(secs.min(1 << 40));
+    let y = u16::try_from(y - 1980).ok().filter(|y| *y < 128)?;
+    Some(((h << 11 | mi << 5 | s / 2) as u16, y << 9 | (mo << 5 | d) as u16))
 }
