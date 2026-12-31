@@ -1,0 +1,306 @@
+The lines of the socket2 crate's own files that name UnaOS. Written by mkpatch.sh; do not edit.
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -94,4 +94,7 @@
+ version = "0.2.172"
+ 
++[target.'cfg(target_os = "unaos")'.dependencies.unaos-abi]
++version = "0.1.0"
++
+ [target."cfg(windows)".dependencies.windows-sys]
+ version = ">=0.60, <0.62"
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -118,4 +118,8 @@
+                     <$for>::from_raw_socket(socket.into_raw_socket())
+                 }
++                #[cfg(target_os = "unaos")]
++                unsafe {
++                    <$for>::from_raw_handle(socket.into_raw_handle())
++                }
+             }
+         }
+@@ -182,7 +186,13 @@
+ )]
+ #[cfg_attr(windows, path = "sys/windows.rs")]
++#[cfg_attr(target_os = "unaos", path = "sys/unaos.rs")]
+ mod sys;
+ 
+-#[cfg(not(any(windows, unix, all(target_os = "wasi", not(target_env = "p1")))))]
++#[cfg(not(any(
++    windows,
++    unix,
++    all(target_os = "wasi", not(target_env = "p1")),
++    target_os = "unaos"
++)))]
+ compile_error!("Socket2 doesn't support the compile target");
+ 
+@@ -197,4 +207,5 @@
+     target_os = "solaris",
+     target_os = "wasi",
++    target_os = "unaos",
+ )))]
+ pub use socket::InterfaceIndexOrAddress;
+@@ -282,5 +293,5 @@
+     #[cfg(all(
+         feature = "all",
+-        not(any(target_os = "espidf", target_os = "wasi", target_os = "horizon"))
++        not(any(target_os = "espidf", target_os = "wasi", target_os = "horizon", target_os = "unaos"))
+     ))]
+     pub const SEQPACKET: Type = Type(sys::SOCK_SEQPACKET);
+@@ -293,5 +304,6 @@
+             target_os = "espidf",
+             target_os = "wasi",
+-            target_os = "horizon"
++            target_os = "horizon",
++            target_os = "unaos"
+         ))
+     ))]
+@@ -538,4 +550,5 @@
+         target_os = "netbsd",
+         target_os = "tvos",
++        target_os = "unaos",
+         target_os = "watchos",
+         target_os = "windows",
+@@ -568,4 +581,5 @@
+             target_os = "netbsd",
+             target_os = "tvos",
++            target_os = "unaos",
+             target_os = "watchos",
+             target_os = "cygwin",
+--- a/src/sockaddr.rs
++++ b/src/sockaddr.rs
+@@ -299,5 +299,9 @@
+                 port,
+                 addr.sin6_flowinfo,
+-                #[cfg(any(unix, all(target_os = "wasi", not(target_env = "p1"))))]
++                #[cfg(any(
++                    unix,
++                    all(target_os = "wasi", not(target_env = "p1")),
++                    target_os = "unaos"
++                ))]
+                 addr.sin6_scope_id,
+                 #[cfg(windows)]
+@@ -394,5 +398,9 @@
+             storage.sin6_addr = crate::sys::to_in6_addr(addr.ip());
+             storage.sin6_flowinfo = addr.flowinfo();
+-            #[cfg(any(unix, all(target_os = "wasi", not(target_env = "p1"))))]
++            #[cfg(any(
++                unix,
++                all(target_os = "wasi", not(target_env = "p1")),
++                target_os = "unaos"
++            ))]
+             {
+                 storage.sin6_scope_id = addr.scope_id();
+--- a/src/socket.rs
++++ b/src/socket.rs
+@@ -19,4 +19,6 @@
+ #[cfg(windows)]
+ use std::os::windows::io::{FromRawSocket, IntoRawSocket};
++#[cfg(target_os = "unaos")]
++use std::os::unaos::io::{FromRawHandle, IntoRawHandle};
+ use std::time::Duration;
+ 
+@@ -223,4 +225,6 @@
+             #[cfg(any(unix, all(target_os = "wasi", not(target_env = "p1"))))]
+             Err(ref e) if e.raw_os_error() == Some(libc::EINPROGRESS) => {}
++            #[cfg(target_os = "unaos")]
++            Err(ref e) if e.raw_os_error() == Some(sys::EINPROGRESS) => {}
+             Err(e) => return Err(e),
+         }
+@@ -368,5 +372,9 @@
+     #[cfg(all(
+         feature = "all",
+-        any(unix, all(target_os = "wasi", not(target_env = "p1")))
++        any(
++            unix,
++            all(target_os = "wasi", not(target_env = "p1")),
++            target_os = "unaos"
++        )
+     ))]
+     pub fn nonblocking(&self) -> io::Result<bool> {
+@@ -428,5 +436,5 @@
+     /// [`out_of_band_inline`]: Socket::out_of_band_inline
+     #[cfg_attr(target_os = "redox", allow(rustdoc::broken_intra_doc_links))]
+-    #[cfg(not(target_os = "wasi"))]
++    #[cfg(not(any(target_os = "wasi", target_os = "unaos")))]
+     pub fn recv_out_of_band(&self, buf: &mut [MaybeUninit<u8>]) -> io::Result<usize> {
+         self.recv_with_flags(buf, sys::MSG_OOB)
+@@ -685,5 +693,5 @@
+     /// [`out_of_band_inline`]: Socket::out_of_band_inline
+     #[cfg_attr(target_os = "redox", allow(rustdoc::broken_intra_doc_links))]
+-    #[cfg(not(target_os = "wasi"))]
++    #[cfg(not(any(target_os = "wasi", target_os = "unaos")))]
+     pub fn send_out_of_band(&self, buf: &[u8]) -> io::Result<usize> {
+         self.send_with_flags(buf, sys::MSG_OOB)
+@@ -856,4 +864,5 @@
+     target_os = "solaris",
+     target_os = "wasi",
++    target_os = "unaos",
+ )))]
+ #[derive(Debug, Copy, Clone)]
+@@ -973,5 +982,5 @@
+     ///
+     /// [`set_out_of_band_inline`]: Socket::set_out_of_band_inline
+-    #[cfg(not(any(target_os = "redox", target_os = "wasi")))]
++    #[cfg(not(any(target_os = "redox", target_os = "wasi", target_os = "unaos")))]
+     pub fn out_of_band_inline(&self) -> io::Result<bool> {
+         unsafe {
+@@ -987,5 +996,5 @@
+     /// `MSG_OOB` flag is set during receiving. As per RFC6093, TCP sockets
+     /// using the Urgent mechanism are encouraged to set this flag.
+-    #[cfg(not(any(target_os = "redox", target_os = "wasi")))]
++    #[cfg(not(any(target_os = "redox", target_os = "wasi", target_os = "unaos")))]
+     pub fn set_out_of_band_inline(&self, oob_inline: bool) -> io::Result<()> {
+         unsafe {
+@@ -1213,4 +1222,5 @@
+         feature = "all",
+         not(any(
++            target_os = "unaos",
+             target_os = "redox",
+             target_os = "espidf",
+@@ -1244,4 +1254,5 @@
+         feature = "all",
+         not(any(
++            target_os = "unaos",
+             target_os = "redox",
+             target_os = "espidf",
+@@ -1355,5 +1366,6 @@
+         target_os = "cygwin",
+         target_os = "wasi",
+-        target_os = "horizon"
++        target_os = "horizon",
++        target_os = "unaos"
+     )))]
+     pub fn join_multicast_v4_n(
+@@ -1391,5 +1403,6 @@
+         target_os = "cygwin",
+         target_os = "wasi",
+-        target_os = "horizon"
++        target_os = "horizon",
++        target_os = "unaos"
+     )))]
+     pub fn leave_multicast_v4_n(
+@@ -1428,5 +1441,6 @@
+         target_os = "vita",
+         target_os = "wasi",
+-        target_os = "horizon"
++        target_os = "horizon",
++        target_os = "unaos"
+     )))]
+     pub fn join_ssm_v4(
+@@ -1468,5 +1482,6 @@
+         target_os = "vita",
+         target_os = "wasi",
+-        target_os = "horizon"
++        target_os = "horizon",
++        target_os = "unaos"
+     )))]
+     pub fn leave_ssm_v4(
+@@ -1692,5 +1707,6 @@
+         target_os = "cygwin",
+         target_os = "wasi",
+-        target_os = "horizon"
++        target_os = "horizon",
++        target_os = "unaos"
+     )))]
+     pub fn set_recv_tos_v4(&self, recv_tos: bool) -> io::Result<()> {
+@@ -1726,5 +1742,6 @@
+         target_os = "cygwin",
+         target_os = "wasi",
+-        target_os = "horizon"
++        target_os = "horizon",
++        target_os = "unaos"
+     )))]
+     pub fn recv_tos_v4(&self) -> io::Result<bool> {
+@@ -1771,5 +1788,6 @@
+             target_os = "netbsd",
+             target_os = "wasi",
+-            target_os = "horizon"
++            target_os = "horizon",
++            target_os = "unaos"
+         ))
+     ))]
+@@ -1803,5 +1821,6 @@
+             target_os = "netbsd",
+             target_os = "wasi",
+-            target_os = "horizon"
++            target_os = "horizon",
++            target_os = "unaos"
+         ))
+     ))]
+@@ -2103,5 +2122,6 @@
+         target_os = "vita",
+         target_os = "wasi",
+-        target_os = "horizon"
++        target_os = "horizon",
++        target_os = "unaos"
+     )))]
+     pub fn recv_tclass_v6(&self) -> io::Result<bool> {
+@@ -2130,5 +2150,6 @@
+         target_os = "vita",
+         target_os = "wasi",
+-        target_os = "horizon"
++        target_os = "horizon",
++        target_os = "unaos"
+     )))]
+     pub fn set_recv_tclass_v6(&self, recv_tclass: bool) -> io::Result<()> {
+@@ -2165,5 +2186,6 @@
+             target_os = "cygwin",
+             target_os = "wasi",
+-            target_os = "horizon"
++            target_os = "horizon",
++            target_os = "unaos"
+         ))
+     ))]
+@@ -2196,5 +2218,6 @@
+             target_os = "cygwin",
+             target_os = "wasi",
+-            target_os = "horizon"
++            target_os = "horizon",
++            target_os = "unaos"
+         ))
+     ))]
+@@ -2262,4 +2285,5 @@
+             target_os = "netbsd",
+             target_os = "tvos",
++            target_os = "unaos",
+             target_os = "watchos",
+             target_os = "cygwin",
+@@ -2293,4 +2317,5 @@
+             target_os = "netbsd",
+             target_os = "tvos",
++            target_os = "unaos",
+             target_os = "watchos",
+             target_os = "cygwin",
+--- a/src/sockref.rs
++++ b/src/sockref.rs
+@@ -5,4 +5,6 @@
+ #[cfg(any(unix, all(target_os = "wasi", not(target_env = "p1"))))]
+ use std::os::fd::{AsFd, AsRawFd, FromRawFd};
++#[cfg(target_os = "unaos")]
++use std::os::unaos::io::{AsHandle, AsRawHandle, FromRawHandle};
+ #[cfg(windows)]
+ use std::os::windows::io::{AsRawSocket, AsSocket, FromRawSocket};
+@@ -108,4 +110,21 @@
+             _lifetime: PhantomData,
+         }
++    }
++}
++
++/// On UnaOS, a corresponding `From<&impl AsHandle>` implementation exists.
++#[cfg(target_os = "unaos")]
++#[cfg_attr(docsrs, doc(cfg(target_os = "unaos")))]
++impl<'s, S> From<&'s S> for SockRef<'s>
++where
++    S: AsHandle,
++{
++    /// The caller must ensure `S` is actually a socket.
++    fn from(socket: &'s S) -> Self {
++        let handle = socket.as_handle().as_raw_handle();
++        SockRef {
++            socket: ManuallyDrop::new(unsafe { Socket::from_raw_handle(handle) }),
++            _lifetime: PhantomData,
++        }
+     }
+ }

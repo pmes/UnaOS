@@ -1,5 +1,5 @@
-//! UnaOS: `Instant` is the time since boot; `SystemTime` is the kernel's clock (UTC, seconds).
-use unaos_abi::{self as abi, EAGAIN, ENOSYS, QUERY_BOOT_NS};
+//! UnaOS: `Instant` is the time since boot; `SystemTime` is the kernel's clock (UTC).
+use unaos_abi::{self as abi, EAGAIN, ENOSYS, QUERY_BOOT_NS, WALL_NOT_SET, WallTime};
 
 use crate::sys::pal::ticks_ms;
 use crate::time::Duration;
@@ -42,13 +42,24 @@ impl SystemTime {
     pub const MAX: SystemTime = SystemTime(Duration::MAX);
     pub const MIN: SystemTime = SystemTime(Duration::ZERO);
 
-    /// std gives this no way to fail, so a machine whose clock was never set is a panic that says
-    /// so, not 1970.
     pub fn now() -> SystemTime {
-        match abi::time() {
-            EAGAIN => panic!("the machine's clock has not been set since it started"),
-            r if r < 0 => panic!("the kernel did not give the time: {r}"),
-            secs => SystemTime::from_unix(secs as u64, 0),
+        SystemTime::wall_clock().0
+    }
+
+    /// The time, and whether the machine's clock was set since it started. Before that the
+    /// kernel counts from 1970 at the start.
+    pub fn wall_clock() -> (SystemTime, bool) {
+        let mut t = WallTime::default();
+        match abi::wall_time(&mut t) {
+            0 => (SystemTime::from_unix(t.secs, t.nanos), t.flags & WALL_NOT_SET == 0),
+            // This arm GOES when every kernel has call 147: the older call has whole seconds, and
+            // none while the clock is not set.
+            ENOSYS => match abi::time() {
+                EAGAIN => (SystemTime(Instant::now().0 - BEFORE_BOOT), false),
+                r if r < 0 => panic!("the kernel did not give the time: {r}"),
+                secs => (SystemTime::from_unix(secs as u64, 0), true),
+            },
+            r => panic!("the kernel did not give the time: {r}"),
         }
     }
 

@@ -3,8 +3,8 @@
 //! * Headers: LLVM's libc for `*-unknown-unaos`, <https://github.com/llvm/llvm-project/tree/main/libc>
 //!
 //! One module for each header, with what is in the header and has a Rust type. Left out are the functions that take a
-//! `va_list` or a `long double`, and the headers `complex.h`, `endian.h`, `fenv.h`, `math.h`, `search.h`, `setjmp.h`,
-//! `stdbit.h`, `threads.h` and `uchar.h`.
+//! `va_list` or a `long double`, and the headers `complex.h`, `endian.h`, `fenv.h`, `math.h`, `search.h`, `netinet/udp.h`,
+//! `setjmp.h`, `stdbit.h`, `threads.h` and `uchar.h`.
 
 pub(crate) mod arpa;
 pub(crate) mod ctype;
@@ -19,6 +19,7 @@ pub(crate) mod libgen;
 pub(crate) mod limits;
 pub(crate) mod link;
 pub(crate) mod locale;
+pub(crate) mod netdb;
 pub(crate) mod netinet;
 pub(crate) mod nl_types;
 pub(crate) mod poll;
@@ -52,7 +53,9 @@ pub use libgen::*;
 pub use limits::*;
 pub use link::*;
 pub use locale::*;
+pub use netdb::*;
 pub use netinet::in_::*;
+pub use netinet::tcp::*;
 pub use nl_types::*;
 pub use poll::*;
 pub use pthread::*;
@@ -72,6 +75,7 @@ pub use sys::ioctl::*;
 pub use sys::mman::*;
 pub use sys::random::*;
 pub use sys::resource::*;
+pub use sys::select::*;
 pub use sys::socket::*;
 pub use sys::stat::*;
 pub use sys::statvfs::*;

@@ -52,7 +52,8 @@ What `std` does on a kernel that has all of its calls:
 | Part | State |
 | --- | --- |
 | `alloc` | Supported: `std`'s own dlmalloc over memory mappings, given back when free |
-| `thread`, `thread_local!`, `sync`, `available_parallelism` | Supported. A thread's name is not told to the kernel |
+| `thread`, `thread_local!`, `sync` | Supported. A thread's name is not told to the kernel |
+| `available_parallelism` | The cores that the kernel places a program's threads on; it may keep one of the machine's for itself |
 | `env::args`, `env::vars`, `env::current_exe`, `env::set_current_dir` | Supported |
 | `env::home_dir` | The signed-in user's, as the kernel says it; `HOME` is not asked. `None` when nobody is signed in: such a program has no home, its current folder is `/`, and its files belong to `anon` |
 | `env::current_dir` | Supported. An error if the kernel knows no folder for the program |
@@ -70,11 +71,12 @@ What `std` does on a kernel that has all of its calls:
 | Paths | UTF-8 only; another path is an `InvalidFilename` error |
 | `process` | Supported: arguments, variables, a folder, all three streams inherited, piped, from files or empty, exit code, `kill`. Arguments and variables together may be 2 MiB, or the error is `ArgumentListTooLong` |
 | `ExitStatus::code` | `None` for a child that was killed or ended by a fault |
-| `time` | Supported. `SystemTime` steps by 1 s, and `SystemTime::now` panics if the clock was never set |
+| `time` | Supported. `SystemTime` is as fine as the kernel tells it (147; without that call whole seconds). While the clock is not set it begins with 1970 at the machine's start and runs on, and jumps when the clock is set: `std::os::unaos::time::wall_clock_is_set()` |
 | `net`: TCP, UDP, timeouts, options, multicast | Supported, IPv4 and IPv6, as far as the machine has them: `::1` always. A read that takes too long is `WouldBlock`, as on Unix. A listener needs no option to take the port of an old connection, and never takes another listener's |
 | `net`: whether a program may | The person at the machine is asked before a program reaches another one. No is a `PermissionDenied` error |
 | `net`: names | The kernel resolves them, and knows `localhost` |
 | `net::hostname` | Supported |
+| `is_x86_feature_detected!` | As on every system: the processor's word and `xgetbv`. AVX is there if the kernel keeps its registers |
 | `is_aarch64_feature_detected!` | What the kernel says. On one that does not, only what every program of the target may use |
 | Unwinding | Supported, by the `unwinding` crate. It finds the tables of the program or shared object it is linked into, and of no other |
 | Backtraces | Supported, with names and lines from the program's own file and those of the objects it loaded, if they are not stripped and have the build ID of the code that runs (the linker's `--build-id`). A loader makes its objects known by the C function `dl_iterate_phdr`. Where there are no names, `RUST_BACKTRACE=full` shows addresses and `RUST_BACKTRACE=1` leaves the frames out |

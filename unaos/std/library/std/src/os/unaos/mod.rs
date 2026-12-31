@@ -6,6 +6,7 @@ pub mod ffi;
 pub mod fs;
 pub mod io;
 pub mod process;
+pub mod time;
 
 /// A prelude for conveniently writing platform-specific code.
 ///

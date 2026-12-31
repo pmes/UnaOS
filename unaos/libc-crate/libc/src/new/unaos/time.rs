@@ -66,4 +66,5 @@ extern "C" {
     ) -> size_t;
     pub fn time(time: *mut time_t) -> time_t;
     pub fn timespec_get(ts: *mut timespec, base: c_int) -> c_int;
+    pub fn unaos_wall_clock_is_set() -> c_int;
 }

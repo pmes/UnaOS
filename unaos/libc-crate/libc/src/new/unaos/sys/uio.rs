@@ -8,3 +8,8 @@ s! {
         pub iov_len: size_t,
     }
 }
+
+extern "C" {
+    pub fn readv(fd: c_int, iov: *const iovec, iovcnt: c_int) -> ssize_t;
+    pub fn writev(fd: c_int, iov: *const iovec, iovcnt: c_int) -> ssize_t;
+}
