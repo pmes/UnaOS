@@ -11,19 +11,24 @@ use l::{fpu, loan::VFORK, sys::RETRY};
 /// What a refusal must leave as it was: the frames, the programs, the places for x87/SSE state.
 fn there() -> (u64, usize, usize, usize) { (used(), frames::free_bytes() as usize, proc::snapshot().len(), fpu::HELD.lock().unwrap().len()) }
 
-/// `p` makes a child by call `nr` with a heap that answers 0, 1, 2 … allocations, until it is made: the child's number, and how often not.
-fn made(p: &Arc<ProcInfo>, nr: u64, a: [u64; 6]) -> (i64, usize) {
-    let (t, k) = (task(p), frame());
+/// More places than any of these ways has: a test that gets here does not end.
+const PLACES: usize = 100;
+
+/// A program makes a child by call `nr` with a heap that answers 0, 1, 2 … allocations, until it is made: the program, the child's number, and how often
+/// not. Another program each time: what one was refused may have left it room that it asks for only once, and that place would hide the next.
+fn made(nr: u64, a: [u64; 6]) -> (Arc<ProcInfo>, i64, usize) {
     sched::DRY_AFTER.store(true, SeqCst);
-    for n in 0.. {
+    for n in 0..PLACES {
+        let p = &whole("p");
+        let (t, k) = (task(p), frame());
         let was = there();
         let r = by(t, || { let mut lp = p.lp.lock(); after(n, || l::replace::call(&mut lp, p, k, nr, a)) });
-        if r > 0 || r == RETRY { return (r, n) }
+        if r > 0 || r == RETRY { return (p.clone(), r, n) }
         assert!(r == -11 || r == -12, "{n}: {r}");
         assert_eq!(there(), was, "refused at {n}: something is left of it");
         assert!(!p.lends(), "refused at {n}: a loan is left");
     }
-    unreachable!()
+    panic!("call {nr} is refused with room for {PLACES}")
 }
 
 /// `p` with files, a folder and a person.
@@ -40,20 +45,19 @@ fn whole(name: &str) -> Arc<ProcInfo> {
 tests! {
     h01_a_fork_is_refused_at_every_place {
         boot(1024);
-        let p = whole("p");
-        let (c, n) = made(&p, 57, [0; 6]);
+        let (_, c, n) = made(57, [0; 6]);
         println!("   fork: refused at {n} places");
         let c = proc::snapshot().into_iter().find(|i| i.pid as i64 == c).unwrap();
-        assert!(n >= 10 && c.lp.lock().fds.len() == 3 && c.lp.lock().asp.vm.who == "a" && c.owner == "a");
+        assert!(n >= 14 && c.lp.lock().fds.len() == 3 && c.lp.lock().asp.vm.who == "a" && c.owner == "a");
     }
 
     /// The place in the list of who waits is there before the child is: once it runs, nothing is refused any more.
     h02_a_vfork_is_refused_at_every_place {
         boot(1024);
-        let p = whole("p");
-        let (r, n) = made(&p, 56, [VFORK, 0, 0, 0, 0, 0]);
+        let (p, r, n) = made(56, [VFORK, 0, 0, 0, 0, 0]);
         println!("   vfork: refused at {n} places");
-        assert!(r == RETRY && p.lends(), "{r}: the maker is not held");
+        // 15 places; the table's list is refused at two sizes, for it grows with the programs made here.
+        assert!(n >= 15 && r == RETRY && p.lends(), "{r}: the maker is not held");
         let c = proc::snapshot().into_iter().find(|i| i.made_by(&p)).unwrap();
         exits(&c);
         others(); others();
@@ -65,7 +69,8 @@ tests! {
         boot(1024);
         drop(AddrSpace::new().map(|mut a| a.free_frames())); // what is made once
         let mut places = 0;
-        for n in 0.. {
+        for n in 0..=PLACES {
+            assert!(n < PLACES, "the numbers are used up");
             let was = there();
             if let Some(mut a) = after(n, || AddrSpace::new()) { a.free_frames(); break }
             places += 1;
@@ -80,7 +85,8 @@ tests! {
         boot(1024);
         let was = there();
         let mut asp = AddrSpace::new().unwrap();
-        for n in 0.. {
+        for n in 0..=PLACES {
+            assert!(n < PLACES, "it is never made");
             let kill = Arc::new(sched::KillSwitch::new());
             let (exe, principal, cwd) = ("job".to_string(), "a".to_string(), "/".to_string());
             let r = after(n, || proc::make_info(7, 1, 1, asp, kill, |asp| LinuxProc {

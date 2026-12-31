@@ -141,8 +141,11 @@ pub(super) struct Pace {
 }
 
 impl Pace {
-    /// Pages between two rests: about a millisecond of the slowest walk (a fork's).
+    /// Pages between two rests: about a millisecond of the slowest walk that only looks or changes (a fork's).
     const PIECE: u64 = 4096;
+    /// What a page counts that is given back: its frame goes to the pool, and its place in a list or a table is gone too. Of 4,096 in one piece the core
+    /// was held for 2.5 ms on the host, on the average (SR11162).
+    pub(super) const GIVEN: u64 = 4;
 
     /// `n` more were done. `true`: rest now, by `diskwait::pause` or `breathe`, with no translation left that is not to be used any more.
     #[must_use]
@@ -675,7 +678,7 @@ impl AddrSpace {
         }
         vm::free_frame(tbl);
         self.books.pages.fetch_sub(n, Ordering::Relaxed); // so that who looks for the largest program meanwhile sees what it still has
-        if pace.due(n as u64 + 1) {
+        if pace.due((n as u64 + 1) * Pace::GIVEN) {
             crate::fs::diskwait::breathe();
         }
     }

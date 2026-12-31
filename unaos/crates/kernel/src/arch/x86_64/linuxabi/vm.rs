@@ -1178,7 +1178,7 @@ fn drop_pages(asp: &AddrSpace, lo: u64, hi: u64) -> bool {
             asp.prune(lo, hi);
             return true;
         }
-        if pace.due(n as u64) && crate::fs::diskwait::pause() {
+        if pace.due(n as u64 * super::space::Pace::GIVEN) && crate::fs::diskwait::pause() {
             return false;
         }
     }

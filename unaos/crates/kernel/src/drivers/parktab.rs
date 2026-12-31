@@ -110,7 +110,15 @@ fn claim(tid: u64) -> Option<&'static Slot> {
 
 /// One of those that nobody is promised, for task `tid`, which has none. `None` = all are taken and the heap has refused a block [`SPARE`] times.
 pub fn take(tid: u64) -> Option<&'static Slot> {
-    let more = || OTHERS.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| (n + PROMISED.load(Ordering::SeqCst) < size()).then_some(n + 1)).is_ok();
+    // Counted first, then looked at, as `promise` does with its own: of two at once at least one sees the other, and that one goes back (SR11161).
+    let more = || {
+        OTHERS.fetch_add(1, Ordering::SeqCst);
+        let room = OTHERS.load(Ordering::SeqCst) + PROMISED.load(Ordering::SeqCst) <= size();
+        if !room {
+            OTHERS.fetch_sub(1, Ordering::SeqCst);
+        }
+        room
+    };
     if !more() && !(grow() && more()) {
         return None;
     }
@@ -131,12 +139,18 @@ pub fn take_promised(tid: u64) -> Option<&'static Slot> {
     (0..BLOCK).find_map(|_| claim(tid))
 }
 
-/// From now on `n` tasks at once find a slot by [`take_promised`]. `false`: the heap has nothing for that, and it is as before.
+/// The most tasks at once that a slot is promised to.
+pub fn promised() -> usize {
+    PROMISED.load(Ordering::SeqCst)
+}
+
+/// From now on `n` tasks at once find a slot by [`take_promised`]. `false`: the heap has nothing for that, and it is as before. One caller at a time:
+/// it has the table of the programs locked. Else a second one's number could be taken back with the first's.
 #[must_use]
 pub fn promise(n: usize) -> bool {
     let old = PROMISED.fetch_max(n, Ordering::SeqCst); // first: the others take no more than is left
     if old >= n {
-        return true;
+        return true; // looked at when it was promised, and it is never less
     }
     while size() < n + OTHERS.load(Ordering::SeqCst) + SPARE && grow() {}
     let kept = size() >= n + OTHERS.load(Ordering::SeqCst);

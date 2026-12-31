@@ -166,7 +166,7 @@ fn forget(id: u64, now: u64) {
         if n < out.len() {
             return;
         }
-        if pace.due(n as u64) {
+        if pace.due(n as u64 * super::space::Pace::GIVEN) {
             crate::fs::diskwait::breathe();
         }
     }
