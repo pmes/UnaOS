@@ -7,10 +7,10 @@ What stops most of it there is the second question below, which ordered cure 2 g
 folder is not stopped at all. On versions 6 and 7 see the figures.
 
 A REFUSAL: DO NOT REPAIR THIS VOLUME, AND LOOK AT WHAT THE NAME SHOWS. Where the folder's list is the damaged part, the name can show ANOTHER
-file, and a copy made by that name is a copy of that other file (546 of 546 in the other seat's run). The person's own file is still whole
-then, but has no name; the stage's `fsck --repair` DELETES it (546 of 546). So: open the copy and see whether it is the right one, and
-wait for the full cure. After such a repair the guard can pass the wrong name too: of 530 lists that the repair called clean, 271 pass the wrong
-name and refuse the true one (REPORT-10, section 3).
+file, and a copy made by that name is a copy of that other file (546 of 546 in the other seat's run). The person's own file is whole then, but
+has no name. The stage's `fsck --repair` leaves it so, contents whole (546 of 546), and calls the volume clean; and of 530 lists it repaired, 271
+then pass the wrong name and refuse the true one, and the next save destroys that other file (REPORT-10, section 3, with its writer's
+correction: it had said the repair deletes the file). So: open the copy and see whether it is the right one, and wait for the full cure.
 
 WHAT IT ASKS, on the native volume, before an unlink or a rename-over hands an entry to the crate (the file deleted, the file replaced, the
 file moved over it, an orphan freed at its last close). Refused = an I/O error (`Backend("unafs-damaged")`), one line on the serial log, the
