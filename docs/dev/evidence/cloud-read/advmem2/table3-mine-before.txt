@@ -1,0 +1,25 @@
+| case | (a) | (b) | (c) | (d) | (e) | (f) | (g) |
+|---|---|---|---|---|---|---|---|
+| 01 a build of 111 programs, 3 at once, one of 3,050 (big) | big: 3056 | big: 3056 | big: 3056 | big: 3056 | big: 3056 | big: 3056 | big: 3056 |
+| 02 a linker of 1,200 under one of three rustc (ld) | ld: 1202 | ld: 1202 | ld: 1202 | ld: 1202 | ld: 1202 | ld: 1202 | ld: 1202 |
+| 03 a server of 400, and a loop in ( ) that started six jobs of 90 (job, loop) | **WRONG** server: 401 | loop, 6 job: 541 | **WRONG** server: 401 | **WRONG** server: 401 | 6 job: 541 | **WRONG** server: 401 | 6 job: 541 |
+| 04 a database of 900 that has run all day, a build of twelve cc of 100 (cc, make) | **WRONG** db: 902 | make, 12 cc: 1208 | **WRONG** db: 902 | make, 12 cc: 1208 | 12 cc: 1203 | make, 12 cc: 1208 | 12 cc: 1203 |
+| 05 a browser, its zygote, five tabs, one of 700 (bad) | bad: 701 | bad: 701 | **WRONG** zygote, 4 tab, bad: 1082 | bad: 701 | bad: 701 | bad: 701 | bad: 701 |
+| 06 a web server of 400 loaded before it forked, six workers of 10, one leaks 600 (leak) | leak: 601 | leak: 601 | **WRONG** web, 5 w, leak: 1052 | leak: 601 | leak: 601 | leak: 601 | leak: 601 |
+| 07 the same, the leak is at 380 (leak) | leak: 381 | **WRONG** web, 5 w, leak: 832 | **WRONG** web, 5 w, leak: 832 | **WRONG** web, 5 w, leak: 832 | **WRONG** web, 5 w, leak: 832 | leak: 381 | leak: 381 |
+| 08 a database: 600 of shared memory, ten backends of 20, an editor of 200 (pg) | **WRONG** editor: 200 | 11 pg: 841 | 11 pg: 841 | 11 pg: 841 | 11 pg: 841 | 11 pg: 841 | 11 pg: 841 |
+| 09 a server of 500 whose starter has exited, a build of five rustc of 200 (rustc, cargo) | **WRONG** server: 501 | rustc: 200 | **WRONG** server: 501 | rustc: 200 | rustc: 200 | rustc: 200 | rustc: 200 |
+| 10 three windows of a terminal server: an editor of 150, six cc of 110, a database of 300 (cc, make) | **WRONG** db: 301 | make, 6 cc: 667 | **WRONG** db: 301 | make, 6 cc: 667 | 6 cc: 662 | make, 6 cc: 667 | 6 cc: 662 |
+| 11 an editor of 100 with its helpers: 127, 120, 60, 5 (just under F) (lsp, ts, lint, git) | lsp; then ts: 248, 2x | **WRONG** editor, lsp, ts, lint, git: 413 | lsp; then ts: 248, 2x | **WRONG** editor, lsp, ts, lint, git: 413 | lsp, ts, lint, git: 313 | **WRONG** editor, lsp, ts, lint, git: 413 | lsp, ts, lint, git: 313 |
+| 12 the same, the first helper holds 130 (just over F) (lsp, ts, lint, git) | lsp: 130 | lsp: 130 | lsp: 130 | lsp: 130 | lsp: 130 | lsp: 130 | lsp: 130 |
+| 13 an editor of 600 and its language server of 550 (lsp) | **WRONG** editor: 601 | **WRONG** editor, lsp: 1152 | **WRONG** editor: 601 | **WRONG** editor, lsp: 1152 | **WRONG** editor, lsp: 1152 | **WRONG** editor, lsp: 1152 | **WRONG** editor, lsp: 1152 |
+| 14 the typed program is a notebook server of 140 (over F) with three notebooks: 139, 60, 40 (train) | **WRONG** notebook: 140 | **WRONG** notebook, train, notes, draft: 380 | **WRONG** notebook: 140 | **WRONG** notebook, train, notes, draft: 380 | **WRONG** train, notes, draft: 240 | **WRONG** notebook, train, notes, draft: 380 | **WRONG** train, notes, draft: 240 |
+| 15 the same, the server holds 120 (under F) (train) | train: 139 | train: 139 | train: 139 | train: 139 | train: 139 | train: 139 | train: 139 |
+| 16 make itself is what was typed: twelve cc of 110 (cc) | cc: 221, 2x | **WRONG** make, 12 cc: 1326 | cc: 221, 2x | cc: 221, 2x | cc: 110 | cc: 221, 2x | cc: 110 |
+| 17 ten programs of 100 whose starter has exited, a build of three rustc of 110 (bee) | **WRONG** rustc: 221, 2x | **WRONG** cargo, 3 rustc: 391 | **WRONG** rustc: 221, 2x | **WRONG** cargo, 3 rustc: 391 | **WRONG** 3 rustc: 331 | **WRONG** cargo, 3 rustc: 391 | **WRONG** 3 rustc: 331 |
+| 18 four services under one starter: 300, 200, 60 and a leak of 320 (leak) | leak: 321 | leak: 321 | leak: 321 | leak: 321 | leak: 321 | leak: 321 | leak: 321 |
+| 19 a test that forks itself three times, 300 each, beside a rustc of 400 (test) | **WRONG** rustc: 401 | test: 301 | 4 test: 1203 | test: 301 | test: 301 | 4 test: 1203 | 4 test: 1203 |
+| 20 a person's python of 700 with hours of data starts a solver of 650 (solver) | **WRONG** python: 701 | **WRONG** python, solver: 1353 | **WRONG** python: 701 | **WRONG** python, solver: 1353 | **WRONG** python, solver: 1353 | **WRONG** python, solver: 1353 | **WRONG** python, solver: 1353 |
+| 21 make started from within an editor of 60: ten cc of 100 (cc, make, bsh) | cc: 200, 2x | make, 10 cc: 1007 | cc: 200, 2x | make, 10 cc: 1007 | 10 cc: 1002 | make, 10 cc: 1007 | 10 cc: 1002 |
+| 22 a shell in the shell: an editor of 90, a server of 100, a watcher of 70, a script of 125 (script) | script; then server: 226, 2x | **WRONG** bash, editor, server, watch, script: 389 | script; then server: 226, 2x | **WRONG** bash, editor, server, watch, script: 389 | **WRONG** editor, server, watch, script: 386 | **WRONG** bash, editor, server, watch, script: 389 | **WRONG** editor, server, watch, script: 386 |
+| wrong / innocents of 22 | 10/12 | 8/21 | 11/27 | 8/21 | 6/16 | 7/15 | 5/10 |
