@@ -562,9 +562,8 @@ fn a_marked_sample_without_a_picture_lets_go_of_the_old_ones() {
             for at in [0, 2, 4, 6] {
                 assert_eq!(run(Some(&odd), at, by_length, true), (good(at), 2), "{what} for {at}, by length {by_length}");
             }
-            // without a mark nothing tells: the old picture answers
-            let (shown, lost) = run(Some(&odd), 4, by_length, false);
-            assert_eq!((shown.iter().any(|s| *s == (5, 52)), lost), (true, 0), "{what}, by length {by_length}");
+            // without a mark the next picture's order count tells, for it is the one before's (8.3.1)
+            assert_eq!(run(Some(&odd), 4, by_length, false), (good(4), 1), "{what}, by length {by_length}");
         }
     }
 }
@@ -670,7 +669,7 @@ fn a_marked_picture_that_is_no_entry_does_not_end_the_marks() {
     let (i, p) = (|v| intra(19, 0, v, 4), |poc, neg: &[i32]| inter(1, poc, neg, &[], 4));
     let kept = blocks(&SliceCfg { nal_type: 1, slice_type: 2, poc_lsb: 4, neg: vec![(-4, false)], deblocking_disabled: true, ..Default::default() }, 55, 4);
     let f = [(true, i(40)), (false, p(1, &[-1])), (true, i(50)), (true, kept), (true, vec![]), (false, p(1, &[-1]))];
-    assert_eq!(feed(&mut decoder(0), &f), (vec![40, 40, 50, 55], vec![false, false, false, false, true, true], 2));
+    assert_eq!(feed(&mut decoder(0), &f), (vec![40, 40, 50, 55], vec![false, false, false, false, false, true], 2));
     for back in [false, true] {
         let mut d = decoder(0);
         if back {
@@ -981,6 +980,27 @@ fn halves_of_two_pictures_are_not_joined() {
                 let shown: Vec<u8> = d.take_frames().iter().map(|f| if f.planes[0].iter().all(|&v| v == f.planes[0][0]) { f.planes[0][0] } else { 0 }).collect();
                 assert_eq!((shown, d.lost_pictures()), (want.clone(), lost), "{what}, dependent {dep}, prefixed {prefixed}");
             }
+        }
+    }
+}
+
+/// Where a file marks some pictures that are no entry ones, a marked sample without a picture in the middle of a group is a dropped one, for the next
+/// picture's references go on from the one before's: nothing is lost by it.
+#[test]
+fn an_empty_marked_sample_costs_nothing_where_the_references_go_on() {
+    // the first such mark is picture 3's
+    for at in 4..30usize {
+        for odd in [vec![], sets(0)] {
+            let mut d = decoder(0);
+            let mut f: Vec<_> = film(3).into_iter().map(|(k, data)| (k % 3 == 0 || k % 10 == 0, data)).collect();
+            f.insert(at, (true, odd));
+            for (key, data) in &f {
+                let _ = marked(&mut d, true, *key, &(sample(data), vec![]));
+            }
+            d.flush();
+            // right behind an IDR picture nothing tells it from the next group's own, and there it is one
+            let good = at % 10 != 1;
+            assert_eq!((d.take_frames().len(), d.lost_pictures()), if good { (30, 0) } else { (21, 10) }, "at {at}");
         }
     }
 }

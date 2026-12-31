@@ -527,3 +527,81 @@ impl Dpb {
         out.beside += own;
     }
 }
+
+/// The order counts a coded video sequence has had, of the latest `1 << log2` there are: no two of its pictures have the same (H.264 8.2.1, H.265 8.3.1). So
+/// one that comes again is of another sequence, whose first picture is lost, and nothing before it is what it refers to.
+#[derive(Default)]
+pub struct Counts {
+    top: i32,
+    log2: u32,
+    had: Vec<u64>,
+}
+
+impl Counts {
+    pub fn clear(&mut self) {
+        self.had.clear();
+    }
+
+    pub fn bytes(&self) -> u64 {
+        self.had.capacity() as u64 * 8
+    }
+
+    fn bit(p: i64, log2: u32) -> (usize, u64) {
+        let p = p.rem_euclid(1 << log2);
+        ((p / 64) as usize, 1 << (p % 64))
+    }
+
+    /// Whether `poc` was there. 0 is the first picture's own, so it says nothing of a lost one.
+    pub fn had(&self, poc: i32) -> bool {
+        let (at, b) = Self::bit(poc as i64, self.log2);
+        poc != 0 && poc <= self.top && (self.top as i64 - poc as i64) < 1 << self.log2 && self.had.get(at).is_some_and(|h| h & b != 0)
+    }
+
+    /// A picture with the count `poc`; not one that took what is lost, for where pictures are missing the count of the next may be read a period off.
+    pub fn add(&mut self, poc: i32, log2: u32) {
+        let n = 1i64 << log2;
+        let (p, top) = (poc as i64, self.top as i64);
+        if self.had.is_empty() || self.log2 != log2 || p - top >= n {
+            self.had.clear();
+            self.had.resize((n as usize).div_ceil(64), 0); // bounded: 8 KiB, for `log2` is 16 at most
+            (self.top, self.log2) = (poc, log2);
+        } else if top - p >= n {
+            return;
+        }
+        for p in self.top as i64 + 1..=p {
+            let (at, b) = Self::bit(p, log2);
+            self.had[at] &= !b;
+        }
+        self.top = self.top.max(poc);
+        let (at, b) = Self::bit(p, log2);
+        self.had[at] |= b;
+    }
+}
+
+#[cfg(test)]
+mod counts {
+    use super::*;
+
+    /// Against a list of all of them.
+    #[test]
+    fn a_count_is_known_again() {
+        for log2 in [4u32, 8, 16] {
+            let (mut c, mut had, mut r, mut at) = (Counts::default(), Vec::new(), 7u32, 0i32);
+            for k in 0..4000 {
+                r = r.wrapping_mul(1_103_515_245).wrapping_add(12345);
+                at += ((r >> 16) % 7) as i32 - 2 + if k % 500 == 499 { 40 } else { 0 };
+                let top = had.iter().copied().max().unwrap_or(at);
+                assert_eq!(c.had(at), at != 0 && (top as i64 - at as i64) < 1 << log2 && had.contains(&at), "{at} of {log2} bits, the {k}th");
+                c.add(at, log2);
+                had.push(at);
+            }
+            assert!(c.bytes() <= 8192);
+            assert!(c.had(at) && !c.had(i32::MAX) && !c.had(i32::MIN));
+            c.add(i32::MIN, log2);
+            c.add(i32::MAX, log2);
+            assert!(c.had(i32::MAX) && !c.had(at));
+            c.clear();
+            assert!(!c.had(i32::MAX));
+        }
+    }
+}

@@ -394,21 +394,20 @@ fn a_gap_before_a_recovery_point_is_mended_by_it() {
 #[test]
 fn a_refresh_without_an_end_is_a_lead_in_to_the_films_end() {
     let head = || (0, [recovery(3), slice(p(0x61, 5, 8, 8), Mbs::One(50, 0))].concat());
-    // all at one number
-    let film = |n: i64| std::iter::once(head()).chain((1..n).map(|k| (k, slice(p(0x01, 5, 9, 9 + k as u32 % 100), Mbs::Copy(4))))).collect::<Vec<_>>();
+    // all at one number: 120 is what order counts of 8 bits have room for
+    let film = |n: i64| std::iter::once(head()).chain((1..n).map(|k| (k, slice(p(0x01, 5, 9, 8 + k as u32), Mbs::Copy(4))))).collect::<Vec<_>>();
     let mut d = decoder();
-    let mut f = film(1300);
+    let mut f = film(120);
     let (shown, failed) = play(&mut d, &f);
-    assert_eq!((shown.len(), failed.len(), d.lost_pictures(), d.lead_in_pictures()), (0, 0, 0, 1300));
+    assert_eq!((shown.len(), failed.len(), d.lost_pictures(), d.lead_in_pictures()), (0, 0, 0, 120));
     let mut d = decoder();
-    f.extend((9..16).map(|k| (2000 + k, slice(p(0x61, 5, k as u32, 100 + k as u32), Mbs::One(50, k as u32 % 4)))));
+    f.extend((9..16).map(|k| (2000 + k, slice(p(0x61, 5, k as u32, 120 + k as u32), Mbs::One(50, k as u32 % 4)))));
     let (shown, _) = play(&mut d, &f);
-    assert_eq!((shown, d.lead_in_pictures(), d.lost_pictures()), ((2011..2016).map(|k| (k, 50)).collect(), 1302, 0));
-    // two numbers in turn, and none a reference: the point states three
+    assert_eq!((shown, d.lead_in_pictures(), d.lost_pictures()), ((2011..2016).map(|k| (k, 50)).collect(), 122, 0));
+    // two numbers in turn, and none a reference, as no whole stream has: nobody can say whose loss they are
     let mut d = decoder();
     let f: Vec<_> = std::iter::once(head()).chain((1..1300).map(|k| (k, slice(p(0x01, 5, 8 + k as u32 % 2, 9 + k as u32 % 100), Mbs::Copy(4))))).collect();
-    let _ = play(&mut d, &f);
-    assert_eq!((d.lead_in_pictures(), d.lost_pictures()), (1300, 0));
+    assert_eq!((play(&mut d, &f).0, d.lead_in_pictures() + d.lost_pictures()), (vec![], 1300));
 }
 
 /// What was not there where a film is entered is mid-level grey (H.264 D.2.8, NOTE 3): a stream may say that a picture is right by then but for a rest.
@@ -440,12 +439,12 @@ fn the_named_picture_does_not_take_the_blank_frame() {
 /// A long refresh with many pictures that are no references between its own is a lead-in to its end, however many those are.
 #[test]
 fn a_long_refresh_is_a_lead_in_to_its_end() {
-    for (count, more) in [(3u32, 9u32), (15, 99), (15, 0)] {
+    for (count, more) in [(3u32, 9u32), (15, 59), (15, 0)] {
         let mut f = Vec::new();
         for n in 0..count + 4 {
-            let part = slice(p(0x61, 5, n, n), if n < 4 { Mbs::One(50, n) } else { Mbs::Copy(4) });
+            let part = slice(p(0x61, 5, n, n * (more + 1)), if n < 4 { Mbs::One(50, n) } else { Mbs::Copy(4) });
             f.push((n as i64 * 1000, if n == 0 { [recovery(count), part].concat() } else { part }));
-            f.extend((0..more).map(|k| ((n * 1000 + k + 1) as i64, slice(p(0x01, 5, n + 1, n), Mbs::Copy(4)))));
+            f.extend((0..more).map(|k| ((n * 1000 + k + 1) as i64, slice(p(0x01, 5, n + 1, n * (more + 1) + k + 1), Mbs::Copy(4)))));
         }
         let mut d = decoder();
         let (shown, failed) = play(&mut d, &f);
@@ -460,10 +459,10 @@ fn long_refreshes(numbers: u32, each: u32) -> Vec<(i64, Vec<u8>)> {
     let one = |k: u32| match (k / each, k % each) {
         (0, 0) => idr(0, 50, 4),
         (n, 0) => {
-            let part = slice(p(0x61, 5, n, k % 128), Mbs::One(50, n % 4));
+            let part = slice(p(0x61, 5, n, k), Mbs::One(50, n % 4));
             if n % 16 == 0 { [recovery(15), part].concat() } else { part }
         }
-        (n, _) => slice(p(0x01, 5, n + 1, k % 128), Mbs::Copy(4)),
+        (n, _) => slice(p(0x01, 5, n + 1, k), Mbs::Copy(4)),
     };
     (0..numbers * each).map(|k| (k as i64, one(k))).collect()
 }
@@ -607,7 +606,7 @@ fn a_film_without_its_first_picture_begins_at_the_next_entry() {
 #[test]
 fn pictures_before_the_entry_are_passed_over() {
     let mut f = vec![(0, slice(p(0x61, 7, 5, 60), Mbs::Own(70, 4)))];
-    f.extend((1..700).map(|k| (k, slice_with(p(0x01, 5, 6, 10 + k as u32 % 40), Mbs::Copy(4), Some(3), &[]))));
+    f.extend((1..64).map(|k| (k, slice_with(p(0x01, 5, 6, 256 + 60 - k as u32), Mbs::Copy(4), Some(3), &[]))));
     let mut d = decoder();
     assert_eq!((play(&mut d, &f).0, d.lost_pictures()), (vec![(0, 70)], 0));
 }
@@ -855,9 +854,8 @@ fn a_marked_sample_without_a_picture_lets_go_of_the_old_ones() {
             for at in [0, 2, 4, 6] {
                 assert_eq!(run(Some(&odd), at, by_length, true), (good(at), 2), "{what} for {at}, by length {by_length}");
             }
-            // without a mark nothing tells: the old picture answers
-            let (shown, lost) = run(Some(&odd), 4, by_length, false);
-            assert_eq!((shown.iter().any(|s| *s == (5, 52)), lost), (true, 0), "{what}, by length {by_length}");
+            // without a mark the next picture's number tells, for it is the one before's
+            assert_eq!(run(Some(&odd), 4, by_length, false), (good(4), 1), "{what}, by length {by_length}");
         }
     }
 }
@@ -978,7 +976,7 @@ fn what_the_marks_mean_is_kept_over_a_seek() {
 #[test]
 fn a_marked_picture_that_is_no_entry_does_not_end_the_marks() {
     let f = [(true, idr(0, 40, 4)), (false, copy(1, 4)), (true, idr(1, 50, 4)), (true, copy(1, 4)), (true, vec![]), (false, copy(1, 4))];
-    assert_eq!(keyed(&mut decoder(), &f), (vec![(0, 40), (1, 40), (2, 50), (3, 50)], vec![4, 5], 2));
+    assert_eq!(keyed(&mut decoder(), &f), (vec![(0, 40), (1, 40), (2, 50), (3, 50)], vec![5], 2));
     let own = || slice(p(0x61, 7, 1, 1), Mbs::Own(60, 4));
     for back in [false, true] {
         let mut d = decoder();
@@ -1161,6 +1159,51 @@ fn a_films_entry_has_nothing_before_it_at_any_number() {
             d.flush();
             shown.extend(d.take_frames().iter().map(grey));
             assert_eq!((shown, d.lost_pictures()), (vec![(0, 70), (2, 70)], 0), "number {number}, gaps {gaps}, point {point}, sought {sought}");
+        }
+    }
+}
+
+/// An IDR picture that is not in the file, and nothing marks it: the next picture has the number of the reference before (7.4.3), or an order count that was
+/// there (8.2.1), as no whole stream does. So the older group does not answer for it.
+#[test]
+fn a_number_or_an_order_count_that_comes_again_tells_of_a_lost_idr() {
+    for gaps in [false, true] {
+        // groups of an IDR picture and one P; and of an IDR picture and two that are no references
+        for kept in [false, true] {
+            let n = if kept { 3 } else { 2 };
+            let one = |k: i64| match k % n {
+                0 => idr((k / n) as u32 % 2, 50 + k as u8, 4),
+                m if kept => slice(p(0x01, 5, 1, 2 * m as u32), Mbs::Copy(4)),
+                _ => copy(1, 4),
+            };
+            let f: Vec<_> = (0..4 * n).map(|k| (k, one(k))).collect();
+            let good = |gone: i64| (0..4 * n).filter(|k| k / n != gone).map(|k| (k, 50 + (k / n * n) as u8)).collect::<Vec<_>>();
+            let mut d = decoder_of(&sets_with(gaps));
+            assert_eq!((play(&mut d, &f).0, d.lost_pictures()), (good(-1), 0));
+            for gone in 1..4 {
+                let mut torn = f.clone();
+                torn.remove((gone * n) as usize);
+                let mut d = decoder_of(&sets_with(gaps));
+                assert_eq!((play(&mut d, &torn).0, d.lost_pictures()), (good(gone), n as u64 - 1), "gaps {gaps}, kept {kept}, group {gone}");
+            }
+        }
+    }
+}
+
+/// Where a file marks some pictures that are no entry ones, a marked sample without a picture in the middle of a group is a dropped one, for the next
+/// picture's numbers go on from the one before's: nothing is lost by it.
+#[test]
+fn an_empty_marked_sample_costs_nothing_where_the_numbers_go_on() {
+    // the first such mark is picture 3's
+    for at in 4..30usize {
+        for odd in [vec![], sets()] {
+            let mut d = decoder();
+            let mut f: Vec<_> = film(3).into_iter().map(|(k, data)| (k % 3 == 0 || k % 10 == 0, data)).collect();
+            f.insert(at, (true, odd));
+            let (shown, _, lost) = keyed(&mut d, &f);
+            // right behind an IDR picture nothing tells it from the next group's own, and there it is one
+            let good = at % 10 != 1;
+            assert_eq!((shown.len(), lost), if good { (30, 0) } else { (21, 10) }, "at {at}");
         }
     }
 }

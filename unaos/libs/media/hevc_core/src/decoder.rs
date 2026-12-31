@@ -24,6 +24,7 @@ use crate::ctu::{SliceDecoder, Storage};
 use crate::deblock::deblock_within;
 use crate::dpb::{ABSENT, Dpb, RefList, Rps, MAX_POC};
 use crate::inter::{InterCtx, Over};
+use h264_core::dpb::Counts;
 use crate::limits;
 use crate::nal::{self, NalHeader, AUD_NUT, CRA_NUT, EOB_NUT, EOS_NUT, PPS_NUT, SPS_NUT, PREFIX_SEI_NUT, SUFFIX_SEI_NUT, VPS_NUT};
 use crate::out::Out;
@@ -127,16 +128,18 @@ impl Key {
         if self.every && !self.mixed {
             return false;
         }
-        self.owed = if self.sets { Some(Owed::Sets) } else { (self.keys && !self.mixed).then_some(Owed::Nothing) };
+        self.owed = if self.sets { Some(Owed::Sets) } else { (self.keys && (self.every || !self.mixed)).then_some(Owed::Nothing) };
         self.owed.is_none()
     }
 
     /// The next picture is here: whether the one that was owed is missing. `alone`: it is an IDR or BLA one, behind which nothing older is held; `new`:
     /// nothing was decoded before it. One that leaves older pictures in place is no sign that nothing is missing: they would answer for the missing one.
-    fn gone(&mut self, alone: bool, new: bool) -> bool {
+    /// `begins`: its references are those of a picture right behind an IDR one. In a file that marks some of the others the mark says little: with any other
+    /// next picture the stream tells of a lost one itself ([`Counts`]), and nothing older is let go of for it.
+    fn gone(&mut self, alone: bool, new: bool, begins: bool) -> bool {
         match self.owed.take() {
             None => false,
-            Some(_) if self.marked && !self.entry => false, // the file marks every one
+            Some(_) if (self.every || self.marked && !self.entry) && !(self.mixed && begins) => false,
             Some(Owed::Sets) => !(self.entry && (self.marked || alone || new)), // else it is the sets' own
             Some(Owed::Nothing) => !(self.marked && alone), // it cannot be told, and no older picture can answer
         }
@@ -232,6 +235,7 @@ pub struct Decoder {
     /// No picture was good or lost since the start or the last [`Self::reset`]; the PicOrderCntVal the film begins at, if that is no IRAP picture's, for
     /// what is shown before it may need some from before the start; and whether it was entered inside a refresh.
     fresh: bool,
+    counts: Counts,
     entry: Option<(i32, bool)>,
     lead_in: u64,
     /// The picture begun and not yet stored: its PicOrderCntVal, and whether it was to be shown.
@@ -319,6 +323,7 @@ impl Decoder {
             points: VecDeque::new(),
             over: None,
             fresh: true,
+            counts: Counts::default(),
             entry: None,
             lead_in: 0,
             begun: None,
@@ -358,7 +363,7 @@ impl Decoder {
     /// Bytes of pictures, output frames and the unit read last held now, and of the frames the waiting pictures will go out as: an end of
     /// sequence or a flush makes them all at once, and has nobody to refuse to (SR10761).
     pub fn held_bytes(&self) -> u64 {
-        self.dpb.bytes() + self.cur.as_ref().map_or(0, |c| limits::picture(&c.pic)) + self.out.bytes() + self.rbsp_bytes + (self.points.capacity() * core::mem::size_of::<Point>()) as u64
+        self.dpb.bytes() + self.cur.as_ref().map_or(0, |c| limits::picture(&c.pic)) + self.out.bytes() + self.rbsp_bytes + self.counts.bytes() + (self.points.capacity() * core::mem::size_of::<Point>()) as u64
     }
 
     /// Why a picture was dropped at its end (past the budget), or a frame for want of a place in the list, once. [`Self::decode_nal`] and [`Self::decode_sample`] answer it
@@ -460,6 +465,7 @@ impl Decoder {
         (self.begun, self.dropped, self.cut, self.holds) = (None, false, false, Holds::NoPicture);
         self.no_points();
         (self.recovery, self.fresh) = (None, true);
+        self.counts.clear();
         let k = self.key;
         self.lost_all += u64::from(k.missing);
         self.key = Key { keys: k.keys, every: k.every, mixed: k.mixed, ..Key::default() };
@@ -489,15 +495,15 @@ impl Decoder {
     /// Whether the container marks the next access unit as an entry one (a sync sample, a key frame), on either road into the decoder. A marked one
     /// that has no slice had an entry picture that is gone: no picture behind it may find an old one under its reference's order count (SR10967).
     ///
-    /// The limit: a stream that marks nothing, a sample that is not in the file at all, and an empty entry sample in a file that marks every one still show
-    /// the older group's picture there, uncounted. To tell, a decoder would need the samples' times (a hole where one is missing), or something in the
-    /// stream itself: a picture hash (SEI) in what follows, which the old reference would not give.
+    /// Without a mark the next picture's order count tells, if the older group had it ([`Counts`]; 8.3.1). The limit: where it had not, what is left is a
+    /// whole stream of its own, so an older picture is shown in that place, uncounted. A film has this where an IDR picture alone in its group, not in the
+    /// file, stands before a CRA picture whose leading ones take it. To tell, a decoder would need the samples' times: a hole where one is missing.
     /// And while a file has marked every picture so far, an empty marked sample behind an entry one may be a dropped one: with an IDR or BLA picture
     /// that is marked next, or with nothing, it is not counted, though no older picture can answer there; with a marked picture that is no entry one the
     /// file is one that marks all. Any other picture behind such a sample has the older ones let go of, and the missing one counted: so also a marked
     /// CRA picture, though the sample may be a dropped one and nothing missing, up to the first marked picture that is no entry one.
-    /// Where a file marks pictures that are no entry ones and leaves others without a mark, an empty marked sample is a missing one: a file that marks all
-    /// but a few has its dropped samples counted, and its older pictures let go of.
+    /// Where a file marks pictures that are no entry ones and leaves others without a mark, an empty marked sample is a missing one only if the next picture
+    /// has the references of one right behind an IDR picture; with any other the stream itself tells. Up to the first such mark it is a missing one.
     /// A marked sample of parameter sets alone before a marked picture is taken for that one's own. If its own picture is missing just there, and the next
     /// leaves older ones in place, an older picture may be shown there, uncounted: a sound file has the same bytes, so the stream cannot tell.
     pub fn set_key(&mut self, on: bool) {
@@ -827,7 +833,8 @@ impl Decoder {
         if first {
             self.finish_picture();
             self.key.entry |= nal.is_irap() || self.recovery.is_some();
-            if self.key.gone(nal.is_idr() || nal.is_bla(), self.first_picture) {
+            // whether it `begins` is known where its header is read
+            if !(self.key.every && self.key.mixed) && self.key.gone(nal.is_idr() || nal.is_bla(), self.first_picture, false) {
                 (self.cut, self.skip_rasl) = (true, false);
                 self.key.missing += 1;
             }
@@ -957,10 +964,22 @@ impl Decoder {
         self.bump = (o.max_num_reorder_pics.min(MAX_DPB), latency, o.max_dec_pic_buffering_minus1.min(MAX_DPB) + 1);
         self.begun = Some((poc, pic.output));
         let anew = nal.is_irap() && self.skip_rasl;
-        if core::mem::take(&mut self.cut) && !anew {
+        // 8.3.1: no two pictures of a sequence have one order count, so an IRAP picture between is lost
+        let mut cut = core::mem::take(&mut self.cut);
+        let mut named = sh.rps(&sps).into_iter().flat_map(|r| r.delta_poc_s0.iter().chain(&r.delta_poc_s1)).peekable();
+        let begins = !anew && named.peek().is_some() && named.all(|d| poc + d == 0);
+        if self.key.gone(anew, false, begins) {
+            cut = true;
+            self.key.missing += 1;
+        }
+        if anew || cut {
+            self.counts.clear();
+        }
+        if (self.counts.had(poc) || cut) && !anew {
             self.bump_all();
             self.dpb.clear();
             self.no_points();
+            self.counts.clear();
         }
         if anew {
             self.no_points();
@@ -1074,6 +1093,9 @@ impl Decoder {
     fn finish_picture(&mut self) {
         if let Some(c) = self.cur.take_if(|c| !c.is_whole()) {
             self.whole = false;
+            if c.torn != Some(ABSENT) {
+                self.counts.add(c.pic.poc, c.sps.log2_max_poc_lsb);
+            }
             self.lost = Some(c.torn.unwrap_or(Error::Invalid(HOLE)));
             self.lose(None);
             return;
@@ -1084,6 +1106,7 @@ impl Decoder {
         self.whole = false;
         let Some(mut cur) = self.cur.take() else { return };
         if let Err(e) = self.filter(&mut cur) {
+            self.counts.add(cur.pic.poc, cur.sps.log2_max_poc_lsb);
             self.lost = Some(e);
             self.lose(None);
             return;
@@ -1107,6 +1130,7 @@ impl Decoder {
                 return;
             }
         }
+        self.counts.add(cur.pic.poc, cur.sps.log2_max_poc_lsb);
         // HEVCCONF (SR321): D.3.19 over the filtered, uncropped sample arrays.
         if let Some(h) = &cur.hash {
             self.hashes.push((cur.pic.poc, sei::check(&cur.pic.planes, cur.pic.bit_depth, cur.pic.bit_depth_c, h)));

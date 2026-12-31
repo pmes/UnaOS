@@ -2,9 +2,10 @@
 // Copyright (C) 2026 The Architect & Una
 //
 //! SR10967: the acceptance run's tears of an entry picture (docs/dev/evidence/wave36-seat/hevcaccept4: differ.rs.txt, torn-films.txt), on its films: 70 for
-//! each cause, 26 of which showed the picture of an older group as this one's. The films are its own; what a file marks as key is added.
+//! each cause, 26 of which showed the picture of an older group as this one's. The films are its own; what a file marks as key is added. Marked or not, none
+//! does now: the order counts begin again, and no sequence has one twice (H.265 8.3.1).
 //!
-//! In all of them an unmarked picture stands before each tear, so they test that the marks are read, and not what becomes of an empty sample right
+//! In all of them an unmarked picture stands before each tear, so they do not test what becomes of an empty sample right
 //! behind a marked picture: `an_older_group_does_not_answer_where_groups_are_of_one` has films for that.
 
 mod common;
@@ -108,13 +109,6 @@ fn play(f: &Film, by_length: bool, marks: bool) -> (BTreeMap<i64, Vec<Vec<u16>>>
     (shown, d.lost_pictures())
 }
 
-/// The tears that show a wrong picture where nothing is marked: film, samples; on both roads.
-const WRONG: [(&str, &[usize]); 3] = [
-    ("IDR and one trailing, groups of 2", &[2, 4, 6, 8, 10]),
-    ("IDR and one trailing, the sets before every IDR", &[2, 4, 6, 8, 10]),
-    ("groups of 4 that keep their IDR to the end", &[4, 8, 12]),
-];
-
 #[test]
 fn an_older_group_does_not_answer_for_a_torn_entry_picture() {
     let sei = units(&nal(39, &[1, 0, 0x80]));
@@ -143,6 +137,9 @@ fn an_older_group_does_not_answer_for_a_torn_entry_picture() {
                     if wrong(&shown) {
                         marked.push((name, a, by_length));
                     }
+                    if left.is_none() {
+                        assert_eq!(lost as usize, torn.len() - shown.len(), "{cause}: {name}, sample {a}, by length {by_length}");
+                    }
                     // a film of entry pictures alone is one that marks every sample: the last picture stays, and nothing is counted
                     if left.is_some() && name != "IDR pictures only" {
                         assert_eq!(lost as usize, good.len() - shown.len(), "{cause}: {name}, sample {a}, by length {by_length}");
@@ -150,11 +147,7 @@ fn an_older_group_does_not_answer_for_a_torn_entry_picture() {
                 }
             }
         }
-        let named: Vec<_> = WRONG.iter().flat_map(|(n, at)| [true, false].into_iter().flat_map(move |l| at.iter().map(move |&a| (*n, a, l)))).collect();
-        assert_eq!((tears, named.len()), (70, 26), "{cause}");
-        assert_eq!(unmarked, named, "{cause}: nothing marked");
-        // a sample that is not in the file has no mark either: the limit
-        assert_eq!(marked, if left.is_some() { vec![] } else { named }, "{cause}: marked");
+        assert_eq!((tears, unmarked, marked), (70, vec![], vec![]), "{cause}");
     }
 }
 
