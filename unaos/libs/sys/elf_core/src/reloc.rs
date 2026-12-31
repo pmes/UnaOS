@@ -14,6 +14,11 @@
 //! write outside a writable segment. What the program's own start code does is left to it: the constructor and
 //! destructor lists (`DT_INIT_ARRAY` and its kin, whose entries are relocated like any other word) and `PT_TLS`. `PT_GNU_RELRO` is returned as a range the loader maps
 //! read-only, from the page it begins in; its end must be a page's end, as every linker makes it.
+//!
+//! The program's own headers are in its memory: the ELF header is at the base it is put at and the program headers follow
+//! it, so its start code finds `PT_TLS` there. Nothing is handed over at entry: the base is `una_abi::USER_XWIN_VA`, and
+//! `__ehdr_start`, which the linker defines, is that address wherever the program runs. A program linked without its
+//! headers in its first segment is refused.
 
 use crate::{Range, PAGE, PF_W, PT_LOAD};
 
@@ -36,6 +41,8 @@ pub enum RelocErr {
     Type,
     Malformed,
     Machine,
+    /// Its ELF header and program headers are not at the start of its memory.
+    Headers,
     /// It names an interpreter: a dynamic linker is to load it, and there is none.
     Interp,
     /// A dynamic entry the loader does not serve (its tag).
@@ -55,6 +62,7 @@ impl RelocErr {
             RelocErr::Type => "not ET_EXEC or ET_DYN",
             RelocErr::Malformed => "NATIVEPIE: the relocation table is malformed",
             RelocErr::Machine => "NATIVEPIE: not this machine's program",
+            RelocErr::Headers => "NATIVEPIE: the program's headers are not in its first segment",
             RelocErr::Interp => "NATIVEPIE: the program asks for an interpreter",
             RelocErr::Tag(_) => "NATIVEPIE: the program asks for dynamic linking the loader does not do",
             RelocErr::Kind(_) => "NATIVEPIE: a relocation kind the loader does not apply",
@@ -110,6 +118,18 @@ pub fn relro(b: &[u8]) -> Result<Range, RelocErr> {
     Ok(Range { lo: va & !(PAGE - 1), hi })
 }
 
+/// The ELF header and every program header are file bytes of a segment that begins with the file, at address 0.
+fn headers(b: &[u8]) -> Result<(), RelocErr> {
+    let end = rd(b, 56, 2)?.checked_mul(56).and_then(|n| n.checked_add(rd(b, 32, 8).ok()?)).ok_or(RelocErr::Malformed)?;
+    for s in phdrs(b, PT_LOAD as u64) {
+        let (_, [off, va, len, _]) = s?;
+        if off == 0 && va == 0 && len >= end.max(64) {
+            return Ok(());
+        }
+    }
+    Err(RelocErr::Headers)
+}
+
 /// Where a program goes: what to add to every address in the file, and its read-only-after pages at their run addresses.
 /// A fixed program (`ET_EXEC`) runs where it is linked; a position-independent one is put at `window`, and all of its
 /// relocations are checked here, before the loader maps a page.
@@ -120,6 +140,7 @@ pub fn place(b: &[u8], window: u64) -> Result<(u64, Range), RelocErr> {
     match rd(b, 16, 2)? as u16 {
         ET_EXEC => Ok((0, Range::EMPTY)),
         ET_DYN => {
+            headers(b)?;
             relocate(b, window, &mut |_, _| true)?;
             let r = relro(b)?;
             let hi = r.hi.checked_add(window).ok_or(RelocErr::Relro)?;
@@ -253,6 +274,23 @@ mod tests {
         b[16] = 1;
         assert_eq!(place(&b, 0x20_0000), Err(RelocErr::Type));
         assert_eq!(place(&pie(EM_X86_64, &table(1), &[[0x2000, 1, 0]], (0, 0)), 0), Err(RelocErr::Kind(1)));
+    }
+
+    #[test]
+    fn a_program_carries_its_headers_in_its_memory() {
+        let good = pie(EM_X86_64, &table(0), &[], (0, 0));
+        assert_eq!(place(&good, 0x20_0000), Ok((0x20_0000, Range::EMPTY)));
+        // the first segment's file offset, its address, its length in the file (four headers end at 64 + 4 * 56 = 288)
+        for (at, v) in [(64 + 8, 0x1000u64), (64 + 16, 0x1000), (64 + 32, 287)] {
+            let mut b = good.clone();
+            b[at..at + 8].copy_from_slice(&v.to_le_bytes());
+            assert_eq!(place(&b, 0x20_0000), Err(RelocErr::Headers));
+        }
+        let mut b = good.clone();
+        b[64 + 32..64 + 40].copy_from_slice(&288u64.to_le_bytes());
+        assert!(place(&b, 0x20_0000).is_ok());
+        b[32..40].copy_from_slice(&u64::MAX.to_le_bytes()); // headers past the end of everything
+        assert!(place(&b, 0x20_0000).is_err());
     }
 
     #[test]
