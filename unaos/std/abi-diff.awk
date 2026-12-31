@@ -12,8 +12,8 @@
 #   field <struct>.<field> offset <n> size <n>
 #   const <NAME> <value>
 #
-# abi-check.sh makes the kernel's facts, and two more kinds that a side may leave out: `order <name> (a, b)`, the names
-# of a call's arguments, and `count <name> <n>`, how many a comment of una-abi gives a call for want of `CALLS`.
+# abi-check.sh makes the kernel's facts, and there `count <name> <n>` too: how many arguments a comment of una-abi gives
+# a call that is not in its `CALLS`.
 #
 #   DIFFERENT      the two disagree                                                   exit 1
 #   KERNEL ABSENT  the copy has it and una-abi does not yet: nothing was compared     exit 3, if nothing is different
@@ -41,11 +41,9 @@ function differ(copy, kern) {
 NR == FNR {
     kernel[$1, name] = fact
     if ($1 == "const" && name ~ /^SYS_/) number[$3] = name
-    if ($1 == "call") table = 1
     if ($1 == "field") fields[owner] = fields[owner] " " name
     next
 }
-FNR == 1 && !table { print "abi-check: una-abi has no CALLS: arguments are only counted, by its comments" }
 {
     if ($1 == "call") mine[$2] = 1
     if ($1 == "const" && name ~ /^SYS_/) mine[$3] = 1
@@ -59,14 +57,13 @@ FNR == 1 && !table { print "abi-check: una-abi has no CALLS: arguments are only 
 $1 == "call" && ("const", name) in kernel {
     if (kernel["const", name] != $2) differ("number " $2, kernel["const", name])
     else if (("count", name) in kernel) {
-        if (kernel["count", name] == $5) same++; else differ($5 " arguments", kernel["count", name])
+        if (kernel["count", name] == $5) same++; else differ($5 " arguments", kernel["count", name] ", by its comment")
     } else {
         print "KERNEL ABSENT  the arguments of " name
         absent++
     }
     next
 }
-$1 == "order" { next } # `call` has said it.
 $1 == "call" || ($1 == "const" && name ~ /^SYS_/) {
     n = $1 == "call" ? $2 : $3
     if (n in number) {

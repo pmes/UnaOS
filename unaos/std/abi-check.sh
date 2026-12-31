@@ -10,8 +10,8 @@
 #
 # Without arguments: this tree's una-abi, and target/abi-check. The folder is made anew; the prints stay in it.
 #
-# How many arguments a call has comes from `CALLS` in each crate: the number, the name, and the arguments' names in
-# their order. For a una-abi without it, from its comments: `SYS_X(a, b) -> `.
+# How many arguments a call has comes from `CALLS` in each crate: the number, the name, how many. For a call that is not
+# in una-abi's, from its comment there: `SYS_X(a, b) -> `.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 [ "$#" -le 2 ] || { echo "usage: $0 [una-abi lib.rs [work folder]]" >&2; exit 2; }
@@ -65,8 +65,7 @@ facts() {
         END {
             if (calls) {
                 printf "    for (number, name, args) in %s::CALLS {\n", crate
-                print "        println!(\"call {number} {name} args {}\", args.len());"
-                print "        println!(\"order {name} ({})\", args.join(\", \"));\n    }"
+                print "        println!(\"call {number} {name} args {args}\");\n    }"
             }
             print "}"
             exit bad
@@ -80,8 +79,8 @@ facts std_side 2024 "$ours"
 [ "$(grep -c '^pub const [A-Z]' "$ours")" -eq "$(($(grep -c '^const ' "$w/std_side.txt") + 1))" ] ||
     { echo "abi-check: a constant of unaos-abi was not read" >&2; exit 2; }
 facts kernel_side 2021 "$una" "$(awk '$1 == "const" || $1 == "struct" { printf " %s ", $2 }' "$w/std_side.txt")"
-if ! grep -q '^call ' "$w/kernel_side.txt"; then
-    awk 'match($0, /^\/\/.*SYS_[A-Z0-9_]+\([^)]*\)`? *(->|—|:)/) {
+awk 'NR == FNR { if ($1 == "call") seen[$3] = 1; next }
+    match($0, /^\/\/.*SYS_[A-Z0-9_]+\([^)]*\)`? *(->|—|:)/) {
             t = substr($0, RSTART, RLENGTH)
             sub(/^.*SYS_/, "SYS_", t)
             n = t
@@ -90,7 +89,7 @@ if ! grep -q '^call ' "$w/kernel_side.txt"; then
             sub(/\).*/, "", t)
             if (!(n in seen)) print "count", n, t == "" ? 0 : split(t, a, ",")
             seen[n] = 1
-        }' "$una" >> "$w/kernel_side.txt"
-fi
+        }' "$w/kernel_side.txt" "$una" > "$w/counts"
+cat "$w/counts" >> "$w/kernel_side.txt"
 for f in "$w"/*_side.txt; do LC_ALL=C sort -o "$f" "$f"; done
 awk -v side=std -f "$here/abi-diff.awk" "$w/kernel_side.txt" "$w/std_side.txt"

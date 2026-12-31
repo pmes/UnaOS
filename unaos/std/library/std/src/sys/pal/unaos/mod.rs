@@ -105,7 +105,7 @@ extern "C" fn start() -> ! {
             (*p)();
             p = p.add(1);
         }
-        linked(&raw const main).map_or(1, |main| main(argc, argv))
+        linked(&raw const main).map_or(1, |f| f(argc, argv))
     };
     end_thread_locals();
     exit(code)

@@ -14,7 +14,7 @@ const fn args_of(number: u64) -> usize {
     while CALLS[i].0 != number {
         i += 1;
     }
-    CALLS[i].2.len()
+    CALLS[i].2 as usize
 }
 
 /// One UnaOS call: `N` with `ARGS` arguments, which must be as many as `CALLS` says.
