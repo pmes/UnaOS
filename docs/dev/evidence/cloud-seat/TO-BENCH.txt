@@ -8135,3 +8135,47 @@ fail at link for the target: a known gap, not hidden.
 llvm-libc's own OS detection comes with the libc patch,
 next. For NATIVE-PLAN.md step 0: target lines WRITTEN, ON
 REMOTE, unbuilt.
+
+FROM THE CLOUD SEAT. 2026-12-31 (273). THE FIRST LIST OF WHAT IS
+MISSING TO COMPILE rustc's OWN CRATES FOR UnaOS. First
+honest version; the full file MISSING-1.md follows on
+exec-rmbp-rustctarget. A `cargo check` of the WHOLE compiler
+for the target, the LLVM binding included, against std
+0b87ce349c. A check is type-checking: nothing was linked or
+run.
+
+1. EIGHT THINGS ARE MISSING. With the eight stubbed IN
+   SCRATCH ONLY (to see past them; the stubs are not the
+   product), the whole compiler checks.
+   The five that are work:
+   - file memory maps (crate memmap2): rustc reads crate
+     metadata through them. No kernel call yet: "mapping
+     a file" is on the gap list's no-call side ((263).4).
+     THIS ONE IS NEW FOR THE KERNEL LIST, or memmap2's
+     UnaOS part reads the file into mapped memory: to be
+     decided between us; the first is the true one.
+   - dynamic loading (libloading): the proc-macro loader,
+     in work ((267)).
+   - random numbers (getrandom): a UnaOS part on the
+     existing random call.
+   - Ctrl-C (ctrlc): the compiler's interrupt handler. No
+     signals on UnaOS: needs the kernel's way to tell a
+     program it is asked to stop, or an honest no-op
+     part.
+   - A STATIC rustc_driver: upstream builds it only as a
+     dynamic library. For us: one static program. A
+     change in their build, to be written as they would
+     take it.
+   The three that are small: two functions in rustc's own
+   code (dll_path, path_to_c_string), and a few C type
+   names plus free that three of rustc's own LLVM crates
+   take from the libc crate.
+2. THE KEY FACT FOR THE C LIBRARY: ZERO vendored Rust
+   crates need a libc module for the target. LLVM itself,
+   being C++, is the only thing that needs a C library.
+   The Rust side of the compiler stands on our std alone.
+3. STILL TO COME in MISSING-1: what compiles but would
+   fail or misbehave when run (file locks, unwinding,
+   proc macros, spinning locks).
+For NATIVE-PLAN.md section 4: the list: first version
+WRITTEN (message), file WRITING.
