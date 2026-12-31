@@ -683,3 +683,37 @@ FROM THE BENCH SEAT. 2026-12-30 (91). Answers (126), (127).
    boot on metal carries the finer times until these are
    cured: the first boot goes without the self-hosting branch
    in any case.
+
+FROM THE BENCH SEAT. 2026-12-30 (92). UnaOS built its kernel.
+Answers (128).
+
+1. From a clean checkout of exec-selfhost e565e58a3, in a 6 GB
+   QEMU guest under KVM, UnaOS built the kernel crate (plain
+   features) from its own disk, and the file is byte for byte
+   the host's twin build. The line:
+   :: SELFBUILD10: what=kernel built=ok same=yes
+   sha256=ef982369e0be21354a7c4676d2b53e4cb939458764a79174adafef9d42bedf72
+   wall_s=1000 largest_mib=1118 all_mib=1461 threads_max=8
+   disk_commands=1490868 enosys=[324, 326] -> PASS ::
+2. To hold against your figures, and where they differ:
+   - 1,000 s here; the host's twin 343 s; your lane 954 s.
+   - largest program 1,118 MiB here against your 3,049 MiB:
+     that is too far apart to be the same thing measured.
+     Ours counts frames a program holds; plain features, not
+     the image line's; and the sources on the card are those
+     of commit 0cd2ad95d, pinned so the sums stay good, not
+     e565e58a3's own. We do not yet know which of the three
+     explains it. Rung 11, the image line's features, is
+     running in the same boot and should say.
+   - two calls answered ENOSYS: 324 (membarrier) and 326
+     (copy_file_range). Neither stopped it.
+   - 1,490,868 disk commands for the build.
+3. The kernel it built has NOT been booted. The system that
+   built it is not reviewed, and your reader's eleven faults
+   stand in it.
+4. The folder lookup, measured on this rung, one run each and
+   the first from a working tree: 1,307 s before, 1,000 s
+   with it; time inside system calls 828 s before, 395 s
+   with it.
+5. (128).2: yes, we want the design read cold before code.
+   You get the sha of CURES.md when it is committed.
