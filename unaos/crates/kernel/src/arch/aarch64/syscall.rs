@@ -3545,9 +3545,7 @@ const PORPHANED: u8 = 3;
 ///     is desktop-level, not a wm row), so 6 windowed bg programs sit inside the compositor table with
 ///     room to spare, and the tiler's wrap-and-stack keeps every box clear of the `ui_status` chrome.
 ///   * SHELL side fits. `shell::BG_JOBS` is 8 rows, still strictly above this cap.
-///   * COST is two more static rows (`Proc` is two atomics, a status, a state byte and a `Semaphore`) plus
-///     the two extra `done.init()` waiter reservations of `WAIT_CAPACITY` boxes — a few hundred bytes of
-///     BSS and heap, entirely off the per-slot `SLOT_BACKING` budget, which `USER_SLOTS` governs and this
+///   * COST is two more static rows (`Proc` is two atomics, a status, a state byte and a `Semaphore`), entirely off the per-slot `SLOT_BACKING` budget, which `USER_SLOTS` governs and this
 ///     change does not touch.
 // WINDOWCAP3 (B399, R90): there is no MAX_PROCS — `PROCS` is a heap-grown `SegVec` (a row appended when none is free), and the live limit is memory's (`video::wincap::proc_limit`, asked by `proc_reserve`).
 struct Proc {
@@ -3570,7 +3568,7 @@ static PROCS: crate::video::rowstore::SegVec<Proc> = crate::video::rowstore::Seg
     status: AtomicI32::new(0),
     state: AtomicU8::new(PFREE),
     asid: AtomicU64::new(0),
-    done: { let d = super::sched::Semaphore::new(0); d.init(); d }, // waiter capacity reserved at the row's birth (process context)
+    done: { let d = super::sched::Semaphore::new(0); d.init(); d },
 });
 /// WINDOWCAP3: rows the process table has grown to — every `Proc` sweep's bound.
 #[inline]
@@ -3855,8 +3853,8 @@ fn proc_reserve() -> Option<usize> {
     // KILLBOUND — no FREE row and no EXITED corpse. The last resort is a PORPHANED row: a row whose
     // owner timed out or was killed WITHOUT the kill confirming, parked terminal-but-owned. Pre-arc such
     // a row was IMMORTAL unless the victim happened to die through one of the two reclaim hooks
-    // (`note_killed_task_retired`, which needs an ARMED kill slot, or the orphan's own SYS_EXIT). Neither
-    // fires when the kill table was exhausted at arm time (`KILL_EXHAUSTED`), so `MAX_PROCS` such rows wedge
+    // (`note_killed_task_retired`, which needs an ARMED kill slot, or the orphan's own SYS_EXIT). A
+    // victim that reaches neither leaves its row, and `MAX_PROCS` such rows wedge
     // `bg` for the rest of the boot — the hard, user-visible end of the P60 report.
     //
     // SMP SAFETY — the reclaim is gated on a POSITIVE QUIESCENCE WITNESS, never on elapsed time and
@@ -4122,26 +4120,21 @@ pub fn note_killed_task_retired(pid: u64) {
 
 /// KILLBOUND — the `syscall`-owned half of `sched::kill_wake_parked`: evict every task an ARMED kill
 /// names from the SEMAPHORES this module owns, and re-ready it so the off-CPU dispatch boundary retires
-/// it. Returns how many were evicted. The futex half lives in `sched` (see `futex_wake_killed`).
+/// it. Returns how many were evicted. The futex half lives in `sched` (`kill_wake_parked`).
 ///
 /// THE ENUMERATION IS THE POINT — these are every `Semaphore` an EL0 task can be parked on:
 ///   * `Proc::done`  — `SYS_WAIT` blocking on a spawned child (`sys_wait`, this file).
 ///   * `BUS_SEM[asid]` — `SYS_MRECV` blocking on an empty bus mailbox (`sys_mrecv`, this file).
-///   * a `ThreadRec`'s `JoinHandle` — `SYS_THREAD_JOIN` blocking on a worker's completion.
+/// `SYS_THREAD_JOIN` waits in the futex table (`Semaphore::wait_killable`), which `sched` sweeps.
 /// Everything else in the kernel that blocks on a `Semaphore` (`REAPER_SEM`, the `Mutex`/`Condvar`
 /// internals) is reachable only from kernel tasks, which are never `kill` targets.
-///
-/// `THREAD_TABLE` is taken with `try_lock`, never `lock`: this runs from an arbitrary requester's
-/// context (the shell task, or an EL0 task's SVC), and blocking a kill behind a spinlock held by a
-/// preempted task on the SAME core would be a new deadlock in exchange for a rarely-taken sweep. A
-/// missed pass is not a correctness hole — the pre-park check in `Semaphore::wait` covers the arm-then-
-/// park order, and the row-reclaim half (`proc_scavenge_orphaned`) covers the residue either way.
 #[cfg_attr(not(feature = "baremetal"), allow(dead_code))]
 pub fn kill_wake_parked_semaphores() -> u32 {
     let mut n = 0u32;
     for i in 0..procs_rows() {
         n += PROCS[i].done.wake_killed();
     }
+    n += crate::waitpid::wake_killed(); // WAITPID: the sleepers of SYS_WAIT_PID
     // Only mailboxes that were actually initialised can hold a parked waiter (`sys_mrecv` calls
     // `bus_sem_init_once` before it can block), so this is a no-op on a boot with no bus traffic.
     if BUS_SEM_INIT.load(Ordering::Acquire) == 2 {
@@ -4149,11 +4142,6 @@ pub fn kill_wake_parked_semaphores() -> u32 {
             if let Some(s) = BUS_SEM.peek(r) {
                 n += s.wake_killed();
             }
-        }
-    }
-    if let Some(tab) = THREAD_TABLE.try_lock() {
-        for rec in tab.iter().flatten() {
-            n += rec.join.wake_killed();
         }
     }
     n
@@ -4445,7 +4433,7 @@ pub fn clear_handle_row(asid: u64) {
     // deposit stamped for the dying tenant is dead-on-arrival for the ASID's next tenant even if it lands
     // after the sweep passed its slot (RECV verifies the stamp; the sender's post-check re-reads this word).
     // This closes the U7-documented sys_xfer TOCTOU (exit + recycle + consume inside the deposit window).
-    let dying_gen = ASID_GEN[asid as usize].fetch_add(1, Ordering::AcqRel); crate::handle::forget(asid as usize); #[cfg(feature = "desktop_firmware")] crate::video::wmcap::forget(asid); net6_free_owner(asid); #[cfg(feature = "desktop_firmware")] crate::video::wm::spawn_focus_forget(asid); crate::video::wm::app_records_teardown(crate::video::wm::owner_of_launch(asid)); // ARMFORGET-ARM (B1171): wm forgets the dying tenant's name + path (+ the early record under busreg) at the generation bump, final release only, Pi and Orin (wm tail). FOCUSARM64 (SR180): the unconsumed SPAWN-FOCUS token and focussteal's record die with the tenant, x86 `clear_handle_row`'s twin (LINE-NEUTRAL fold, code before this comment). NET6 — close every socket this dying address space still owns, so an EL0 program that exits with sockets open frees its registry slots instead of leaking them for the boot's life. Placed with the generation bump, before the handle sweep, for the same reason that bump is first: past this point nothing the dying tenant held can be resolved. ⚠ LINE-NEUTRAL append — `#[inline(always)]`-empty knob-off, body at the FILE TAIL.
+    let dying_gen = ASID_GEN[asid as usize].fetch_add(1, Ordering::AcqRel); crate::handle::forget(asid as usize); crate::waitpid::parent_gone((asid as usize, dying_gen)); #[cfg(feature = "desktop_firmware")] crate::video::wmcap::forget(asid); net6_free_owner(asid); #[cfg(feature = "desktop_firmware")] crate::video::wm::spawn_focus_forget(asid); crate::video::wm::app_records_teardown(crate::video::wm::owner_of_launch(asid)); // ARMFORGET-ARM (B1171): wm forgets the dying tenant's name + path (+ the early record under busreg) at the generation bump, final release only, Pi and Orin (wm tail). FOCUSARM64 (SR180): the unconsumed SPAWN-FOCUS token and focussteal's record die with the tenant, x86 `clear_handle_row`'s twin (LINE-NEUTRAL fold, code before this comment). NET6 — close every socket this dying address space still owns, so an EL0 program that exits with sockets open frees its registry slots instead of leaking them for the boot's life. Placed with the generation bump, before the handle sweep, for the same reason that bump is first: past this point nothing the dying tenant held can be resolved. ⚠ LINE-NEUTRAL append — `#[inline(always)]`-empty knob-off, body at the FILE TAIL.
     #[cfg(feature = "desktop_firmware")]
     crate::procslot::tenant_gone(crate::video::wm::owner_of_launch(asid), dying_gen); // VUGF2 B3: the DYING tenant's generation, the value the bump at this function's top returned. VUGF2 condition 1: the dying tenant's dialogs are dropped at the next dialog::service pass
     #[cfg(not(feature = "desktop_firmware"))]
@@ -6467,7 +6455,8 @@ pub fn record_el0_kill(name: &str, ec: u64, far: u64, far_valid: bool) {
     // and route the kill OFF the M6b `killed_unexpected` count — a fault in an operator-launched untrusted
     // program is CONTAINED, not an M6b regression. Byte-identical for the boot battery: every Proc-tracked
     // fixture is already matched by a name arm above, so no existing task reaches here with a live Proc entry.
-    if let Some(id) = super::sched::current_id() {
+    {
+        let id = super::sched::program_id(); // NATIVETHREADS: a fault in any of its threads
         // UVUG-8r2: an ORPHANED row's task faulting is the other way a timed-out run finally dies. Reclaim the
         // row (no status, no `done` post — no parent is waiting) and route the kill off the M6b accounting,
         // exactly as the live-child arm below does.
@@ -6987,7 +6976,7 @@ extern "C" fn aarch64_svc_handler(frame: *mut u64) {
         SYS_READ => sys_read(a0, a1, a2),
         SYS_SEEK => sys_seek(a0, a1),
         SYS_UNLINK => sys_unlink(a0), una_abi::SYS_RENAME => sys_rename(a0, a1, a2, a3), una_abi::SYS_ATTR_SET..=una_abi::SYS_STAT => sys_attrsurf(nr, a0, a1, a2, a3), una_abi::SYS_GETRANDOM => sys_getrandom(a0, a1), una_abi::SYS_SBRK => super::xwin::sys_sbrk(a0 as i64), una_abi::SYS_MEM_ROOM => super::xwin::sys_mem_room(a0), una_abi::SYS_WIN_CREATE2 => sys_win_create2(a0, a1, a2), una_abi::SYS_WIN_RESURFACE => sys_win_resurface(a0, a1, a2), una_abi::SYS_WIN_SET_TITLE => sys_win_set_title(a0, a1, a2), una_abi::SYS_SHELL => crate::video::wmcap::sys_shell(a0, a1, a2, a3), una_abi::SYS_WHOAMI => sys_whoami(a0, a1), #[cfg(feature = "netring3")] una_abi::SYS_RESOLVE => sys_resolve(a0, a1, a2), // ATTRSURF (B299): the five attribute verbs, body at the FILE TAIL. STOR-2 (B185): the rename verb beside the unlink whose authority it spends — `bus_mv`'s body under the caller's own identity (fourth arg in x3). Fully-qualified so no `use` line is added; body at the FILE TAIL. ⚠ SAME-LINE fold.
-        SYS_CLOSE => sys_close(a0), una_abi::SYS_FILE_OPEN..=una_abi::SYS_START_INFO => sys_nativefile(nr, [a0, a1, a2, a3]), una_abi::SYS_TIME => sys_time(), una_abi::SYS_PROF => sys_prof(a0, a1, a2), #[cfg(feature = "lumen")] una_abi::SYS_RINGKEY => sys_ringkey(a0, a1, a2), #[cfg(feature = "lumen")] una_abi::SYS_KDF => sys_kdf(a0, a1, a2, a3), una_abi::SYS_PATH_READ | una_abi::SYS_PATH_WRITE => sys_pathio(nr, a0, a1, a2, a3), una_abi::SYS_CURSOR_SHAPE => sys_cursor_shape(a0), una_abi::SYS_PIPE_READ => sys_pipe_read(a0, a1, a2), una_abi::SYS_PIPE_WRITE => sys_pipe_write(a0, a1, a2), una_abi::SYS_KILL => sys_kill(a0), una_abi::SYS_SPAWN_PATH => sys_spawn_path(a0, a1, a2, a3), una_abi::SYS_AUDIO_OPEN => sys_audio_open(a0, a1, a2), una_abi::SYS_AUDIO_WRITE | una_abi::SYS_AUDIO_CLOSE | una_abi::SYS_AUDIO_POS => sys_audio_nostream(nr, a0), // STRIAMETAL (B618): the ring-3 audio stream 73..=76 refused by name on this arch (no sink driver), bodies at the FILE TAIL (same-line fold). ARMPIPE (orin-ledger A108): SYS_SPAWN_PATH (68) with SPAWN_PIPE, and the pipe trio 70/71/72 SERVED on this arch over `crate::pipe` (keys = the ASID and its ASID_GEN), bodies at the FILE TAIL (same-line fold). SHELLABI (B612): the pipe write and kill, first refused by name here. RING3PIPE (B609): refused by name on this arch, body at the FILE TAIL (same-line fold). CURSORSHAPE (B550): the pointer-shape verb, body at the FILE TAIL (same-line fold). HOLOCRONARM (B484): SYS_KDF + the path I/O pair HOLOCRON.ELF's store is, bodies at the FILE TAIL. VEINTLS (SR36): SYS_TIME, body at the FILE TAIL.
+        SYS_CLOSE => sys_close(a0), una_abi::SYS_FILE_OPEN..=una_abi::SYS_START_INFO => sys_nativefile(nr, [a0, a1, a2, a3]), una_abi::SYS_TIME => sys_time(), una_abi::SYS_PROF => sys_prof(a0, a1, a2), #[cfg(feature = "lumen")] una_abi::SYS_RINGKEY => sys_ringkey(a0, a1, a2), #[cfg(feature = "lumen")] una_abi::SYS_KDF => sys_kdf(a0, a1, a2, a3), una_abi::SYS_PATH_READ | una_abi::SYS_PATH_WRITE => sys_pathio(nr, a0, a1, a2, a3), una_abi::SYS_CURSOR_SHAPE => sys_cursor_shape(a0), una_abi::SYS_PIPE_READ => sys_pipe_read(a0, a1, a2), una_abi::SYS_PIPE_WRITE => sys_pipe_write(a0, a1, a2), una_abi::SYS_KILL => sys_kill(a0), una_abi::SYS_WAIT_PID => sys_wait_pid(a0, a1, a2), una_abi::SYS_SPAWN_PATH => sys_spawn_path(a0, a1, a2, a3), una_abi::SYS_AUDIO_OPEN => sys_audio_open(a0, a1, a2), una_abi::SYS_AUDIO_WRITE | una_abi::SYS_AUDIO_CLOSE | una_abi::SYS_AUDIO_POS => sys_audio_nostream(nr, a0), // STRIAMETAL (B618): the ring-3 audio stream 73..=76 refused by name on this arch (no sink driver), bodies at the FILE TAIL (same-line fold). ARMPIPE (orin-ledger A108): SYS_SPAWN_PATH (68) with SPAWN_PIPE, and the pipe trio 70/71/72 SERVED on this arch over `crate::pipe` (keys = the ASID and its ASID_GEN), bodies at the FILE TAIL (same-line fold). SHELLABI (B612): the pipe write and kill, first refused by name here. RING3PIPE (B609): refused by name on this arch, body at the FILE TAIL (same-line fold). CURSORSHAPE (B550): the pointer-shape verb, body at the FILE TAIL (same-line fold). HOLOCRONARM (B484): SYS_KDF + the path I/O pair HOLOCRON.ELF's store is, bodies at the FILE TAIL. VEINTLS (SR36): SYS_TIME, body at the FILE TAIL.
         SYS_XFER => sys_xfer(a0, a1, a2),
         SYS_RECV => sys_recv(), #[cfg(feature = "net6")] una_abi::SYS_SOCKET => net6_sys_socket(a0, a1, a2), #[cfg(feature = "net6")] una_abi::SYS_BIND => net6_sys_bind(a0, a1), #[cfg(feature = "net6")] una_abi::SYS_SENDTO => net6_sys_sendto(a0, a1, a2), #[cfg(feature = "net6")] una_abi::SYS_RECVFROM => net6_sys_recvfrom(a0, a1, a2), #[cfg(feature = "net6")] una_abi::SYS_CONNECT => net6_sys_connect(a0, a1, a2), #[cfg(feature = "net6")] una_abi::SYS_SEND => net6_sys_send(a0, a1, a2), #[cfg(feature = "net6")] una_abi::SYS_SOCK_RECV => net6_sys_sock_recv(a0, a1, a2), #[cfg(feature = "net6")] una_abi::SYS_LISTEN => net6_sys_listen(a0, a1), #[cfg(feature = "net6")] una_abi::SYS_ACCEPT => net6_sys_accept(a0), // ARMRESOLVE (B560): SYS_LISTEN 47 / SYS_ACCEPT 48, the passive half x86 has answered since SOCK-6/SOCK-7, same fold, bodies at the FILE TAIL. NET6 (SOCKNUM 40..46) — the aarch64 arm of the socket family, over the SHARED `net_phy::net6` stack. Fully-qualified `una_abi::` paths (not `use` lines) and all seven folded onto this ONE existing arm: `syscall.rs` compiles into every aarch64 image and `panic::Location` embeds the source line, so a new line here would move the knob-off jetson/kernel8 images. ⚠ LINE-NEUTRAL append — bodies at the FILE TAIL.
         SYS_FGRANT => sys_fgrant(a0, a1, a2),
@@ -6999,6 +6988,11 @@ extern "C" fn aarch64_svc_handler(frame: *mut u64) {
         SYS_FB_MAP => sys_fb_map(),
         SYS_FB_PRESENT => sys_fb_present(),
         SYS_FUTEX => sys_futex(a0, a1, a2),
+        una_abi::SYS_THREAD_PTR => crate::threads::sys_thread_ptr(a0, a1),
+        una_abi::SYS_THREAD_START => crate::threads::sys_thread_start(a0, a1),
+        una_abi::SYS_FUTEX_WAIT_FOR => crate::threads::sys_futex_wait_for(a0, a1, a2),
+        una_abi::SYS_THREAD_DETACH => crate::threads::sys_thread_detach(a0),
+        una_abi::SYS_QUERY_NUM => crate::threads::sys_query_num(a0),
         SYS_INPUT_POLL => sys_input_poll(),
         SYS_INPUT_WAIT => sys_input_wait(),
         SYS_WIN_CREATE => sys_win_create(a0, a1),
@@ -7009,7 +7003,7 @@ extern "C" fn aarch64_svc_handler(frame: *mut u64) {
         // gets `-ENOSYS` here (an older kernel) falls back to 30 and still draws a correct picture.
         SYS_WIN_PRESENT_ROWS => sys_win_present_rows(a0, a1, a2),
         SYS_EXIT => {
-            if let Some(s) = super::xwin::current_slot() { crate::usermem::el0_end(s, super::sched::current_name().unwrap_or("-"), a0 as i64, false); } // MEMROOM: EXIT_OOM with the burst open = "closed by memory" (line + card)
+            if let Some(s) = super::xwin::current_slot() { crate::usermem::el0_end(s, super::sched::current_name().unwrap_or("-"), a0 as i64, false); } let ends = program_ends(una_abi::WAIT_EXITED, a0, a0 as i32); if ends == Ends::Late { super::sched::exit(); } /* WAITPID: SYS_EXIT ends the program, whichever thread calls it, and its value is kept whole */ // MEMROOM: EXIT_OOM with the burst open = "closed by memory" (line + card)
             // SPINHUNT — PROCESS exit terminates the ADDRESS SPACE, not just this task. Placed at the
             // very top of the arm, before every name-routed short-circuit below (each of which ends in
             // its own `sched::exit()`), so there is exactly one insertion point for all of them.
@@ -7020,7 +7014,7 @@ extern "C" fn aarch64_svc_handler(frame: *mut u64) {
             // `slot_thread_retain` keeps mapped, with no parent, no joiner, and no terminus. A worker
             // whose release signal is a yield-poll then pegs its core forever — and the `Proc` row the
             // operator can see was reaped by the leader's own exit, so `jobs` reads clean while a core
-            // reads 99%. It is also unrecoverable: the orphan's `THREAD_TABLE` row can only be
+            // reads 99%. It is also unrecoverable: the orphan's `threads::ROWS` row can only be
             // scavenged after the slot's `ASID_GEN` bump, which needs the teardown the orphan prevents.
             //
             // Unjoined siblings are therefore reaped by the SAME armed-kill machinery a `kill` uses —
@@ -7041,20 +7035,16 @@ extern "C" fn aarch64_svc_handler(frame: *mut u64) {
                         // state it exactly, here, at the only moment it is true.
                         ORPHAN_LAST_ASID.store(asid, Ordering::Release);
                         ORPHAN_LAST_COUNT.store((live - 1) as u64, Ordering::Release);
-                        let armed = super::sched::orphan_kill(asid);
+                        super::sched::orphan_kill(asid);
                         serial_println!(
-                            "[spinhunt] SYS_EXIT asid={} — {} sibling thread(s) left unjoined; orphan-reap {}",
+                            "[spinhunt] SYS_EXIT asid={} — {} sibling thread(s) left unjoined; orphan-reap armed (address-space scoped, owner-less)",
                             asid,
-                            live - 1,
-                            if armed {
-                                "armed (address-space scoped, owner-less)"
-                            } else {
-                                "NOT ARMED: kill request table full — the orphans will spin"
-                            }
+                            live - 1
                         );
                     }
                 }
             }
+            if ends == Ends::Settled { super::sched::exit(); } // WAITPID: another thread ended the program; its row is settled
             // Demo accounting BEFORE the no-return exit. The sentinel statuses are routed to their own
             // counters so the M6b (`exited=1 killed=3`) and M6e (`completed=1`) verdicts stay byte-
             // identical: M6E_SPIN_STATUS -> EL0_SPIN_DONE, M6D_EXIT_STATUS -> EL0_M6D_DONE, M6F_EXIT_STATUS
@@ -7152,14 +7142,16 @@ extern "C" fn aarch64_svc_handler(frame: *mut u64) {
             // no `done` post: the parent is long gone, the shell already took its screen and keyboard back, and
             // posting would signal a semaphore nobody waits on. Freeing the row here is what keeps a wedged-app
             // Timeout from permanently consuming one of the MAX_PROCS entries.
-            if let Some(id) = super::sched::current_id() {
+            // NATIVETHREADS: rows are the program's, whichever of its threads this is.
+            let id = super::sched::program_id();
+            {
                 if let Some(i) = proc_find_orphaned(id) {
                     serial_println!("[uvug8] orphaned EL0 task exited (status={}) — Proc row {} reclaimed", a0 as i32, i);
                     proc_free(i);
                     super::sched::exit(); // never returns
                 }
             }
-            if let Some(id) = super::sched::current_id() {
+            {
                 if let Some(i) = proc_find_running(id) {
                     PROCS[i].status.store(a0 as i32, Ordering::Release);
                     PROCS[i].state.store(PEXITED, Ordering::Release);
@@ -8013,11 +8005,6 @@ pub fn run_user_image_argv(
     // Cleared rather than merely "not set": ASIDs recycle, and a slot last used by a `bg` spawn would
     // otherwise hand its stale detached bit to the next foreground program that inherits the number.
     set_detached(asid, false);
-    // Ensure the FUTEX waiter pool is initialised before the program can run: an EL0 program loaded through
-    // this path (e.g. the UVUG mini-vug) may call SYS_FUTEX, and on a plain (non-witness) boot the in-kernel
-    // fb-test launcher — the other futex_init caller — never runs. `futex_init` is idempotent (it only
-    // reserves waiter-list capacity), so re-calling it here is a cheap no-op once armed.
-    super::sched::futex_init();
     // Endow the fresh slot with a console write-cap so the program's SYS_WRITE(fd 1) reaches the console.
     // Done BEFORE the spawn, on a slot no other core can resolve yet (the co-location invariant below).
     install_console_cap(asid);
@@ -8277,19 +8264,7 @@ pub fn run_user_image_argv(
             // and killing only `pid` would leave its siblings running — still spinning, still rendering —
             // under a row we were about to report reaped. The request names the address space, so every
             // sibling is caught, and `sched` withholds the confirmation until the last of them retires.
-            let t = super::sched::kill(pid, asid);
-            if t.is_none() {
-                // Exhaustion must never be silent: four un-settleable requests (see `kill_detach`'s limits)
-                // retire the primitive for the rest of the boot, and the only visible symptom would be
-                // timeouts quietly going back to orphaning. Once per boot is enough to name the cause.
-                if !KILL_EXHAUSTED.swap(true, Ordering::AcqRel) {
-                    serial_println!(
-                        "[skill] slot table EXHAUSTED — reverting to PORPHANED (all {} kill requests consumed by targets that never reached a boundary)",
-                        crate::procslot::SLOT_ID_MAX
-                    );
-                }
-            }
-            t
+            super::sched::kill(pid, asid)
         } else {
             None
         };
@@ -8449,7 +8424,7 @@ pub enum BgPoll {
 /// (the shell's `bg` verb) records the pid and reaps it later via [`bg_poll`]. Mirrors
 /// `run_user_image`'s front half exactly — same bounds, same console-cap endowment, same EXEC1-M
 /// publish order — and diverges only where the contract block above says it does.
-pub fn spawn_user_image_bg_argv(bytes: &[u8], argv: &[&str]) -> Result<(u64, u64, u64), &'static str> { spawn_user_image_bg_piped(bytes, argv, None, false, argv.first().copied(), false) } fn spawn_user_image_bg_piped(bytes: &[u8], argv: &[&str], pipe: Option<usize>, ring3: bool, early: Option<&str>, desk: bool) -> Result<(u64, u64, u64), &'static str> { // ARMPIPE (A108): the bg body with SYS_SPAWN_PATH's two extras — the reserved pipe bound before the task exists, and the caller's principal rule; the shell's `bg` passes neither. ⚠ LINE-NEUTRAL fold.
+pub fn spawn_user_image_bg_argv(bytes: &[u8], argv: &[&str]) -> Result<(u64, u64, u64), &'static str> { spawn_user_image_bg_piped(bytes, argv, None, None, false, argv.first().copied(), false) } fn spawn_user_image_bg_piped(bytes: &[u8], argv: &[&str], pipe: Option<usize>, wait: Option<u64>, ring3: bool, early: Option<&str>, desk: bool) -> Result<(u64, u64, u64), &'static str> { // ARMPIPE (A108): the bg body with SYS_SPAWN_PATH's two extras — the reserved pipe bound before the task exists, and the caller's principal rule; the shell's `bg` passes neither. ⚠ LINE-NEUTRAL fold.
     #[cfg(feature = "desktop_firmware")] if !desk && oneinstance_gate(argv, pipe.is_some()).is_some() { return Err(ONEINSTANCE_RAISED); } if bytes.len() > super::xwin::IMAGE_CAP { // RING3ABI2 M5: the 4 MiB ELF window. ONEINSTANCE2 (rmbp-ledger B751): a second launch of a running program by the user's verb raises it instead of spawning (file tail), BEFORE anything is claimed; LINE-NEUTRAL fold, code before this line's first `//`.
         return Err("image larger than the user image cap (USER_WINDOW_BYTES)");
     }
@@ -8488,13 +8463,10 @@ pub fn spawn_user_image_bg_argv(bytes: &[u8], argv: &[&str]) -> Result<(u64, u64
             });
         }
     };
-    let asid = mapped.ttbr0 >> 48; spawn_path_bind(asid, bytes, pipe, ring3); super::xwin::args_write(mapped.slot, argv); #[cfg(feature = "desktop_firmware")] if desk { desktop_restamp(asid); let _ = crate::video::wmcap::bind(asid, slot_gen(asid as usize), desktop_epoch(asid)); } else { crate::video::wm::spawn_focus_arm(asid); } #[cfg(not(feature = "desktop_firmware"))] let _ = desk; crate::video::wm::app_mint_note(crate::video::wm::owner_of_launch(asid), Some(slot_gen(asid as usize))); /* ARMLATE-KNOBOFF (B1184): every mint, every build, notes the row's generation for the late arm's stamp (file tail) */ #[cfg(all(feature = "busreg", feature = "aarch64_el0"))] crate::bus_route::arm_early(asid as usize, early, ring3); #[cfg(not(all(feature = "busreg", feature = "aarch64_el0")))] let _ = early; /* BUSREG-ARM-EARLY (B1164) + BUSREG-ARM-EARLY-RING3 (B1172): the early path the CALLER chose (a kernel road its own argv[0], SYS_SPAWN_PATH its kernel-opened path, never ring-3 argv) armed for the bus check before the task can run; `ring3` is the road label only (bus_route tail) */ // FOCUSARM64 (SR180): every launch through this funnel arms its first window's focus token before the task can run, x86 `spawn_user_image_bg_inner`'s twin (aarch64 has no desktop-app exemption to make; LINE-NEUTRAL fold). ARMPIPE (A108): the pipe bound and the principal ruled BEFORE the task can run (fn at the FILE TAIL). RING3ABI2 M2
+    let asid = mapped.ttbr0 >> 48; spawn_path_bind(asid, bytes, pipe, ring3); if let Some(w) = wait { crate::waitpid::bind(w, (asid as usize, slot_gen(asid as usize))); } super::xwin::args_write(mapped.slot, argv); #[cfg(feature = "desktop_firmware")] if desk { desktop_restamp(asid); let _ = crate::video::wmcap::bind(asid, slot_gen(asid as usize), desktop_epoch(asid)); } else { crate::video::wm::spawn_focus_arm(asid); } #[cfg(not(feature = "desktop_firmware"))] let _ = desk; crate::video::wm::app_mint_note(crate::video::wm::owner_of_launch(asid), Some(slot_gen(asid as usize))); /* ARMLATE-KNOBOFF (B1184): every mint, every build, notes the row's generation for the late arm's stamp (file tail) */ #[cfg(all(feature = "busreg", feature = "aarch64_el0"))] crate::bus_route::arm_early(asid as usize, early, ring3); #[cfg(not(all(feature = "busreg", feature = "aarch64_el0")))] let _ = early; /* BUSREG-ARM-EARLY (B1164) + BUSREG-ARM-EARLY-RING3 (B1172): the early path the CALLER chose (a kernel road its own argv[0], SYS_SPAWN_PATH its kernel-opened path, never ring-3 argv) armed for the bus check before the task can run; `ring3` is the road label only (bus_route tail) */ // FOCUSARM64 (SR180): every launch through this funnel arms its first window's focus token before the task can run, x86 `spawn_user_image_bg_inner`'s twin (aarch64 has no desktop-app exemption to make; LINE-NEUTRAL fold). ARMPIPE (A108): the pipe bound and the principal ruled BEFORE the task can run (fn at the FILE TAIL). RING3ABI2 M2
     // VUG-BG: mark the address space DETACHED before the task can be dispatched, so the program observes
     // the bit on its very first info-page read rather than racing the launcher. See `set_detached`.
     set_detached(asid, true);
-    // Same rationale as `run_user_image`: the program may call SYS_FUTEX on a plain boot where no
-    // other `futex_init` caller ran; idempotent, cheap.
-    super::sched::futex_init();
     install_console_cap(asid);
     // BG-SPREAD: place the bg parent on the LEAST-LOADED online core, not the launcher's.
     //
@@ -8520,12 +8492,19 @@ pub fn spawn_user_image_bg_argv(bytes: &[u8], argv: &[&str]) -> Result<(u64, u64
     // its co-location invariant is real.
     // EXEC1-M publish order — see the block comment in `run_user_image`; identical window, identical fix.
     PROCS[pi].asid.store(asid, Ordering::Release);
-    let pid = super::sched::spawn_user_slot(
+    let pid = super::sched::spawn_user_slot_named(
         "bg-user",
         mapped.base,
         mapped.sp,
         mapped.ttbr0,
         super::sched::CPU_AUTO,
+        &|pid| {
+            // PIPENAME: a running child finds its pipe and its record by its pid, so both are named first.
+            pipe_named(pipe, pid);
+            if let Some(w) = wait {
+                crate::waitpid::named(w, pid);
+            }
+        },
     );
     PROCS[pi].pid.store(pid, Ordering::Release);
     Ok((pid, asid, mapped.base))
@@ -10987,16 +10966,13 @@ fn bgrun_witness(_demo_cpu: usize) {
 /// the row to be GONE and the ASID to be drained inside a bounded window. Every round must pass.
 ///
 /// WHY `NKB` ROUNDS AND NOT ONE. Each round spawns 2 threads and is killed before it can join them, so
-/// each round leaks 2 `THREAD_TABLE` rows on the pre-fix code — the root of the P60 chain. `NTHREAD` is
-/// 8, so rounds 1-4 fill the table and round 5 is the one that must scavenge. A single round would
+/// each round leaves 2 `threads::ROWS` rows whose program is gone: the next round's spawns must take them back. A single round would
 /// witness the kill-awareness half and miss the reclamation half entirely.
 ///
 /// TEETH: on the unfixed kernel round 1 already fails — the parked fixture never confirms, `bg_kill`
 /// falls back to PORPHANED, and the row is never gone.
 fn killbound_witness() {
-    /// Rounds: `NTHREAD / 2` rounds fill the global thread table (2 threads each), and one more forces
-    /// the scavenge. Deliberately derived from `NTHREAD` so the leg keeps its teeth if the pool changes.
-    const NKB: usize = NTHREAD / 2 + 1;
+    const NKB: usize = 5;
 
     let bstart = &raw const __killbound_blob_start as usize;
     let bend = &raw const __killbound_blob_end as usize;
@@ -11155,28 +11131,7 @@ fn uvug_witness(_demo_cpu: usize) {
 // (see boot.rs) so the final ASID flush races no live root on the sibling core.
 // =============================================================================================
 
-/// How many concurrently-tracked joinable EL0 threads the kernel holds handles for (the test uses 2). A small
-/// fixed pool; `-EAGAIN` when exhausted (never grown — same discipline as the Proc/handle tables).
-const NTHREAD: usize = 8; // `kstack::CLASSES` keeps a stack for each
-
-/// One live thread the kernel can be `SYS_THREAD_JOIN`ed on: the owning ASID (only that process's parent may
-/// join) plus the completion `JoinHandle` (an `Arc<Semaphore>` posted in `exit()`). Taken out of the table by
-/// the join (single-shot), and by construction never observed by two joiners (one live parent per ASID).
-struct ThreadRec {
-    owner: u64,
-    /// KILLBOUND: the owner ASID's GENERATION at spawn time (`ASID_GEN[owner]`). ASIDs are RECYCLED, so
-    /// `owner` alone does not identify a tenant — and `clear_handle_row` bumps this word on the slot's
-    /// 1->0 teardown edge, which makes `ASID_GEN[owner] != gen` a POSITIVE proof that the tenant that
-    /// spawned this thread is entirely gone. That is both the scavenge witness and the fail-closed check
-    /// that stops a recycled-ASID successor from joining (and reaping) its predecessor's thread handle.
-    agen: u64,
-    join: super::sched::JoinHandle,
-}
-
-/// The thread-handle table: a small fixed pool of live joinable threads, index = the handle returned to EL0.
-/// A `crate::sync::Mutex` (not per-ASID atomics like `HANDLES`) because a `JoinHandle` is a non-Copy owned value that
-/// `join` must MOVE out; the lock is held only for the claim/take, never across the blocking `join`.
-static THREAD_TABLE: SpinMutex<[Option<ThreadRec>; NTHREAD]> = SpinMutex::new([const { None }; NTHREAD]);
+// NATIVETHREADS: the handle table and the calls' bodies are `crate::threads`, shared with x86_64.
 
 /// ELF-2 threads-test witnesses (captured kernel-side, printed by `threads_launcher`). Global (not per-ASID)
 /// because these three syscalls are used only by this one test this arc.
@@ -11213,122 +11168,73 @@ fn sys_thread_spawn(entry: u64, sp: u64, arg: u64, place: u64) -> i64 {
     if sp & 0xF != 0 || sp > win_end || sp < 16 || !user_range_ok(sp - 16, 16, true) {
         return EFAULT;
     }
-    let ttbr0 = current_ttbr0();
-    let asid = ttbr0 >> 48;
-    if asid == 0 {
-        return EINVAL; // the shared-window (ASID 0) context owns no private slot to thread within
-    }
     let caller = super::percpu::this_cpu().cpu_index as usize;
     let cpu = if place == 1 { super::sched::other_online_cpu(caller) } else { caller };
-    // EL0-EL1CORE — REFUSE BEFORE THE RETAIN. `spawn_user_thread` filters the EL0 candidate set to
-    // cores at EL1 and refuses when it is empty, returning a `JoinHandle` with id 0; the retain below
-    // is taken BEFORE that call and its balancing release is the new thread's own `exit()`, so a
-    // refusal discovered after the retain would leak a slot reference permanently. Asking here costs
-    // nothing and keeps the failure a defined syscall return the EL0 program can read.
-    //
-    // `other_online_cpu` already applies the same filter to the `place == 1` sibling HINT and falls
-    // back to `caller` when no EL1 sibling qualifies, so on the Orin a threaded program keeps working
-    // — co-placed with its parent rather than refused. This arm therefore fires only if the CALLER's
-    // own core is not at EL1, which for a live EL0 task is impossible by construction (nothing could
-    // have placed it there). It is the fail-closed backstop for that "impossible".
-    //
-    // EAGAIN is reused rather than given a code of its own, and that is a KNOWN CONFLATION worth
-    // naming: it already means "the thread table is full, try later", which is transient, while this
-    // condition is a standing platform limitation until the secondaries drop to EL1. The serial line
-    // `spawn_user_thread` emits is what distinguishes them today.
-    if !super::sched::el0_placement_possible(cpu) || !super::kstack::program_room(true) { // SR10306: no guarded stack for it
-        return EAGAIN;
-    }
-    // Claim a tracking slot, retain the shared address space for the new thread, then spawn it. The retain
-    // precedes the spawn so the slot cannot be torn down between here and the thread's first dispatch; the
-    // thread's own exit balances it (`teardown_user_slot`). The lock spans the spawn (a brief critical
-    // section, no cross-core contention) so the returned handle index is stable before EL0 sees it.
-    let mut tab = THREAD_TABLE.lock();
-    let idx = match tab.iter().position(|s| s.is_none()) {
-        Some(i) => i,
-        // KILLBOUND — the THREAD-TABLE half of the reclaim, and the ROOT of the P60 wedge. A row is
-        // released only by the owner's own voluntary `SYS_THREAD_JOIN`, so a program that is KILLED
-        // before its join leaks every row it holds, permanently, from a table that is GLOBAL (8 rows for
-        // the whole machine). Four killed two-thread programs exhaust it; from then on every
-        // `SYS_THREAD_SPAWN` returns `-EAGAIN` and a windowed app that does not check the return blocks
-        // at its first frame barrier forever — the empty window, the unkillable pid, and the permanent
-        // `bg` refusal, all from this one leak.
-        //
-        // The scavenge is the `BGRUN-SCAV` discipline applied to this table, gated on the same kind of
-        // POSITIVE QUIESCENCE WITNESS as `proc_reserve`'s: `ASID_GEN[owner] != rec.agen` means the slot
-        // that owned the row reached `teardown_user_slot`'s 1->0 edge (`clear_handle_row` bumps the gen
-        // there), which happens only after the LAST live task under that ASID has retired. The thread
-        // this row tracks therefore cannot be mid-execution on ANY core — it is not merely idle, it is
-        // gone, and the `SLOT_REFCOUNT` that proves it is decremented by the task itself.
-        //
-        // Deliberately LAZY (reclaim under pressure) rather than eager at teardown: `teardown_user_slot`
-        // runs IRQ-masked, sometimes on the scheduler's own stack (`retire_killed`), and taking this
-        // `SpinMutex` there would add a lock-order hazard to the teardown path in exchange for nothing —
-        // here the lock is already held, in the one context that needs the rows.
-        None => {
-            let mut freed = usize::MAX;
-            for (i, slot) in tab.iter_mut().enumerate() {
-                let dead = match slot {
-                    Some(r) => ASID_GEN[r.owner as usize].load(Ordering::Acquire) != r.agen,
-                    None => false,
-                };
-                if dead {
-                    let owner = slot.as_ref().map(|r| r.owner).unwrap_or(0);
-                    *slot = None; // drops the JoinHandle's Arc clone with the row
-                    serial_println!(
-                        "[killbound] thread table full — reclaimed row {} from dead ASID {} (quiescence witness: the slot was torn down, so every task under it has retired)",
-                        i, owner
-                    );
-                    if freed == usize::MAX {
-                        freed = i;
-                    }
-                }
-            }
-            if freed == usize::MAX {
-                return EAGAIN;
-            }
-            freed
-        }
-    };
-    super::uslots::slot_thread_retain(asid);
-    let join = super::sched::spawn_user_thread("el0-thread-w", entry, sp, arg, ttbr0, cpu);
-    let agen = ASID_GEN[asid as usize].load(Ordering::Acquire);
-    tab[idx] = Some(ThreadRec { owner: asid, agen, join });
-    drop(tab);
-    THREADS_SPAWNED.fetch_add(1, Ordering::AcqRel);
-    idx as i64
+    crate::threads::start(entry, sp, arg, 0, cpu)
 }
 
-/// SYS_THREAD_JOIN(handle): block until the thread named by `handle` finishes, then reap its handle. Resolves
-/// the handle against the CALLER's ASID (only the owning process may join); `-ESRCH` if out of range, empty,
-/// or foreign. The `JoinHandle` is MOVED out under the lock, which is then dropped BEFORE the blocking `join`
-/// (never block holding the spinlock). The wake is the thread's `exit()` completion post — a scheduler wake,
-/// so it works under QEMU (like `sys_wait`).
+/// NATIVETHREADS: the calling program: its ASID and that ASID's generation. `None` in the shared window (ASID 0).
+pub fn thread_home() -> Option<(usize, u64)> {
+    let asid = current_asid() as usize;
+    (asid != 0).then(|| (asid, slot_gen(asid)))
+}
+
+/// May a thread begin at `entry` with its stack's top at `sp`? Whether `entry` can be executed is the page's to say.
+pub fn thread_memory_ok(entry: u64, sp: u64) -> bool {
+    entry & 3 == 0 && user_range_ok(entry, 4, false) && sp >= 16 && user_range_ok(sp - 16, 16, true)
+}
+
+/// A new thread of the calling program. `None`: no core at EL1 for it, or no kernel stack left (SR10306). Both are asked
+/// before the hold on the address space is taken, because only the thread's own end gives that back; the hold comes
+/// before the spawn, because the thread can run on another core the instant it is queued.
+pub fn thread_spawn(entry: u64, sp: u64, arg: u64, tp: u64, cpu: usize) -> Option<super::sched::JoinHandle> {
+    if !super::sched::el0_placement_possible(cpu) || !super::kstack::program_room(true) {
+        return None;
+    }
+    let ttbr0 = current_ttbr0();
+    super::uslots::slot_thread_retain(ttbr0 >> 48);
+    let join = super::sched::spawn_user_thread("el0-thread-w", entry, sp, arg, tp, ttbr0, cpu);
+    THREADS_SPAWNED.fetch_add(1, Ordering::AcqRel);
+    Some(join)
+}
+
+/// The key of the futex word at `uaddr` (its physical address): 4-aligned and in the caller's writable memory.
+pub fn futex_word(uaddr: u64) -> Result<u64, i64> {
+    if uaddr & 3 != 0 || !user_range_ok(uaddr, 4, true) {
+        return Err(EFAULT);
+    }
+    match user_va_to_phys(uaddr) {
+        0 => Err(EFAULT),
+        key => Ok(key),
+    }
+}
+
+/// `src` of the calling program, read into `dst`.
+pub fn read_user(dst: &mut [u8], src: u64) -> bool {
+    let n = dst.len();
+    copy_from_user(dst, src, n).is_ok()
+}
+
+/// The program whose first task was `program` has no thread left, and nobody asked for its death: a row still running
+/// ended with 0, a row whose waiter gave up is free.
+pub fn settle_program(program: u64) {
+    if let Some(i) = proc_find_orphaned(program) {
+        proc_free(i);
+    } else if let Some(i) = proc_find_running(program) {
+        PROCS[i].status.store(0, Ordering::Release);
+        PROCS[i].state.store(PEXITED, Ordering::Release);
+        PROCS[i].done.post();
+    }
+}
+
+/// SYS_THREAD_JOIN(handle): wait for the thread to finish; its handle is then gone. `-ESRCH`: not the caller's thread.
 fn sys_thread_join(handle: u64) -> i64 {
-    let asid = current_asid();
-    let idx = handle as usize;
-    let rec = {
-        let mut tab = THREAD_TABLE.lock();
-        // KILLBOUND: the owner check is now (asid, gen), not asid alone. ASIDs are recycled, and a
-        // killed program's rows outlive it until the scavenge above reclaims them — so a NEW tenant of
-        // the same ASID could otherwise join, block on, and reap its predecessor's thread handle. The
-        // gen word makes the row identify a TENANT rather than a slot number. Fail-closed: `-ESRCH`.
-        if idx >= NTHREAD {
-            return ESRCH;
-        }
-        let agen = ASID_GEN[asid as usize].load(Ordering::Acquire);
-        if !tab[idx].as_ref().is_some_and(|r| r.owner == asid && r.agen == agen) {
-            return ESRCH;
-        }
-        tab[idx].take().unwrap()
-    };
-    rec.join.join(); // blocks until the thread posts its completion (scheduler wake)
-    // `JoinHandle::join` -> `Semaphore::wait` restores the SVC-entry DAIF (IRQ masked on exception entry);
-    // re-mask defensively so the `__vec_svc` epilogue's banked ELR/SPSR/SP_EL0 restore is I-masked (the
-    // sys_wait contract).
-    remask_irq();
-    THREADS_JOINED.fetch_add(1, Ordering::AcqRel);
-    0
+    let r = crate::threads::sys_thread_join(handle);
+    remask_irq(); // the `__vec_svc` epilogue runs masked (the sys_wait contract)
+    if r == 0 {
+        THREADS_JOINED.fetch_add(1, Ordering::AcqRel);
+    }
+    r
 }
 
 /// SYS_THREAD_EXIT(): terminate the calling EL0 thread. Records the exiting worker's core for the witness
@@ -13032,18 +12938,14 @@ mod wc_shim {
 ///     / table full);
 ///   FUTEX_WAKE: wake up to `val` waiters on the key; return the count woken.
 fn sys_futex(uaddr: u64, op: u64, val: u64) -> i64 {
-    if uaddr & 3 != 0 || !user_range_ok(uaddr, 4, true) {
-        return EFAULT;
-    }
-    let key = user_va_to_phys(uaddr);
-    if key == 0 {
-        return EFAULT;
-    }
+    let key = match futex_word(uaddr) {
+        Ok(k) => k,
+        Err(e) => return e,
+    };
     match op {
         FUTEX_WAIT => match super::sched::futex_wait(key, uaddr, val as u32) {
-            super::sched::FutexWait::Woken => 0,
+            super::sched::FutexWait::Woken | super::sched::FutexWait::TimedOut | super::sched::FutexWait::Killed => 0,
             super::sched::FutexWait::Mismatch => EAGAIN,
-            super::sched::FutexWait::TableFull => EAGAIN,
             super::sched::FutexWait::NoTask => EINVAL,
         },
         FUTEX_WAKE => super::sched::futex_wake(key, val as usize) as i64,
@@ -13315,12 +13217,6 @@ pub const TAKEOVER_STALE_SECS: u64 = 2;
 /// the other direction: whatever happens, the shell is back within `KILL_CONFIRM_SECS` of the deadline, having
 /// fallen back to exactly the pre-SKILL-1 behaviour.
 const KILL_CONFIRM_SECS: u64 = 2;
-
-/// SKILL-1: latched once the kill-request table has been observed FULL. The table is small and every
-/// ordinary path returns its slot, so exhaustion can only mean targets that reached no boundary at all
-/// (see `sched::kill_detach`'s documented limits) — a condition whose only other symptom would be timeouts
-/// silently reverting to orphaning. One line per boot names it.
-static KILL_EXHAUSTED: AtomicBool = AtomicBool::new(false);
 
 /// EXEC1-M: latched the first time the SYS_EXIT late-publish rescue resolves a Proc row by ASID because the
 /// pid had not been stored yet (see `proc_find_unpublished`). One line per boot: it is the metal telemetry
@@ -14257,13 +14153,7 @@ fn wc_close_click(win: crate::video::wm::WinId, owner: u64) -> &'static str { //
         return "noproc";
     };
     let Some(ticket) = super::sched::kill(pid, owner) else {
-        if !KILL_EXHAUSTED.swap(true, Ordering::AcqRel) {
-            serial_println!(
-                "[skill] slot table EXHAUSTED — close-box kill for asid={} not armed",
-                owner
-            );
-        }
-        return "exhausted";
+        return "noproc"; // the row has no pid yet
     };
     // Bounded cooperative confirm wait — the SKILL-1 shape. Short in practice: the arm's own
     // `kill_wake_parked` has already evicted a parked fleet, so the boundary is one dispatch away.
@@ -14883,9 +14773,7 @@ fn sys_input_wait() -> i64 {
         // Woken by a wake edge, or the ring moved under the compare (`Mismatch`) — either way the caller's
         // next drain is the thing that decides, so both are simply "go look".
         super::sched::FutexWait::Woken | super::sched::FutexWait::Mismatch => 0,
-        // Every bucket is busy with another key. Returning 0 degrades this syscall to a `SYS_YIELD` for
-        // that iteration — the pre-VUGPAUSE-2 behaviour, which is the right thing to fall back to.
-        super::sched::FutexWait::TableFull => 0,
+        super::sched::FutexWait::TimedOut | super::sched::FutexWait::Killed => 0,
         super::sched::FutexWait::NoTask => EINVAL,
     }
 }
@@ -15258,7 +15146,6 @@ fn fb_launcher(_demo_cpu: usize) {
         serial_println!(":: EL0: fb test — blob {} B > code page, SKIP ::", blen);
         return;
     }
-    super::sched::futex_init();
     let (base, size) = super::uslots::user_region();
     let sp = (base + size as u64) & !0xF; // 16-aligned window top = the parent's initial SP_EL0
     let Some(slot) = super::uslots::alloc_user_slot() else {
@@ -25074,7 +24961,6 @@ fn net6_spawn_pinned(bytes: &[u8]) -> Result<(u64, u64), &'static str> {
     };
     let asid = mapped.ttbr0 >> 48;
     set_detached(asid, true);
-    super::sched::futex_init();
     install_console_cap(asid);
     PROCS[pi].asid.store(asid, Ordering::Release);
     let pid = super::sched::spawn_user_slot("el0-net6", mapped.base, mapped.sp, mapped.ttbr0, 0);
@@ -27283,12 +27169,20 @@ fn spawn_path_checked(path: &str, words: &[alloc::string::String], who: &str, ca
     let note = midden_core::app_note_flags(&bytes).unwrap_or(0);
     let argv: alloc::vec::Vec<&str> = words.iter().map(|s| s.as_str()).collect();
     let pipe_idx = pipe_reserve(pipe, caller).map_err(|why| (EAGAIN, why))?;
+    let rec = match crate::waitpid::open((caller as usize, slot_gen(caller as usize))) {
+        Ok(r) => r,
+        Err(e) => {
+            if let Some(i) = pipe_idx {
+                crate::pipe::release(i);
+            }
+            return Err((e, "child-record")); // WAITPID: no memory to keep how the child ends, so it is not started
+        }
+    };
     crate::prof::launching(path);
-    match spawn_user_image_bg_piped(&bytes, &argv, pipe_idx, true, Some(path), false) { // BUSREG-ARM-EARLY-RING3 (B1172): the kernel-opened path, never ring-3 argv
+    match spawn_user_image_bg_piped(&bytes, &argv, pipe_idx, Some(rec), true, Some(path), false) { // BUSREG-ARM-EARLY-RING3 (B1172): the kernel-opened path, never ring-3 argv
         Ok((pid, asid, entry)) => {
             crate::video::wm::app_name_arm(crate::video::wm::owner_of_launch(asid), path);
             crate::fs::appres::sight(path);
-            pipe_named(pipe_idx, pid);
             serial_println!(
                 "[spawnpath] path={} principal={} bytes={} note={} pid={} asid={} entry={:#x} argc={} -> started",
                 path, who, bytes.len(), note, pid, asid, entry, argv.len()
@@ -27296,6 +27190,7 @@ fn spawn_path_checked(path: &str, words: &[alloc::string::String], who: &str, ca
             Ok(pid)
         }
         Err(why) => {
+            crate::waitpid::cancel(rec);
             if let Some(i) = pipe_idx {
                 crate::pipe::release(i);
             }
@@ -28267,7 +28162,7 @@ static ONEINST_NEW: AtomicBool = AtomicBool::new(false);
 #[cfg(feature = "desktop_firmware")]
 pub fn spawn_user_image_bg_argv_new(bytes: &[u8], argv: &[&str]) -> Result<(u64, u64, u64), &'static str> {
     ONEINST_NEW.store(true, Ordering::Release);
-    let r = spawn_user_image_bg_piped(bytes, argv, None, false, argv.first().copied(), false);
+    let r = spawn_user_image_bg_piped(bytes, argv, None, None, false, argv.first().copied(), false);
     ONEINST_NEW.store(false, Ordering::Release);
     r
 }
@@ -30579,7 +30474,7 @@ pub fn desk_owed(owner: u64) -> bool {
 /// question, under the desktop principal, the holder record written before the task can run. `(pid, owner)`.
 #[cfg(feature = "desktop_firmware")]
 pub fn spawn_desktop(bytes: &[u8]) -> Result<(u64, u64), &'static str> {
-    spawn_user_image_bg_piped(bytes, &[crate::video::wmcap::PATH], None, false, None, true).map(|(pid, asid, _)| (pid, asid))
+    spawn_user_image_bg_piped(bytes, &[crate::video::wmcap::PATH], None, None, false, None, true).map(|(pid, asid, _)| (pid, asid))
 }
 
 // LAYERS (SHELLPLAT "Elessar" S4, LEDGER SR10297): the arch half of `SYS_SHELL`'s layer ops (`wmcap.rs` asked who, and which op).
@@ -31098,4 +30993,103 @@ fn sys_nativefile(nr: u64, a: [u64; 4]) -> i64 {
         ending: super::sched::current_kill_armed,
     };
     crate::fs::vfs::pausable(|| crate::handle::syscall(nr, a, &c)) // BUSYKERNEL (SR10235): no lock held here
+}
+
+// ══ WAITPID — SYS_WAIT_PID (82) and the ends it tells of; the records are `crate::waitpid`. TAIL-APPENDED. ══
+
+/// WAITPID: a calling thread that ends its program, and what is left for it to do.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Ends {
+    /// The program's first thread, or a program with no process-table row: the caller settles it as it always did.
+    Own,
+    /// Another thread of the program ended it: the program's row is settled here; the caller only leaves.
+    Settled,
+    /// The program had already ended by another of its threads: the caller only leaves.
+    Late,
+}
+
+/// WAITPID: the calling program ends now, `kind` and `code` as SYS_WAIT_PID tells them, `status` as its process-table row
+/// does. Called before anything else of the end runs.
+pub fn program_ends(kind: u32, code: u64, status: i32) -> Ends {
+    let asid = current_asid();
+    if asid == 0 {
+        return Ends::Own; // the shared window: no address space of its own to end
+    }
+    let who = (asid as usize, slot_gen(asid as usize));
+    if !crate::waitpid::first_end(who) {
+        return Ends::Late;
+    }
+    crate::waitpid::note(who, kind, code);
+    if super::sched::current_id().and_then(proc_find_running).is_some() {
+        return Ends::Own;
+    }
+    // A row whose pid is not stored yet is the caller's to settle (`proc_find_unpublished`, the SYS_EXIT arm).
+    let row = (0..procs_rows()).find(|&i| {
+        PROCS[i].state.load(Ordering::Acquire) == PRUNNING
+            && PROCS[i].asid.load(Ordering::Acquire) == asid
+            && PROCS[i].pid.load(Ordering::Acquire) != 0
+    });
+    let Some(i) = row else { return Ends::Own };
+    PROCS[i].status.store(status, Ordering::Release);
+    PROCS[i].state.store(PEXITED, Ordering::Release);
+    PROCS[i].done.post();
+    Ends::Settled
+}
+
+/// WAITPID: `SYS_WAIT_PID(pid, out_ptr, flags)` — see una-abi's WAITPID block. The out pointer is checked before the
+/// child is looked at, and written before the record is collected, so no failure loses a record.
+fn sys_wait_pid(pid: u64, out: u64, flags: u64) -> i64 {
+    use crate::waitpid::{self, Look};
+    if flags & !una_abi::WAIT_NOHANG != 0 {
+        return EINVAL;
+    }
+    let asid = current_asid();
+    if asid == 0 {
+        return ECHILD; // the shared window starts nobody by path
+    }
+    let me = (asid as usize, slot_gen(asid as usize));
+    if waitpid::look(me, pid) == Look::NotMine {
+        return ECHILD;
+    }
+    if !user_range_ok(out, core::mem::size_of::<una_abi::WaitStatus>(), true) {
+        return EFAULT;
+    }
+    loop {
+        match waitpid::look(me, pid) {
+            Look::NotMine => return ECHILD, // another thread of the caller collected it
+            Look::Running if flags & una_abi::WAIT_NOHANG != 0 => return EAGAIN,
+            Look::Running => {
+                let p = waitpid::park(me, pid);
+                remask_irq(); // as `sys_wait`: the SVC epilogue restores its banked registers masked
+                match p {
+                    super::sched::Park::Killed => super::sched::exit(), // a kill boundary, as `Semaphore::wait`'s
+                    super::sched::Park::NoTask => return EAGAIN,
+                    super::sched::Park::Ready | super::sched::Park::Woken => {}
+                }
+            }
+            Look::Ended(kind, code) => {
+                if { let b = waitpid::bytes(kind, code); copy_to_user(out, &b, b.len()) }.is_err() {
+                    return EFAULT;
+                }
+                return if waitpid::collect(me, pid) { 0 } else { ECHILD };
+            }
+        }
+    }
+}
+
+/// WAITPID: a thread of `asid`'s program is retired by a kill.
+pub fn note_killed(asid: u64) {
+    crate::waitpid::note((asid as usize, slot_gen(asid as usize)), una_abi::WAIT_KILLED, 0);
+}
+
+/// WAITPID: the calling thread faulted with exception class `ec`. A fault ends the program, as on x86_64: the siblings
+/// are retired by the kill SYS_EXIT arms for them.
+pub fn fault_ends(ec: u64) {
+    if program_ends(una_abi::WAIT_FAULTED, ec, EXEC_KILLED_STATUS) == Ends::Late {
+        return;
+    }
+    let asid = current_asid();
+    if asid != 0 && super::sched::asid_live_threads(asid) > 1 {
+        super::sched::orphan_kill(asid);
+    }
 }

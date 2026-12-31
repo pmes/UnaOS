@@ -1522,6 +1522,14 @@ fn main() {
     } else {
         println!("   MICRING3: target/MICRING3-X86.ELF absent — ESP has no MICRING3.ELF (run via ./arroyo esp-x86)");
     }
+    // WAITPID: the `tests waitpid` program (arroyo's build_user_waitpid_x86 -> target/WAITPID-X86.ELF).
+    let waitpid_elf = target_dir.join("WAITPID-X86.ELF");
+    if waitpid_elf.exists() {
+        std::fs::copy(&waitpid_elf, esp_apps.join("WAITPID.ELF")).unwrap();
+        println!("   WAITPID: copied WAITPID.ELF into APPS/ on the ESP (tests waitpid)");
+    } else {
+        println!("   WAITPID: target/WAITPID-X86.ELF absent — ESP has no WAITPID.ELF (run via ./arroyo esp-x86)");
+    }
     // ABIELF (B693): the committed ABI fixture, pinned — `tests abielf` reads /apps/ABIPROBE.ELF.
     let _ = stage_abiprobe(&workspace_dir, &esp_apps);
 
@@ -1549,7 +1557,7 @@ fn main() {
     // QEMUCLASS1 (rmbp-ledger B566): the QEMU `/apps` is the ESP's APPS (`apps mount /apps = fat boot volume … rooted=APPS`),
     // and only LUMEN and AETHER were copied there — MIDDEN.ELF and UNA.ELF rode the DATA volume only (below), so the dock
     // pins read `refused=stat` under `./arroyo test`/`twoboot` (QEMUIMAGE26: `:: DOCKPINS: … landed=2`). Same shape as LUMEN.
-    for (src, dst) in [("MIDDEN-X86.ELF", "MIDDEN.ELF"), ("UNA-X86.ELF", "UNA.ELF")] {
+    for (src, dst) in [("MIDDEN-X86.ELF", "MIDDEN.ELF"), ("UNA-X86.ELF", "UNA.ELF"), ("NATIVE-X86.ELF", "NATIVE.ELF")] {
         let elf = target_dir.join(src);
         if elf.exists() {
             std::fs::copy(&elf, esp_apps.join(dst)).unwrap();
@@ -1707,7 +1715,9 @@ fn main() {
         // RING3WIN (B316): the ELF-window proof program — `tests ring3win` reads /apps/BIG.ELF there.
         (target_dir.join("BIG-X86.ELF"), "BIG.ELF"),
         (target_dir.join("FILES-X86.ELF"), "FILES.ELF"), // NATIVEFILE: `tests nativefile` reads /apps/FILES.ELF there
+        (target_dir.join("NATIVE-X86.ELF"), "NATIVE.ELF"), // NATIVETHREADS: `tests nativethreads`
         (target_dir.join("MICRING3-X86.ELF"), "MICRING3.ELF"), // MICSTAGE (B744): `tests micring3` reads /apps/MICRING3.ELF there
+        (target_dir.join("WAITPID-X86.ELF"), "WAITPID.ELF"), // WAITPID: `tests waitpid` reads /apps/WAITPID.ELF there
         // SELFDIAG M2 (B324): the diagnosis program rides the DATA volume too — `diag` reads it there.
         (target_dir.join("DIAG-X86.ELF"), "DIAG.ELF"),
         // HOLOCRON2 (B355): the secrets handler rides the DATA volume too — the login launch and `holocron` read it there.

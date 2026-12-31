@@ -4095,3 +4095,55 @@ called (`user_task_trampoline`): the loaders hand a 16-aligned top and a hardwar
 `movaps`. Witness: `tests fpu` runs BIG.ELF's `big fpu` (two tasks, 64 yield rounds each, sixteen XMM registers and a
 per-task MXCSR rounding mode compared after every yield, one f64/f32 sum held across yields) →
 `:: FPU: osfxsr=1 ctx_bytes=512 tasks=2 switches=<n> xmm_survived=ok mode=eager -> PASS ::`.
+
+## WAITPID — a program waits for a child it started and reads how it ended (2026-12-31, x86 and aarch64)
+
+`SYS_WAIT_PID(pid, out, flags)` (82, una-abi's WAITPID block) answers 0 and fills a `WaitStatus`, or -errno. `pid` is a
+child the calling program started with `SYS_SPAWN_PATH`, piped or not; any of its threads may ask. `WAIT_EXITED` carries
+the child's whole 64-bit `SYS_EXIT` value, `WAIT_KILLED` 0, `WAIT_FAULTED` the exception vector (x86) or exception class
+(aarch64), 0 when the kernel ended it with no exception (out of memory, a non-canonical return address). Without
+`WAIT_NOHANG` the caller sleeps in a per-program queue until a child of it ends. The pipe is a separate object: a wait
+neither needs it drained nor closes it.
+
+The records are `kernel/src/waitpid.rs`, apart from `PROCS`, whose rows are reused once a program ended. A program is
+keyed by its address-space row and that row's generation. A record is opened before the spawn, completed when the child's
+address space is freed, and freed when it is collected or when the parent's own address space is torn down. Each is
+charged to the parent's memory budget; with none left the spawn is refused with -ENOMEM, and there is no other bound.
+Pids come from a 64-bit counter and are not reused.
+
+**A program ends as a whole.** `SYS_EXIT` from any thread ends the program on both arches, and so does a fault in any
+thread. On x86 `SYS_EXIT` used to end only the calling thread, which left the address space (and a waiter) waiting for the
+others. `SYS_THREAD_EXIT` still ends one thread; a program whose last thread leaves that way ended with 0.
+
+**A child's pipe and record carry its pid before it can run (PIPENAME).** The spawn calls back with the new task id before
+the task is on a run queue (`spawn_user_preemptible_named` on x86, `spawn_user_slot_named` on aarch64). A program asks
+about its own output with a zero-length `SYS_PIPE_READ` of its own pid: -EACCES = its launcher reads it, -EBADF = nobody
+does. Named after the spawn and after the icon lookup, as it was, a child that asked at once was told -EBADF.
+
+Witness: `tests waitpid` (`kernel/src/waitpidwit.rs`) starts `apps/WAITPID.ELF`, which is the parent and every child →
+`:: WAITPID: zero=ok … killwait=ok parks=<n> live=<a>/<b> -> PASS ::`; a leg that did not run makes it `NOT RUN`.
+
+## NATIVETHREADS — threads of a native program (2026-12-31, x86 and aarch64; SR11180)
+
+What Rust's std asks of a kernel for threads. The bodies are `kernel/src/threads.rs`, one for both arches; the waits are
+`kernel/src/futex.rs`. The words of each call are una-abi's NATIVETHREADS block.
+
+- **90 `SYS_THREAD_PTR`** reads and sets the calling thread's thread pointer (FS base; TPIDR_EL0). It is kept per thread
+  across every switch. The loader builds no TLS block: a program's start code does, and sets the pointer.
+- **91 `SYS_THREAD_START`** starts a thread from a `ThreadStart` (entry, stack top, argument, thread pointer). Its handle
+  is joined (23) or detached (93); after either nothing is left of it. The table of handles grows. A join sleeps where a
+  kill finds the sleeper and returns only when the thread is off its stack.
+- **92 `SYS_FUTEX_WAIT_FOR`** is the futex wait with a time limit. `-EAGAIN` means the word differed and nothing else.
+- **94 `SYS_QUERY_NUM`** answers cores, nanoseconds since boot, the program's id from any thread, the thread's own id.
+
+**No wait has a number of sleepers that is too many.** A futex bucket and a wait queue (`Semaphore`, `Condvar`) are lists
+through the sleeping tasks themselves, so a sleep allocates nothing. A queue once held 32, and one more stopped the machine.
+
+**A program's end reaches all its threads.** x86 marks the slot (`SLOT_DOOMED`). aarch64 marks the ASID at its generation
+(`ASID_DOOMED`): the mark cannot meet the ASID's next tenant, and it needs no row in the table of kill requests.
+
+How many threads: x86, as many as memory gives kernel stacks (`-EAGAIN` below 16 MiB of free heap). aarch64, the guarded
+kernel-stack slots: 128 for all programs together, `-EAGAIN` beyond.
+
+Witness: `tests nativethreads` runs `apps/NATIVE.ELF` four times →
+`:: NATIVETHREADS: parts=0x7ff/0x7ff exit=77 fault=1 last=0 back=4/4 queue=40/40 ms=<n> -> PASS ::`.

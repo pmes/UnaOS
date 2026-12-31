@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 The Architect & Una
+#
+# NATIVETHREADS: NATIVE.ELF — the program `tests nativethreads` runs (kernel nativetest.rs), on both arches.
+[workspace]
+
+[package]
+name = "user-native"
+version = "0.1.0"
+edition = "2021"
+
+[[bin]]
+name = "user-native"
+path = "src/main.rs"
+
+[profile.release]
+opt-level = "s"
+panic = "abort"
+lto = true
+codegen-units = 1
+
+[dependencies]
+una-abi = { path = "../una-abi" }

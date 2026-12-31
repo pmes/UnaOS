@@ -5,7 +5,7 @@
 //! The emergency stack: one per core, 16 KiB with 4 KiB below it. A synchronous fault taken in the kernel runs on it
 //! (`exceptions::__vec_sync_el`), so a fault caused by a stack that ran out has a stack to be reported on.
 //!
-//! The pool: every task's kernel stack comes from [`KSTACKS`], a static area of 141 slots in six sizes. It is static so
+//! The pool: every task's kernel stack comes from [`KSTACKS`], a static area of 193 slots in six sizes. It is static so
 //! that the page below each stack can be left out of the map before the map is live (`stackguard.rs`), which a heap slab
 //! cannot have. A program is not started when its slot would be missing ([`program_room`]). When a kernel task finds no
 //! slot its stack is a heap slab as before: the spawn is not refused, the task is
@@ -13,7 +13,7 @@
 //!
 //! ```text
 //! [stack] UNGUARDED task=<name> size=<bytes> now=<n> peak=<n>
-//! [stack] pool slots=141 used=<n> peak=<n> programs=<peak>/76 unguarded=<n> returned=1 blame=4/4   tests stackpool
+//! [stack] pool slots=193 used=<n> peak=<n> programs=<peak>/128 unguarded=<n> returned=1 blame=4/4   tests stackpool
 //! [stack] emerg cpu=<n> on_emerg=1 nested=1 regs=1 resumed=1            tests stackemerg, one line per core
 //! [stack] OVERFLOW task=<name>:<id> stack=<lo>..<hi> size=<n> fault=<far> pc=<elr> depth=<n> via=<sync|irq|serror> cpu=<n> stopped=<n>/<n> -> machine stopped     a core's own stack: task=<boot|ap|emerg>:<core>
 //! [stack] GUARD HIT slot=<task>:<id> fault=<far> pc=<elr> sp=<sp> via=<..> cpu=<n> stopped=<n>/<n> -> machine stopped     SP was not in that slot
@@ -87,14 +87,15 @@ const EDGES: usize = ABSORBER + HIGH_GUARD;
 
 /// `(usable bytes, slots)`, smallest first; 64 slots a class at most (one bitmap word each). 48 KiB is a program's kernel
 /// stack, 64 a task that runs a window pass, 96 `render`, 256 the players.
-const CLASSES: [(usize, usize); 7] = [(16 << 10, 32), (32 << 10, 16), (PROGRAM, 64), (PROGRAM, 12), (64 << 10, 12), (96 << 10, 3), (256 << 10, 2)];
+const CLASSES: [(usize, usize); 7] = [(16 << 10, 32), (32 << 10, 16), (PROGRAM, 64), (PROGRAM, 64), (64 << 10, 12), (96 << 10, 3), (256 << 10, 2)];
 pub const SLOTS: usize = before(CLASSES.len()).1;
 /// A program's or a program thread's kernel stack. It never takes a larger slot: those are few, and the desktop's.
 const PROGRAM: usize = 48 << 10;
-/// Programs at once (`wincap::proc_limit`). Their 76 slots also hold the program threads (8 at most, `syscall::NTHREAD`)
-/// and [`KEEP`] for the kernel's own 48 KiB tasks.
+/// Programs at once (`wincap::proc_limit`). Their 128 slots also hold [`THREADS`] program threads, more
+/// while there are fewer programs, and [`KEEP`] for the kernel's own 48 KiB tasks.
 pub const PROGRAMS: usize = 64;
 const KEEP: usize = 4;
+const THREADS: usize = 60;
 const fn stride(c: usize) -> usize {
     PAGE + CLASSES[c].0 + EDGES
 }
@@ -109,7 +110,7 @@ const fn before(c: usize) -> (usize, usize) {
     (b, n)
 }
 const POOL_BYTES: usize = before(CLASSES.len()).0;
-const _: () = assert!(EDGES == PAGE && POOL_BYTES == 7368 << 10 && SLOTS == 141 && of_size(PROGRAM) == PROGRAMS + 8 + KEEP);
+const _: () = assert!(EDGES == PAGE && POOL_BYTES == 10280 << 10 && SLOTS == 193 && of_size(PROGRAM) == PROGRAMS + THREADS + KEEP);
 /// Slots of `size` bytes, over every class of that size.
 const fn of_size(size: usize) -> usize {
     let (mut n, mut i) = (0, 0);

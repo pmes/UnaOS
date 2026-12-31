@@ -345,6 +345,11 @@ pub fn ms() -> u64 {
     if khz == 0 { 0 } else { now_cycles() / khz }
 }
 
+/// Nanoseconds since boot (SYS_QUERY_NUM).
+pub fn boot_ns() -> u64 {
+    (now_cycles() as u128 * 1_000_000_000 / timer::cntfrq().max(1) as u128) as u64
+}
+
 /// Free-running virtual cycle counter (CNTVCT_EL0). Monotonic and interrupt-flag-independent, like
 /// x86 rdtsc — the portable timebase for bounding hardware busy-waits (see `now_cycles` on x86_64).
 /// Runs at CNTFRQ_EL0 (~62.5 MHz under QEMU virt, 54 MHz on the Pi 4), NOT GHz, so its budget is in

@@ -130,6 +130,11 @@ pub fn ms() -> u64 {
     apic::ticks()
 }
 
+/// Nanoseconds since boot (SYS_QUERY_NUM).
+pub fn boot_ns() -> u64 {
+    clockcore::ns()
+}
+
 /// Convert a millisecond duration to local-APIC timer ticks for `sched::sleep_ms`. The heartbeat is
 /// calibrated to `apic::TICK_HZ` (1000 Hz), so one tick is one millisecond and this is `ms *
 /// TICK_HZ / 1000`. Deriving it from `TICK_HZ` (rather than returning `ms` outright) keeps the
