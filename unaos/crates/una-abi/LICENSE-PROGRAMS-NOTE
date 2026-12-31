@@ -1,0 +1,5 @@
+UnaOS programs note
+
+The UnaOS kernel and system are licensed under the GNU General Public License, version 3 or (at your option) any later version.
+
+As a special exception, the copyright holder of UnaOS gives you permission to use the interface described by this crate (call numbers, constants, structure layouts and the documented behaviour of the system calls) from programs and libraries that run on UnaOS, and to copy those numbers, constants and layouts into such programs and libraries, without that use or copying by itself causing the program or library to be covered by the GNU General Public License. This exception does not cover the kernel itself or any other part of UnaOS.

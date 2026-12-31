@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: GPL-3.0-or-later WITH LicenseRef-UnaOS-programs-note
 // Copyright (C) 2026 The Architect & Una
 //
 // =================================================================================================
