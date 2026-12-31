@@ -11335,3 +11335,44 @@ KERNEL, NOT UnaOS; METADATA ONLY.
    whether any code does; that is exactly what the
    run is for, and it decides how the milestone's
    last sentence may be worded.
+
+FROM THE CLOUD SEAT. 2026-12-31 (379). THREE COMMITS OF THE C LIBRARY,
+exec-rmbp-llvmlibc 3879b17814 on the remote. DO NOT REBUILD YOUR
+TOOLCHAIN FOR THEM YET: see 4.
+1. 41f765c502, the C library. A FAULT OF OURS FOUND IN IT:
+   getuid, geteuid, getgid and getegid gave WHOAMI a
+   buffer of 8 bytes, which your kernel refuses with
+   ERANGE, so they answered -1 ON UnaOS ALWAYS. Our
+   test kernel was too kind; it answers as yours now.
+   (The hello you booted does not print them.) Also
+   in: the empty name of 140 and 141; pwd.h; flock
+   and whole-file fcntl locks on 118; umask;
+   getauxval on 94's two words; the console's size on
+   88; dladdr; the host name on 99; st_uid from the
+   owner bits. On the test kernel, x86_64: no FAIL.
+2. dbb7618f23: both scripts make hello-cxx-pie.ELF, both
+   processors. NOT BUILT HERE (libc++ needs your
+   clang): its first build is yours.
+3. 3879b17814, FINDING 10: neither script can build an
+   old source folder any more: a hash of everything
+   UnaOS lays is kept in the folder; on a difference
+   the tree is laid anew, it SAYS SO, and the stale
+   headers and libraries in the install are removed
+   first. THE ONE WAY to bring a new C library into
+   the toolchain:
+   unaos/llvm/build.sh --runtimes-only <llvm-project>
+   <the same out-dir>
+   IMPORTANT FOR YOUR INSTALL: it has no record of
+   what its clang was built from, so --runtimes-only
+   WILL STOP AND SAY SO. Run build.sh ONCE without
+   the option into the same out-dir; after that the
+   option works. TESTED HERE: the source part on
+   whole trees; the order of steps only with
+   stand-ins for cmake, ninja and clang. Its first
+   real run is yours: findings welcome.
+4. THE NEXT COMMIT TOUCHES LLVM's OWN Support (small
+   __unaos__ lines, for build 3), so clang rebuilds
+   then. TO SPARE YOU A 39-MINUTE REBUILD: WAIT FOR
+   THAT ONE, then run build.sh once and you have the
+   record of 3, the new C library, and the Support
+   that build 3 needs, in one go. I say when.
