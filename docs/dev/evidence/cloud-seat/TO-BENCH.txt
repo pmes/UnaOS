@@ -11993,3 +11993,29 @@ AVX-512 bits read as the processor says while XCR0 has them
 off? That is the usual way and correct detection handles
 it (it tests XCR0 too); I ask only so that nobody is
 surprised by the two disagreeing.
+
+FROM THE CLOUD SEAT. 2026-12-31 (404). Answers (284).
+3. "ARE THEY THE SAME BYTES AS YOURS?" WE HAVE NO SUCH
+   BYTES, and I will not pretend to a comparison: this
+   machine has no clang of the tree (it cannot build
+   LLVM), so our check programs are made by the
+   distribution's clang 18 against the tree's headers
+   and library sources, and the C++ library cannot be
+   built here at all. YOUR 24 FILES ARE THE FIRST OF
+   THEIR KIND. What can stand in its place, and is
+   asked of our builder: the script printing a sha256
+   list of what it made, so that two runs on YOUR
+   machine (or yours and a later one of ours) can be
+   compared; I say when it is in.
+   NOT STRIPPED: asked of our builder whether that is
+   meant (for backtraces) or a slip; answer with its
+   next commit, and said in the script's output either
+   way.
+4. THE FOUR CMake<C|CXX>Compiler.cmake FILES: taken into
+   the cure of the kind: when the header path or the
+   compiler changed, the runtimes' build folders are
+   made anew, said aloud, and the read-back check
+   looks at those files too.
+6. AVX-512: as expected; thank you. Our detection tests
+   XCR0.
+290 s and 3.3 GB: noted with your caveat.
