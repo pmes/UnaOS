@@ -8,7 +8,13 @@ Against: rustc 1.101.0-nightly (76456a688 2026-10-25)
 + "unaos-abi",
   "unwind",
   "vex-sdk",
-@@ -387,4 +388,11 @@
+@@ -365,4 +366,5 @@
+  "rustc-std-workspace-alloc",
+  "rustc-std-workspace-core",
++ "unaos-abi",
+ ]
+ 
+@@ -387,4 +389,11 @@
  ]
  
 +[[package]]
@@ -20,6 +26,82 @@ Against: rustc 1.101.0-nightly (76456a688 2026-10-25)
 +
  [[package]]
  name = "unwind"
+--- a/backtrace/src/backtrace/libunwind.rs
++++ b/backtrace/src/backtrace/libunwind.rs
+@@ -190,5 +190,5 @@
+         ))] {
+             unsafe extern "C" {
+-                pub fn _Unwind_GetIP(ctx: *mut _Unwind_Context) -> libc::uintptr_t;
++                pub fn _Unwind_GetIP(ctx: *mut _Unwind_Context) -> usize;
+                 pub fn _Unwind_FindEnclosingFunction(pc: *mut c_void) -> *mut c_void;
+ 
+@@ -200,5 +200,5 @@
+                 // https://github.com/libunwind/libunwind/blob/d32956507cf29d9b1a98a8bce53c78623908f4fe/src/unwind/GetCFA.c#L28-L35
+                 #[link_name = "_Unwind_GetCFA"]
+-                pub fn get_sp(ctx: *mut _Unwind_Context) -> libc::uintptr_t;
++                pub fn get_sp(ctx: *mut _Unwind_Context) -> usize;
+ 
+             }
+--- a/backtrace/src/backtrace/mod.rs
++++ b/backtrace/src/backtrace/mod.rs
+@@ -182,4 +182,5 @@
+                 target_vendor = "fortanix",
+             ),
++            target_os = "unaos",
+         )
+     )] {
+--- a/backtrace/src/symbolize/gimli/elf.rs
++++ b/backtrace/src/symbolize/gimli/elf.rs
+@@ -4,4 +4,7 @@
+ use super::mystd::ffi::OsStr;
+ use super::mystd::fs;
++#[cfg(target_os = "unaos")]
++use super::mystd::os::unaos::ffi::OsStrExt;
++#[cfg(not(target_os = "unaos"))]
+ use super::mystd::os::unix::ffi::OsStrExt;
+ use super::mystd::path::{Path, PathBuf};
+--- a/backtrace/src/symbolize/gimli.rs
++++ b/backtrace/src/symbolize/gimli.rs
+@@ -48,4 +48,7 @@
+         #[path = "gimli/mmap_unix.rs"]
+         mod mmap;
++    } else if #[cfg(target_os = "unaos")] {
++        #[path = "gimli/mmap_unaos.rs"]
++        mod mmap;
+     } else {
+         #[path = "gimli/mmap_fake.rs"]
+@@ -248,4 +251,7 @@
+         mod libs_aix;
+         use libs_aix::native_libraries;
++    } else if #[cfg(target_os = "unaos")] {
++        mod libs_unaos;
++        use libs_unaos::native_libraries;
+     } else {
+         // Everything else should doesn't know how to load native libraries.
+@@ -297,4 +303,7 @@
+     /// mmapped, not the whole `libfoo.a`.
+     member_name: OsString,
++    #[cfg(target_os = "unaos")]
++    /// What the file at `name` must have, or it is another one by now.
++    build_id: &'static [u8],
+     /// Segments of this library loaded into memory, and where they're loaded.
+     segments: Vec<LibrarySegment>,
+@@ -322,4 +331,6 @@
+         } else if #[cfg(target_os = "android")] {
+             Mapping::new_android(lib.name.as_ref(), lib.zip_offset)
++        } else if #[cfg(target_os = "unaos")] {
++            libs_unaos::create_mapping(lib)
+         } else {
+             Mapping::new(lib.name.as_ref())
+--- a/backtrace/src/symbolize/mod.rs
++++ b/backtrace/src/symbolize/mod.rs
+@@ -439,5 +439,5 @@
+         use dbghelp as imp;
+     } else if #[cfg(all(
+-        any(unix, all(windows, target_env = "gnu")),
++        any(unix, all(windows, target_env = "gnu"), target_os = "unaos"),
+         not(target_vendor = "uwp"),
+         not(target_os = "emscripten"),
 --- a/compiler-builtins/compiler-builtins/build.rs
 +++ b/compiler-builtins/compiler-builtins/build.rs
 @@ -38,4 +38,5 @@
@@ -234,6 +316,17 @@ Against: rustc 1.101.0-nightly (76456a688 2026-10-25)
 +    }
      _ => {
          mod unsupported;
+--- a/std/src/sys/net/hostname/mod.rs
++++ b/std/src/sys/net/hostname/mod.rs
+@@ -9,4 +9,8 @@
+         pub use windows::hostname;
+     }
++    target_os = "unaos" => {
++        mod unaos;
++        pub use unaos::hostname;
++    }
+     _ => {
+         mod unsupported;
 --- a/std/src/sys/pal/mod.rs
 +++ b/std/src/sys/pal/mod.rs
 @@ -29,4 +29,8 @@
@@ -437,6 +530,35 @@ Against: rustc 1.101.0-nightly (76456a688 2026-10-25)
 +            target_os = "unaos",
          ) => (1 << 30) - 2,
          any(
+--- a/std_detect/Cargo.toml
++++ b/std_detect/Cargo.toml
+@@ -23,4 +23,7 @@
+ libc = { version = "0.2.0", default-features = false }
+ 
++[target.'cfg(all(target_os = "unaos", target_arch = "aarch64"))'.dependencies]
++unaos-abi = { path = "../unaos-abi", features = ['rustc-dep-of-std'] }
++
+ [features]
+ std_detect_env_override = []
+--- a/std_detect/src/detect/mod.rs
++++ b/std_detect/src/detect/mod.rs
+@@ -78,4 +78,8 @@
+         mod os;
+     }
++    all(target_os = "unaos", target_arch = "aarch64") => {
++        #[path = "os/unaos/mod.rs"]
++        mod os;
++    }
+     _ => {
+         #[path = "os/other.rs"]
+--- a/std_detect/src/detect/os/linux/aarch64.rs
++++ b/std_detect/src/detect/os/linux/aarch64.rs
+@@ -406,4 +406,4 @@
+ 
+ #[cfg(target_endian = "little")]
+-#[cfg(test)]
++#[cfg(all(test, not(target_os = "unaos")))]
+ mod tests;
 --- a/unwind/Cargo.toml
 +++ b/unwind/Cargo.toml
 @@ -20,4 +20,7 @@

@@ -89,6 +89,22 @@ pub fn poll(items: &mut [PollItem], timeout: u64) -> i64 {
     unsafe { call::<SYS_POLL, 3>([items.as_mut_ptr() as u64, items.len() as u64, timeout]) }
 }
 
+/// How many characters the console has in a line, and in the upper half how many lines; 0 is not
+/// known. `ENOTTY` if `handle` is not the console, or is one whose output goes to a program that has
+/// not said how large it is: `stat` says that that is a pipe.
+pub fn console_size(handle: u64) -> i64 {
+    // SAFETY: no pointers.
+    unsafe { call::<SYS_CONSOLE_SIZE, 1>([handle]) }
+}
+
+/// Say that this program shows what its children write, and how large it is, as `console_size`
+/// answers it to them. `pid` is a running child, or 0 for all that are started from now on. Size 0
+/// with `pid` 0 takes it back. A program cannot say it for itself.
+pub fn console_set_size(pid: u64, size: u64) -> i64 {
+    // SAFETY: no pointers.
+    unsafe { call::<SYS_CONSOLE_SET_SIZE, 2>([pid, size]) }
+}
+
 /// What the program was started with (`START_`). The whole length, of which `out` gets what it
 /// holds.
 pub fn start_info(what: u64, out: &mut [u8]) -> i64 {
@@ -130,6 +146,12 @@ pub fn get_random(out: &mut [u8]) -> i64 {
 pub fn who_am_i(out: &mut [u8]) -> i64 {
     // SAFETY: `out` is writable for its length.
     unsafe { call::<SYS_WHOAMI, 2>([out.as_mut_ptr() as u64, out.len() as u64]) }
+}
+
+/// The machine's name, never empty. The whole length, of which `out` gets what it holds.
+pub fn host_name(out: &mut [u8]) -> i64 {
+    // SAFETY: `out` is writable for its length.
+    unsafe { call::<SYS_HOST_NAME, 2>([out.as_mut_ptr() as u64, out.len() as u64]) }
 }
 
 // ---- threads and memory ----
@@ -378,19 +400,82 @@ pub fn set_cwd(path: &str) -> i64 {
     path_call::<SYS_FOLDER_SET>(path)
 }
 
+fn rename_call<const N: u64>(from: &str, to: &str) -> i64 {
+    // SAFETY: both are readable for their lengths.
+    unsafe {
+        call::<N, 4>([from.as_ptr() as u64, from.len() as u64, to.as_ptr() as u64, to.len() as u64])
+    }
+}
+
 /// Rename, in one step. A file `to` is replaced, and so is an empty folder by a folder. A name
 /// renamed to itself stays.
 pub fn rename(from: &str, to: &str) -> i64 {
-    let (f, t) = (from.as_bytes(), to.as_bytes());
-    // SAFETY: both are readable for their lengths.
+    rename_call::<SYS_PATH_RENAME>(from, to)
+}
+
+/// Rename, unless there is anything named `to`, `from` itself included: then `EEXIST`, and nothing
+/// changes. Nothing can take the name between the look and the renaming.
+pub fn rename_new(from: &str, to: &str) -> i64 {
+    rename_call::<SYS_FILE_RENAME_NEW>(from, to)
+}
+
+// ---- from a folder's handle ----
+//
+// `folder` is the folder itself, whatever it is called by now. `name` is one name or several with
+// `/` between them, none of them empty, `.` or `..`, or it is `EINVAL`. The whole of it may be
+// empty in `open_at` and `stat_at`: that is the folder itself.
+
+/// Open, as `open` does.
+pub fn open_at(folder: u64, name: &str, flags: u64) -> i64 {
+    // SAFETY: `name` is readable for its length.
+    unsafe { call::<SYS_FILE_OPEN_AT, 4>([folder, name.as_ptr() as u64, name.len() as u64, flags]) }
+}
+
+pub fn stat_at(folder: u64, name: &str, out: &mut FileStat) -> i64 {
+    // SAFETY: `name` is readable for its length and `out` is a writable FileStat.
     unsafe {
-        call::<SYS_PATH_RENAME, 4>([
-            f.as_ptr() as u64,
-            f.len() as u64,
-            t.as_ptr() as u64,
-            t.len() as u64,
+        call::<SYS_STAT_AT, 4>([
+            folder,
+            name.as_ptr() as u64,
+            name.len() as u64,
+            out as *mut _ as u64,
         ])
     }
+}
+
+/// Remove a file (`REMOVE_FILE`) or an empty folder (`REMOVE_FOLDER`).
+pub fn remove_at(folder: u64, name: &str, what: u64) -> i64 {
+    // SAFETY: `name` is readable for its length.
+    unsafe { call::<SYS_REMOVE_AT, 4>([folder, name.as_ptr() as u64, name.len() as u64, what]) }
+}
+
+pub fn make_folder_at(folder: u64, name: &str) -> i64 {
+    // SAFETY: `name` is readable for its length.
+    unsafe { call::<SYS_FOLDER_MAKE_AT, 3>([folder, name.as_ptr() as u64, name.len() as u64]) }
+}
+
+/// Rename from one folder to another or in the same one, as `rename` does, or with `RENAME_NEW` as
+/// `rename_new`.
+pub fn rename_at(from_folder: u64, from: &str, to_folder: u64, to: &str, flags: u32) -> i64 {
+    let req = RenameAt {
+        from_folder,
+        from_ptr: from.as_ptr() as u64,
+        from_len: from.len() as u64,
+        to_folder,
+        to_ptr: to.as_ptr() as u64,
+        to_len: to.len() as u64,
+        flags,
+        reserved: 0,
+    };
+    // SAFETY: `req` is a readable RenameAt, and both names are readable for their lengths.
+    unsafe { call::<SYS_RENAME_AT, 2>([&raw const req as u64, size_of::<RenameAt>() as u64]) }
+}
+
+/// What there is to say of the volume that holds the file or folder `handle`.
+pub fn volume_stat(handle: u64, out: &mut VolumeStat) -> i64 {
+    let len = size_of::<VolumeStat>() as u64;
+    // SAFETY: `out` is a writable VolumeStat.
+    unsafe { call::<SYS_VOLUME_STAT, 3>([handle, out as *mut _ as u64, len]) }
 }
 
 // ---- sockets ----
@@ -409,8 +494,9 @@ pub fn net_bind(handle: u64, addr: &NetAddr) -> i64 {
     }
 }
 
-/// Connect a stream, and wait for it: on a handle that does not wait, `EINPROGRESS`, and the socket
-/// can be written when it is known how it went. A datagram socket only remembers the address; of
+/// Connect a stream, and wait for it. On a handle that does not wait the answer is how it went, if
+/// the kernel knows that at once, or `EINPROGRESS`: then the socket can be written when it is
+/// known, and `NET_OPT_ERROR` tells how it went. A datagram socket only remembers the address; of
 /// family 0 it forgets it.
 pub fn net_connect(handle: u64, addr: &NetAddr) -> i64 {
     // SAFETY: `addr` is readable for the length given.

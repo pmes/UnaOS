@@ -23,6 +23,7 @@ use unaos_abi as abi;
 use crate::alloc::Allocator;
 use crate::marker::PhantomData;
 use crate::mem::ManuallyDrop;
+use crate::num::NonZero;
 use crate::process::{ChildStderr, ChildStdin, ChildStdout, Stdio};
 use crate::sys::{AsInner, FromInner, IntoInner};
 use crate::{fmt, fs, io, net, sys};
@@ -51,6 +52,18 @@ pub struct OwnedHandle {
     handle: RawHandle,
 }
 
+/// The size of a terminal, as [`HandleExt::terminal_size`] finds it.
+#[derive(Copy, Clone, PartialEq, Eq, Hash, Debug)]
+#[stable(feature = "rust1", since = "1.0.0")]
+pub struct TerminalSize {
+    /// How many characters fit in a line, if that is known.
+    #[stable(feature = "rust1", since = "1.0.0")]
+    pub columns: Option<NonZero<u32>>,
+    /// How many lines it shows, if that is known.
+    #[stable(feature = "rust1", since = "1.0.0")]
+    pub rows: Option<NonZero<u32>>,
+}
+
 /// What only UnaOS can do with a handle.
 #[stable(feature = "rust1", since = "1.0.0")]
 pub impl(self) trait HandleExt: AsHandle {
@@ -64,6 +77,16 @@ pub impl(self) trait HandleExt: AsHandle {
     /// which start out waiting.
     #[stable(feature = "rust1", since = "1.0.0")]
     fn set_nonblocking(&self, nonblocking: bool) -> io::Result<()>;
+
+    /// How large the terminal is that this handle writes to. It can change at any time.
+    ///
+    /// # Errors
+    ///
+    /// Fails if the handle is not a [terminal].
+    ///
+    /// [terminal]: io::IsTerminal
+    #[stable(feature = "rust1", since = "1.0.0")]
+    fn terminal_size(&self) -> io::Result<TerminalSize>;
 }
 
 #[stable(feature = "rust1", since = "1.0.0")]
@@ -73,6 +96,16 @@ impl<T: AsHandle + ?Sized> HandleExt for T {
         match abi::flags(self.as_handle().as_raw_handle(), abi::FILE_FLAG_NOWAIT, value) {
             r if r < 0 => Err(io::Error::from_raw_os_error(-r as i32)),
             _ => Ok(()),
+        }
+    }
+
+    fn terminal_size(&self) -> io::Result<TerminalSize> {
+        match abi::console_size(self.as_handle().as_raw_handle()) {
+            r if r < 0 => Err(io::Error::from_raw_os_error(-r as i32)),
+            r => Ok(TerminalSize {
+                columns: NonZero::new(r as u32),
+                rows: NonZero::new((r >> 32) as u32),
+            }),
         }
     }
 }
@@ -356,6 +389,7 @@ macro_rules! impl_owner {
 
 impl_owner! {
     fs::File: as_inner(),
+    fs::Dir: as_inner(),
     io::PipeReader: 0,
     io::PipeWriter: 0,
     ChildStdin: as_inner(),
