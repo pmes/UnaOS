@@ -1,0 +1,9 @@
+250c250,252
+<             if its_own {
+---
+>             let spaces = (0..64).filter(|k| part >> k & 1 != 0).filter_map(|k| all.get(k)).fold(c.who, |m, i| m | 1 << i.books.number);
+>             let enough = super::holders::comes_back(spaces).0 * super::PAGE >= super::choice::F;
+>             if its_own && !enough {
+251a254,255
+>             } else if its_own {
+>                 for i in (0..64).filter(|k| (next & !part) >> k & 1 != 0).filter_map(|k| all.get(k)) { let n = rest.n; rest.who[n] = i.born; rest.n += 1; }
