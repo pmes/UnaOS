@@ -10,9 +10,9 @@
 //!
 //! The hook is called INSIDE `with_unafs`'s masked `MOUNT` hold, so it must never spin: it reads
 //! [`crate::clock::try_unix_fine`] and, on a momentarily contended anchor, answers the last second it
-//! saw (never a guess past it). An unanchored clock answers 0: on a volume that has never been given a time the crate keeps
-//! that as "unknown" (`None` in the VFS); on any other its stamps go on from the volume's last one, so an edit is still newer
-//! than what was made before it. Such a date is a lower bound of the real one. Only a clock set by a person or a time server
+//! saw (never a guess past it). An unanchored clock answers 0: the volume's stamps go on from its last one, and on a volume that has
+//! none from the day this kernel was made ([`BUILT`], SR10905), so an edit is still newer than what was made before it. Such a
+//! date is a lower bound of the real one. Only a clock set by a person or a time server
 //! may take a volume's time back.
 //!
 //! The VFS face: [`vfs_time`] turns an inode stamp into the listing's `VfsTime`; [`ctime_of`] reads a
@@ -48,6 +48,21 @@ fn kernel_now() -> ::unafs::clock::Now {
 #[cfg(all(feature = "witness", any(target_arch = "aarch64", feature = "unafs")))]
 pub static HOLD: AtomicU64 = AtomicU64::new(0);
 
+/// The day of this kernel's commit in unix seconds (`UNAOS_GIT_DATE`, from arroyo); 0 = built without it, and the crate's own floor stands.
+#[cfg(any(target_arch = "aarch64", feature = "unafs"))]
+const BUILT: u64 = {
+    let b = match option_env!("UNAOS_GIT_DATE") {
+        Some(s) => s.as_bytes(),
+        None => b"",
+    };
+    let (mut n, mut i) = (0u64, 0);
+    while i < b.len() && i < 12 && b[i].is_ascii_digit() {
+        n = n * 10 + (b[i] - b'0') as u64;
+        i += 1;
+    }
+    if i == b.len() { n } else { 0 }
+};
+
 /// Install the kernel clock into the unafs crate (once; later calls are no-ops).
 #[cfg(any(target_arch = "aarch64", feature = "unafs"))]
 pub fn install_clock_hook() {
@@ -55,6 +70,7 @@ pub fn install_clock_hook() {
         if let Some(s) = crate::clock::try_unix_now() {
             LAST_SECS.store(s, Ordering::Relaxed);
         }
+        ::unafs::clock::set_floor(BUILT);
         ::unafs::clock::set_fine_clock_hook(kernel_now);
     }
 }

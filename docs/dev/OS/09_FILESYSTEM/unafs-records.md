@@ -289,6 +289,10 @@ exceptions named in 3 and 4 (`UnaFS::stamp`). "The last time" is that of §R12a;
    and not late: the clock's time is given, the last time goes back to it, and the log says so. Files stamped before that look newer
    than edits after it. A clock that runs from a battery only, or from nothing, never does this.
    Every bound here is measured in nanoseconds between the two times, never by their seconds alone.
+   **No clock is set** (SR10905): the times go on from the last one by rule 2, and each mount says once that no clock is set. A volume without a last time begins
+   at the day the system was made (its commit's day; at least 2026-01-01). So no time given is 0 and the order holds; the dates are too early.
+   When the clock comes it is past them, and rule 1 goes on. A clock that is there but could not be read at that moment is the
+   same, and nothing is said.
 4. The inode has no room for the 24 bytes: the next whole second, 0 ns, and
    the last time becomes that. **The cap** (SR10906): only up to the second 2 past the clock's; with the clock further behind than that, twice in
    all until it is past the last time again. It is reckoned from the last time and the clock, so it holds across mounts: after a mount a last time

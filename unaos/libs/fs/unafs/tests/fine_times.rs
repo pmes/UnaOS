@@ -369,6 +369,36 @@ fn the_cap_and_the_day_hold_over_mounts() {
     }
 }
 
+/// No clock is set, or its lock is held: the order is kept over a mount, no time is 0, and the clock's own time follows when it comes.
+#[test]
+fn a_volume_without_a_clock_keeps_the_order() {
+    let _g = at(0, false);
+    unafs::warnlog::set_warn_hook(|l| SAID.lock().unwrap().push(l.into()));
+    let said = || SAID.lock().unwrap().iter().filter(|l| l.contains("no clock is set") || l.contains("behind the last")).count();
+    for sure in [false, true] {
+        SURE.store(sure, SeqCst); // with a reading of 0, sure = `Now::UNREAD`
+        NS.store(0, SeqCst);
+        let before = said();
+        let (mut fs, root) = volume();
+        let mut was = Stamp { secs: 1_767_225_600, ns: 0 }; // 2026-01-01
+        for n in 0..6 {
+            let id = fs.create_file(root, format!("{n}")).unwrap();
+            assert!(mtime(&mut fs, id) > was, "{n}");
+            was = mtime(&mut fs, id);
+            if n == 2 {
+                fs = again(fs);
+            }
+        }
+        assert_eq!(said() - before, if sure { 0 } else { 2 }, "once a mount, and not for a held lock");
+        set(5);
+        let id = fs.create_file(root, "late".into()).unwrap();
+        assert_eq!(mtime(&mut fs, id), Stamp { secs: T, ns: 5 });
+        NS.store(0, SeqCst);
+        fs.write_data(id, 0, b"x").unwrap();
+        assert_eq!(mtime(&mut fs, id).secs, T, "it goes on from the last time, not from the day of the system");
+    }
+}
+
 /// What an older build sees: it stops before the trailer, so the block it knows is the one with whole seconds.
 #[test]
 fn an_older_reader_sees_the_same_seconds() {

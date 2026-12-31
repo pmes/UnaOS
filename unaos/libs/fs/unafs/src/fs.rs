@@ -476,6 +476,11 @@ const A_DAY: u64 = 86_400 * SECOND;
 /// The most seconds the volume's own round-ups may put its last time ahead ([`UnaFS::whole`]).
 const LEAD_MOST: u8 = 2;
 
+/// The next nanosecond.
+fn after(t: Stamp) -> Stamp {
+    if t.ns < 999_999_999 { Stamp { secs: t.secs, ns: t.ns + 1 } } else { Stamp { secs: t.secs.saturating_add(1), ns: 0 } }
+}
+
 /// The round-ups that may be in a mark read from the disk (SR10906): a round-up leaves a whole second and each change after it
 /// adds one nanosecond, so a mark within a million of a whole second may hold all of them. Any other one is a clock's.
 fn lead_of(last: Stamp) -> u8 {
@@ -590,7 +595,7 @@ pub struct UnaFS<D: BlockDevice> {
     lead: u8,
     /// The clock's last reading; (0, 0) = none yet.
     clock: Stamp,
-    /// What this mount has said about its times: 1 = the clock is behind, 2 = files without room past the cap, 4 = a file without room.
+    /// What this mount has said about its times: 1 = the clock is behind, 2 = files without room past the cap, 4 = a file without room, 8 = no clock is set.
     said: u8,
     /// The folders of the files that were written without room for exact times in this mount; 0 = any.
     no_room: BTreeSet<u64>,
@@ -2168,6 +2173,8 @@ impl<D: BlockDevice> UnaFS<D> {
     /// * a clock that someone set lies a day or more behind: the volume's times were wrong, not late. The clock's, and the volume's
     ///   last time goes back with it, which is said. Less than a day, or a clock nobody set, and the times go on from the last
     ///   one, said once a mount: an edit is never missed for it, but a file brought in with its own date can be.
+    /// * no clock is set, or it could not be read this moment: one nanosecond after the last; on a volume that has none, the day this
+    ///   system was made ([`crate::clock::set_floor`]). Never 0.
     /// * a clock without nanoseconds: its seconds as they are, in no order.
     pub fn stamp(&mut self) -> Stamp {
         self.stamp_at(crate::clock::read())
@@ -2177,11 +2184,20 @@ impl<D: BlockDevice> UnaFS<D> {
         if !now.fine {
             return now.at;
         }
+        if !now.is_reading() {
+            // FINETIMES2 (SR10905): no clock is set, or its lock was held. The order is kept all the same.
+            if !now.sure && self.said & 8 == 0 {
+                self.said |= 8;
+                crate::warnlog::warn("[UNAFS] :: no clock is set: file times of this volume go on from its last one, and their dates are too early");
+            }
+            self.last = if self.last == Stamp::default() { crate::clock::floor() } else { after(self.last) };
+            return self.last;
+        }
         self.clock = now.at;
         if now.at > self.last {
             self.lead = 0;
             self.last = now.at;
-        } else if self.last != Stamp::default() {
+        } else {
             let behind = self.last.since(now.at);
             let own = self.lead as u64 * SECOND; // not the clock's doing
             if behind >= 2 * SECOND + own && self.said & 1 == 0 {
@@ -2192,10 +2208,8 @@ impl<D: BlockDevice> UnaFS<D> {
                 crate::warnlog::warn("[UNAFS] :: file times of this volume go back with the clock: files changed from now on look older than those before it");
                 self.lead = 0;
                 self.last = now.at;
-            } else if self.last.ns < 999_999_999 {
-                self.last.ns += 1;
             } else {
-                self.last = Stamp { secs: self.last.secs.saturating_add(1), ns: 0 };
+                self.last = after(self.last);
             }
         }
         self.last

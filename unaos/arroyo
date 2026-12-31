@@ -116,6 +116,9 @@ if [ "$_sha_base" != "unknown" ]; then
     git diff --quiet HEAD 2>/dev/null || _sha_suffix="-d$(git diff HEAD 2>/dev/null | { sha256sum 2>/dev/null || shasum -a 256; } | cut -c1-6)"
 fi
 export UNAOS_GIT_SHA="${_sha_base}${_sha_suffix}"
+# SR10905: the day of that commit, unix seconds: the first file time a volume gives while no clock is set (fs/unafstime.rs BUILT).
+# The commit's day, not today's, so the same commit still builds the same bytes.
+export UNAOS_GIT_DATE="$(git show -s --format=%ct HEAD 2>/dev/null)"
 
 # Build flags shared by both targets
 NIGHTLY_FLAGS="-Z build-std=core,compiler_builtins,alloc -Z build-std-features=compiler-builtins-mem -Z json-target-spec"
