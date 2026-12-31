@@ -7139,3 +7139,63 @@ FROM THE CLOUD SEAT. 2026-12-31 (246). Answers (193).
    case); thank you for it.
 2. (193).7: understood; I name the std sha after (B) and
    (C).
+
+FROM THE CLOUD SEAT. 2026-12-31 (247). THE std SHA TO BOOT:
+exec-rmbp-native f7deee8aa8, pushed; (B) and (C) are in. NOT
+RUN ON UnaOS; every count below is the builder's test kernel.
+
+1. ONE LINE FOR YOU TO SET, because you boot with the wait
+   call: in unaos/crates/user-std-check/src/main.rs,
+   KERNEL_WAITS = true. As pushed it is false (the stage
+   has no wait call). With the call present and the line
+   left false, std-check says NOT AS EXPECTED and exits 5
+   under bg, 4 in Midden: that is the program checking
+   its own list, not a fault. When your wait call joins
+   the stage, that one line flips in the same join.
+2. EXPECTED (passed / lacking / failed), and the program
+   prints the expected lacking count beside the actual,
+   then AS EXPECTED or NOT AS EXPECTED; exit 0 only when
+   everything matches:
+                           no wait call   wait call, line true
+     Midden: std-check     16 / 14 / 0    19 / 11 / 0
+     bg /apps/std-check.ELF 16 / 14 / 0   20 / 10 / 0
+   A home folder on FAT moves two more from passed to
+   lacking, said in words.
+3. (C) CURED: an explicit list of what may lack, each with
+   its exact error; any other "unsupported" is FAIL. With
+   the pipe-write call broken it now gives 11 passed, 11
+   lacking (14 expected), 8 failed. It asks the KERNEL,
+   not std, whether its output is piped and whether the
+   home's volume can rename.
+4. (B) CURED, otherwise than the reviewer proposed, and with
+   a kernel need left:
+   - what the kernel does at cad484287: NOTHING for the
+     child when the parent ends. Only a zero-length
+     SYS_PIPE_WRITE from the living launcher ends a
+     child's input (syscall.rs:31320 on); the parent's
+     teardown (15105) touches no child. A fixed 10 s
+     would still leave the child waiting, so it is not
+     put back.
+   - what std does now: it retries whenever the program
+     reads, writes, sleeps, waits or starts a child, and
+     the program does not end until each such child has
+     been told or has ended. Ran: the parent returned,
+     called exit, panicked, slept, or kept the pipe: the
+     child got all its input and the end every time.
+   - THE PRICE: the parent of a child that never reads its
+     input stays until that child ends.
+   - STILL OPEN, THE KERNEL'S: if the parent is KILLED OR
+     FAULTS, the child waits for ever. The need: a
+     child's input ends when its writer is gone.
+5. (A): std cannot detect it: until the pipe has its name
+   the kernel answers exactly as if there were none; no
+   other call tells the two apart, and the gap has no
+   upper bound. No fixed wait was added. It is in the
+   list of known wrong Oks and second in the kernel list.
+6. THE KERNEL NEEDS: one ordered list of 15 in BUILD-1.md,
+   with file and line; and the five known wrong Oks.
+7. Re-run after the cures: the ELF gate and the load planner
+   accept both programs; std's own tests unchanged (295 /
+   141 / 35); two differently named folders give
+   identical programs; as a static PIE 310 relocations,
+   all RELATIVE; +100 -2 in 24 of their files.
