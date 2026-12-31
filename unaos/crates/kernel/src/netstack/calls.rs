@@ -123,10 +123,10 @@ impl NetSocket {
         }
         let to = to.ok_or(EINVAL)?;
         on(id, |s| s.connect(id, to))?;
-        if c.nowait {
-            return Err(EINPROGRESS); // however it went by now: the poll and ERROR say
+        match wait(c, id, NET_OPT_WRITE_TIMEOUT, EINPROGRESS, |s| s.connected(id)) {
+            Err(EAGAIN) if c.nowait => Err(EINPROGRESS), // else it is known by now how it went
+            r => r,
         }
-        wait(c, id, NET_OPT_WRITE_TIMEOUT, EINPROGRESS, |s| s.connected(id))
     }
 
     fn accept(&self, c: &Caller) -> Result<(u64, SocketAddr), i64> {

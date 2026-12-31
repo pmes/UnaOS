@@ -617,12 +617,17 @@ impl Stack {
         Ok((on, l.set.add(t), charge))
     }
 
+    /// How the connect went. A failure is told once: the socket is then as before it, for the poll too.
     pub fn connected(&mut self, id: Id) -> Look<()> {
         let s = self.sock(id)?;
-        match &s.what {
+        match &mut s.what {
             What::Stream(Stream { phase: Phase::Connecting { .. }, .. }) => Ok(None),
             What::Stream(Stream { phase: Phase::Open, .. }) => Ok(Some(())),
-            _ => Err(s.err.take().unwrap_or(ENOTCONN)),
+            What::Stream(t) => {
+                *t = Stream::new();
+                Err(s.err.take().unwrap_or(ENOTCONN))
+            }
+            _ => Err(EINVAL),
         }
     }
 
