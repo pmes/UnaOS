@@ -7,17 +7,22 @@
 #              `install ssd --dry-run`, then the write to its end. beside: the disk holds a Mac's EFI and APFS partitions and free
 #              space, and `install ssd --write --beside <the token the dry run printed>` is typed. blank: an empty disk, `--write`.
 #     boot 2   the disk alone: the unlock form if the root is keyed, the login screen, the desktop
+#   ./arroyo test-road later stick|disk|words    on what `test-road beside` left (road-ssd-beside.img and road-stick.img):
+#     stick, disk: both attached, the firmware starting the one named; which volume becomes the root, and what the other is taken for.
+#     words: the disk alone, unlocked by the 24 recovery words in target/road-words.txt. The kernel never prints them: whoever
+#     runs this reads them off target/road-beside-2-recovery-words.png, as a person at the machine would off the screen.
 #   Pictures of each step: target/road-<kind>-<n>-<step>.png
 #
 # Every key goes through the emulated USB keyboard; nothing signs in by itself: UNAOS_LOGINST, tests-at-boot and census are off.
 # What differs from the owner's image and machine: no Wi-Fi firmware files (UNAOS_WIFI_FW_PATH), no toolchain payload (SELFBUILD's staging is
 # stubbed, as in twoboot), QEMU's machine and disk, a stand-in for macOS (its partition table, a loader file, an APFS head).
 # Exit 0 PASS, 1 FAIL, 2 no verdict (no card, no firmware for the emulator).
-U="$1"; KIND="${2:-beside}"; shift 2; T="$U/target"; CARD="$T/road-card.img" SSD="$T/road-ssd-$KIND.img"; [ "$KIND" = beside ] || [ "$KIND" = blank ] || { echo "ROAD: beside or blank"; exit 2; }; HERE="$U/scripts"
+U="$1"; KIND="${2:-beside}"; shift 2; T="$U/target"; CARD="$T/road-card.img" SSD="$T/road-ssd-$KIND.img"; case "$KIND" in beside|blank|later) ;; *) echo "ROAD: beside, blank or later"; exit 2;; esac; HERE="$U/scripts"
 LEN="${UNAOS_ROAD_SECS:-1800}"   # the longest wait for one line
 rc=0; bad() { echo "ROAD:   ✖ $*"; rc=1; }; good() { echo "ROAD:   ✔ $*"; }
 
-if [ "${1:-}" != --keep ] || [ ! -f "$CARD" ]; then
+[ "$KIND" != later ] || { [ -f "$CARD" ] && [ -f "$T/road-ssd-beside.img" ] && [ -f "$T/road-stick.img" ]; } || { echo "ROAD: no finished test-road beside to go on from -> NO VERDICT"; exit 2; }
+if [ "$KIND" != later ] && [ "${1:-}" != --keep ] || [ ! -f "$CARD" ]; then
     # THE LINE, not the caller's shell: every inherited UNAOS_* goes, but the emulator's machine and this script's own.
     keep="${UNAOS_QEMU_MACHINE:-}"; for v in $(compgen -e UNAOS_); do unset "$v"; done; [ -z "$keep" ] || export UNAOS_QEMU_MACHINE="$keep"
     export UNAOS_WIFI_FW_PATH=/nonexistent; set -a; . "$HERE/image-line.env"; set +a; unset UNAOS_WIFI_FW_PATH
@@ -66,6 +71,29 @@ shot() { # <step>: what a person sees now
 command_() { # <words>: typed, and seen by the shell
     key --wait "$1" --text "$2" --enter; until_line 90 "cmd=\"$2\"" || bad "the shell never saw: $2"
 }
+
+sign_in() { # from the start of a machine that has its user, to the desktop
+    hit=""; if until_line 300 '[keyboot] '; then until_line "$LEN" '[keyboot] unlock form up' '[login] screen open'; else shot 6-no-start; bad "the disk alone starts no kernel in 300 s"; awk 'NF { l = $0 } END { print "ROAD:   the last serial line: " substr(l, 1, 200) }' "$log"; fi
+    if [ "$hit" = '[keyboot] unlock form up' ]; then good "the unlock form is open"; sleep 4; shot 6-unlock; if [ -n "${words:-}" ]; then key --wait 1 --chord tab; sleep 2; shot 6-unlock-words; key --wait 1 --text "$words" --enter; else key --wait 1 --text "$TYPIST_TEST_PW" --enter; fi; until_line "$LEN" '[login] screen open'; fi
+    if [ -n "$hit" ]; then
+        until_line 30 'power_row=1'; sleep 6; shot 7-login; key --wait 1 --text una --chord tab; key --wait 1 --text "$TYPIST_TEST_PW" --enter
+        until_line 300 '[desktop] built at='; sleep 15; shot 8-installed-desktop
+    fi
+}
+
+if [ "$KIND" = later ]; then
+    WHAT="${1:-stick}"; KIND="later-$WHAT"; ssd="$T/road-later.img"; stick="$T/road-later-stick.img"; words=""; : > "$T/road-typist.log"; rm -f "$T/road-$KIND"-*.png
+    cp --sparse=always "$T/road-ssd-beside.img" "$ssd"; cp --sparse=always "$T/road-stick.img" "$stick"
+    a=""; b=""; case "$WHAT" in stick) a=,bootindex=0; b=,bootindex=1;; disk) a=,bootindex=1; b=,bootindex=0;; words) b=,bootindex=0; words="$(tr -s ' \n' ' ' < "$T/road-words.txt" | sed 's/^ //; s/ $//')";; *) echo "ROAD: stick, disk or words"; exit 2;; esac
+    [ "$WHAT" != words ] || [ "$(wc -w <<< "$words")" = 24 ] || { echo "ROAD: target/road-words.txt does not hold 24 words -> NO VERDICT"; exit 2; }
+    set -- -drive "if=none,id=ssd,format=raw,file=$ssd" -device "ide-hd,drive=ssd$b"
+    [ "$WHAT" = words ] || set -- "$@" -drive "if=none,id=card,format=raw,file=$stick" -device "usb-storage,bus=xhci.0,drive=card$a"
+    echo "ROAD: later: $WHAT (serial: target/road-$KIND-1.log)"; start "$T/road-$KIND-1.log" "$@"; sign_in
+    awk '/BdsDxe: start|\[bootdisk\]|\[vfs\] root|UNAFSX86: root|\[keyboot\] (hold|root)|\[automount\]|candidate/ { if (n++ < 40) print "ROAD:   says: " substr($0, 1, 260) }' "$log"
+    need ':: UNAFSX86: root=unafs' '-> PASS'; need '[desktop] built at='; [ "$WHAT" != words ] || need '[keyboot] root unlocked' 'via=words'
+    told; stop; rm -f "$ssd" "$stick"
+    echo "ROAD: $(git -C "$U" rev-parse --short HEAD) later, $WHAT -> $([ "$rc" = 0 ] && echo PASS || echo FAIL)"; exit "$rc"
+fi
 
 rm -f "$SSD" "$T"/road-"$KIND"-*.png "$T/road-typist.log"
 if [ "$KIND" = beside ]; then
@@ -117,15 +145,10 @@ case "$files" in *BOOTX64.EFI*) good "the new boot partition holds: $files";; *)
 if [ "$(du -k "$SSD" | cut -f1)" -gt 4096 ]; then
     echo "ROAD: boot 2: the disk alone (serial: target/road-$KIND-2.log)"
     start "$T/road-$KIND-2.log" -drive "if=none,id=ssd,format=raw,file=$SSD" -device ide-hd,drive=ssd,bootindex=0
-    hit=""; if until_line 300 '[keyboot] '; then until_line "$LEN" '[keyboot] unlock form up' '[login] screen open'; else shot 6-no-start; bad "the disk alone starts no kernel in 300 s"; awk 'NF { l = $0 } END { print "ROAD:   the last serial line: " substr(l, 1, 200) }' "$log"; fi
-    if [ "$hit" = '[keyboot] unlock form up' ]; then good "the unlock form is open"; sleep 4; shot 6-unlock; key --wait 1 --text "$TYPIST_TEST_PW" --enter; until_line "$LEN" '[login] screen open'; fi
-    if [ -n "$hit" ]; then
-        until_line 30 'power_row=1'; sleep 6; shot 7-login; key --wait 1 --text una --chord tab; key --wait 1 --text "$TYPIST_TEST_PW" --enter
-        until_line 300 '[desktop] built at='; sleep 15; shot 8-installed-desktop
-    fi
+    sign_in
     need ':: UNAFSX86: root=unafs src=ahci' '-> PASS'; need '[vfs] root = boot volume'; need '[desktop] built at='
     told; stop
 else echo "ROAD: boot 2 -> NOT RUN"; fi
-rm -f "$T/road-stick.img" "$SSD.mac"
+rm -f "$SSD.mac"   # the stick and the disk stay for `test-road later`
 echo "ROAD: $(git -C "$U" rev-parse --short HEAD) boot list off, typed install ($KIND), start from the disk alone -> $([ "$rc" = 0 ] && echo PASS || echo FAIL)"
 exit "$rc"
