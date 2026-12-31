@@ -440,6 +440,17 @@ Against: 76456a688bc0ed897fa23a677d4ddb5b3fdb575a (1.101.0-nightly (76456a688 20
 -use libc::c_uint;
  use rustc_abi::{AddressSpace, Align, Integer, Reg, Size};
  use rustc_codegen_ssa::common::TypeKind;
+--- a/compiler/rustc_codegen_ssa/src/back/link.rs
++++ b/compiler/rustc_codegen_ssa/src/back/link.rs
+@@ -2220,6 +2220,6 @@
+ 
+     #[cfg(not(any(unix, windows)))]
+-    fn command_line_too_big(_: &io::Error) -> bool {
+-        false
++    fn command_line_too_big(err: &io::Error) -> bool {
++        err.kind() == io::ErrorKind::ArgumentListTooLong
+     }
+ 
 --- a/compiler/rustc_driver_impl/src/lib.rs
 +++ b/compiler/rustc_driver_impl/src/lib.rs
 @@ -1666,5 +1666,5 @@
