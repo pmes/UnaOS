@@ -77,7 +77,7 @@ Read at 09d974936; at the stage branch's tip 7f9d25399 the kernel differs only i
 - **Found on the way, HIGH, PARTLY READ (I did not follow the screen to the glass).** After `reason=write`, or a power cut between those two steps, on a machine with no `USERS.DAT` yet, the next start reads the empty `USERS.NEW`, calls it damaged (`users.rs:5571`, `:5389-5393`), and the accounts question ends at "Start from the UnaOS stick to reinstall" (`libs/fs/wholefile_core/src/seat.rs:884,1103`) instead of the form. Nothing was lost; there was never an account. It should be read as "no accounts".
 - **My third report's sentence, made exact:** a failed save can still be there only if the pause line before it said "root slot write in doubt". After "unwind reload failed" it is not there. In every combination above the second Enter is still clean.
 
-**(ii) Who held the controller. My own answer, written before I looked at the builder's.** *Nobody had to hold it for a second.* One short collision explains all three:
+**(ii) Who held the controller. My own answer, from the code and the record alone** (written and committed before the comparison below, but the message that says "the USB poll" had already reached me, so it is not a blind confirmation). *Nobody had to hold it for a second.* One short collision explains all three:
 1. A save meets a refused claim. Its undo must read the disk at once, meets the same holder, and is refused too: the volume closes (`libs/fs/unafs/src/fs.rs:5757-5769`).
 2. From then on every write is refused at the volume's own gate, without asking the disk (`:1883-1897`), and that refusal is counted as a restart like any other (`fs/unafs.rs:1008,8347`). Eight of them, one timer tick apart (`:1089`), are over in about ten milliseconds.
 3. The disk is asked again after 1 second (`:8131,8302`). "Open again ONE second later" is that timer, not the moment a holder let go.
@@ -89,3 +89,16 @@ So the first loser met a holder; the other two most likely met the closed gate. 
 1. Its message throws the reason away and both passwords are cleared (`users.rs:3291`, `video/login.rs:1179-1180`). For a busy disk it should try again by itself, or say "The disk is busy. Try again." and keep the fields.
 2. The empty `USERS.NEW` of (i). The cure makes it rarer; a power cut still makes it.
 3. The account's save is six or more saves, so it can fail between any two. One transaction for all of it would remove 2 as well.
+
+**Beside it: the storage builder's run says THE USB POLL. The code agrees, READ, with one distinction.** There are two polls of the stick's controller, each about once a millisecond:
+
+| Poll | How long it holds | Can it refuse a save? |
+|---|---|---|
+| the main USB pass, `usb-pump` (`main.rs:5933-5945`) | usually well under 0.1 ms, by the constants; as long as it is switched out if that happens while it holds; up to seconds while a USB device is being set up in the same pass | **yes, at once: it has no mark** |
+| `xhci-poll` (`drivers/xhci/mod.rs:17845`) | at most 6 events, about 0.05 ms by the driver's own estimate (`:19490-19493`), then lets go and may take it again | meant not to: it is marked, and is waited for. **But there is a gap:** it takes the controller first and marks itself a few steps later (`drivers/block.rs:4358-4361`). A save that looks in between sees "held, no mark" and is refused at once, also as `holder-preemptible` (`:4397-4400`) |
+
+A save claims the controller again for each disk command, so a short but constant poll hits it often: that fits many restarts per boot and few saves made on a busy stick. The gap is new, and every marked holder has it, the installer's reads too. The refusal line cannot tell the two polls apart; the task's name on it would. **So yes: the form's failure is the same defect as the pause.**
+
+**Do the cure's numbers fit? (The cure itself I have not seen.)**
+- **6 s:** far longer than either poll and than the installer's hold on a healthy stick (1-2 ms a piece by the tree's own figure, `block.rs:4328-4329`). It is NOT longer than the longest hold on a failing one: one transfer stage alone may take 6 s, plus recovery (`xhci/mod.rs:1178-1184`). That is acceptable only because "never sent is no doubt": the save then says busy and nothing is closed.
+- **100 ms for the drawing task:** does not touch the form in the normal case. It saves on its own task, `login-submit`, on another core (`video/login.rs:2610-2628`), so it gets the 6 s; the form waits past its own 15 s once the save has begun (`:2472-2475`). Only without a second core, or without a window, does it save on the task that called it; 100 ms is then enough for a poll or a healthy transfer, not for a stick in recovery.
