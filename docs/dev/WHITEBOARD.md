@@ -89,3 +89,23 @@ Shut Down unchanged, now reads:
 
 Before, in that case, it wrongly said "Two disks hold a system volume."
 and "Shut Down, and start UnaOS from the internal disk."
+
+## 3. A live count of lost pictures in the Player needs one field in bandy
+
+Asked 2026-12-30. bandy is a guarded file, so this is yours.
+
+When a film has damaged pictures, the decoder now holds the last good
+picture and the film goes on. The editor already shows "n pictures lost".
+The Player cannot: its line about the film is sent once, when the film
+opens, so a count that rises during play never reaches the screen.
+
+What would change, and nothing else:
+
+1. bandy: one new field, `lost_pictures: u64`, on a message sent during
+   play.
+2. `media_bus.rs` fills it from `Player::info()`.
+3. The Player's face reads it and shows "n pictures lost".
+
+Say yes and it is built on the decoder's branch as its own commit, for you
+to read before it merges. Say no and the Player stays as it is: the film
+plays, and only the editor and the export report say how many were lost.
