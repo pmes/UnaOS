@@ -118,6 +118,8 @@ pub struct SpawnReq {
     /// The caller's handles, or `HANDLE_NULL`.
     pub stdio: [u64; 3],
 }
+/// The most that a child's words and variables may be together, each with a zero byte at its end.
+pub const SPAWN_BYTES_MAX: usize = 2 * 1024 * 1024;
 /// Reads end at once; writes are taken and thrown away.
 pub const HANDLE_NULL: u64 = u64::MAX;
 
@@ -136,6 +138,8 @@ pub const POLL_READ: u32 = 1;
 pub const START_ENV: u64 = 0;
 /// The program's own path.
 pub const START_PROGRAM: u64 = 2;
+/// Its words, the name it was started by first, each ended by a zero byte.
+pub const START_ARGS: u64 = 3;
 
 // Files and folders.
 pub const SYS_FILE_OPEN: u64 = 100;

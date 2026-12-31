@@ -162,6 +162,9 @@ impl Command {
             .collect();
         let args = spawn_args(&self.args)?;
         let vars = spawn_args(&vars)?;
+        if args.iter().chain(&vars).map(|a| a.len as usize + 1).sum::<usize>() > SPAWN_BYTES_MAX {
+            return Err(pal::os_err(E2BIG));
+        }
 
         let default_in = if needs_stdin { &default } else { &Stdio::Null };
         let stdin = self.stdin.as_ref().unwrap_or(default_in).open(0)?;

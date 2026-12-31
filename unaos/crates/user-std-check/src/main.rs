@@ -33,12 +33,12 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 const PIECES: &[(&str, bool, &[&str])] = &[
     ("82 how a child ended", false, &[CODE, KILL, EXIT, OUTPUT, LOUD, INHERIT, NULL, TO_FILE, WHERE]),
     ("83 start a program", false, CHILDREN),
-    ("84 pipe", false, &[PIPE, NO_PROGRAM, INPUT, KILL, OUTPUT, LOUD, BYTES, RANDOM, WHERE]),
+    ("84 pipe", false, &[PIPE, NO_PROGRAM, INPUT, KILL, OUTPUT, LOUD, BYTES, RANDOM, WHERE, MANY]),
     ("89 wait for several", false, &[OUTPUT, LOUD, WHERE]),
     ("91 and 93 threads", false, THREADS),
     ("92 wait on a word", false, &[WAIT]),
     ("94 numbers", false, &[CPUS]),
-    ("95 to 97 memory", false, &[THREAD, TLS, DETACH, SYNC, CHANNEL, BIG]),
+    ("95 to 97 memory", false, &[THREAD, TLS, DETACH, SYNC, CHANNEL, BIG, EXIT]),
     ("100 to 105, 108 files", false, FILES),
     ("106 set the length", false, &[CUT]),
     ("107 to the disk", false, &[TO_DISK]),
@@ -48,7 +48,7 @@ const PIECES: &[(&str, bool, &[&str])] = &[
     ("113 rename", false, &[RENAME, REPLACE]),
     ("114 remove", false, &[FOLDERS, RENAME, NEW]),
     ("115 and 116 current folder", false, &[CHDIR, WHERE]),
-    ("117 what a program was started with", false, &[EXE, WHERE]),
+    ("117 what a program was started with", false, &[EXE, WHERE, MANY]),
 ];
 
 /// Not in std for UnaOS at all.
@@ -83,6 +83,7 @@ fn known(check: &str) -> Option<&'static str> {
         _ if !lacks("") => None,
         BIG => Some(NO_ROOM),
         WHERE if !["82", "83", "84", "89", "100"].iter().any(|n| lacks(n)) => Some(NOT_TOLD),
+        MANY if !["83", "84", "100"].iter().any(|n| lacks(n)) => Some(NOT_TOLD),
         _ => Some(NO_CALL),
     }
 }
@@ -152,16 +153,17 @@ const NULL: &str = "process: child with no outputs";
 const TO_FILE: &str = "process: child's outputs in one file";
 const WHERE: &str = "process: child's variables, folder and program";
 const BYTES: &str = "process: bytes that are not text";
+const MANY: &str = "process: more words than a page holds, and too many";
 const RANDOM: &str = "random: two programs get different hash seeds";
 const NET: &str = "net: listen";
 
 const THREADS: &[&str] = &[THREAD, TLS, DETACH, SYNC, CHANNEL, EXIT];
 const FILES: &[&str] = &[
     READ, SEEK, NEW, LIST, RENAME, REPLACE, FOLDERS, CUT, TO_DISK, CLONE, MISSING, PIPE, INPUT, OUTPUT, LOUD, TO_FILE,
-    WHERE, BYTES, RANDOM, NO_PROGRAM, EXE,
+    WHERE, BYTES, RANDOM, NO_PROGRAM, EXE, MANY,
 ];
 const CHILDREN: &[&str] = &[
-    NO_PROGRAM, CODE, INPUT, KILL, EXIT, OUTPUT, LOUD, INHERIT, NULL, TO_FILE, WHERE, BYTES, RANDOM,
+    NO_PROGRAM, CODE, INPUT, KILL, EXIT, OUTPUT, LOUD, INHERIT, NULL, TO_FILE, WHERE, BYTES, RANDOM, MANY,
 ];
 
 fn main() -> ExitCode {
@@ -211,6 +213,7 @@ fn main() -> ExitCode {
         (TO_FILE, &|| to_file(&child)),
         (WHERE, &|| surroundings(&child)),
         (BYTES, &|| bytes(&child)),
+        (MANY, &|| many(&child)),
         (RANDOM, &|| random(&child)),
         (NET, &net),
         ("time: SystemTime is after 2025", &system_time),
@@ -593,7 +596,7 @@ fn folder() -> Outcome {
     same!(fs::create_dir(FOLDER).map_err(|e| e.kind()), Err(ErrorKind::AlreadyExists));
     fs::write(inner.join("c\nd"), TEXT).map_err(said)?;
     same!(fs::remove_dir(&inner).map_err(|e| e.kind()), Err(ErrorKind::DirectoryNotEmpty));
-    let names: Vec<_> = fs::read_dir(&inner).map_err(said)?.flatten().map(|e| e.file_name()).collect();
+    let names: Vec<_> = fs::read_dir(&inner).and_then(|all| all.map(|e| Ok(e?.file_name())).collect()).map_err(said)?;
     same!(names, ["c\nd"]);
     fs::remove_dir_all(FOLDER).map_err(said)?;
     same!(fs::exists(FOLDER).map_err(said)?, false);
@@ -789,6 +792,21 @@ fn surroundings(program: &str) -> Outcome {
 
 fn bytes(program: &str) -> Outcome {
     same!(read_child(program, &["0", "bytes"])?, b"<\xff\x04>\n");
+    Ok(())
+}
+
+fn many(program: &str) -> Outcome {
+    let long = "w".repeat(1000);
+    let mut words = vec!["0", "count"];
+    words.extend([&*long; 500]);
+    let out = read_child(program, &words)?;
+    if out.starts_with(b"child: 0 words") {
+        return Err(NOT_TOLD.into());
+    }
+    same!(String::from_utf8_lossy(&out), "502 500006\n");
+    words.extend([&*long; 2000]);
+    let e = Command::new(program).args(&words).spawn().map(drop).map_err(|e| e.kind());
+    same!(e, Err(ErrorKind::ArgumentListTooLong));
     Ok(())
 }
 

@@ -38,6 +38,8 @@ fn main() -> ExitCode {
             println!("folder: {:?}", std::env::current_dir().map_err(|e| e.kind()));
             println!("program: {:?}", std::env::current_exe().map_err(|e| e.kind()));
         }
+        // How many words, and how long they are together.
+        Some("count") => println!("{} {}", words.len(), words.concat().len()),
         // A number no two programs should share.
         Some("random") => {
             use std::hash::{BuildHasher, RandomState};
