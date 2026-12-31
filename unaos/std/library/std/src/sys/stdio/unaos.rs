@@ -1,6 +1,3 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
-// Copyright (C) 2026 The Architect & Una
-//
 //! UnaOS: output is the console (`SYS_WRITE` on 1), which a launcher's pipe copies. A program has
 //! one output stream, so stderr is the same one. Input is the program's own input ring: the keys
 //! typed to it, or the bytes a launcher writes to its pipe, ended by `KEY_EOT`.

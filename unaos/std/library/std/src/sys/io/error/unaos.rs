@@ -1,6 +1,3 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
-// Copyright (C) 2026 The Architect & Una
-//
 //! UnaOS: the raw OS error is the kernel's errno as a positive number.
 use unaos_abi as abi;
 

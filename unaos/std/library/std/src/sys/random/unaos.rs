@@ -1,6 +1,3 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
-// Copyright (C) 2026 The Architect & Una
-//
 //! UnaOS: the kernel's random generator, at most `GETRANDOM_MAX` bytes a call.
 use unaos_abi::{GETRANDOM_MAX, SYS_GETRANDOM};
 

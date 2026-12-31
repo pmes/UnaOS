@@ -1,6 +1,3 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
-// Copyright (C) 2026 The Architect & Una
-//
 //! UnaOS: std's own dlmalloc over `SYS_SBRK`. The heap is one piece that grows upward; dlmalloc
 //! joins each new piece to the last. No lock: this target has one thread, and std's `thread_local`
 //! relies on the same fact.

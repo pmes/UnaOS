@@ -1,6 +1,3 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
-// Copyright (C) 2026 The Architect & Una
-//
 //! UnaOS: `Instant` is the kernel's tick count (milliseconds since boot); `SystemTime` is its clock
 //! (UTC, seconds).
 use unaos_abi::{EAGAIN, SYS_TIME};

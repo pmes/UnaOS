@@ -1,6 +1,3 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
-// Copyright (C) 2026 The Architect & Una
-//
 //! UnaOS paths. The kernel takes only whole paths: absolute, UTF-8, at most 255 bytes, with no
 //! empty, `.` or `..` part. The current folder is therefore this program's own state, as is the
 //! reading of `..`: UnaOS has no symbolic links, so dropping the part before a `..` names the same

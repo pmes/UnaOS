@@ -1,6 +1,3 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
-// Copyright (C) 2026 The Architect & Una
-//
 //! UnaOS: a pipe exists only between a program and a child it started with one (`SPAWN_PIPE`).
 //! `io::pipe()` is unsupported.
 //!

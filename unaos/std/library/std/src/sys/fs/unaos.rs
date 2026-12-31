@@ -1,6 +1,3 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
-// Copyright (C) 2026 The Architect & Una
-//
 //! UnaOS files, over the kernel's whole-path calls (`SYS_STAT`, `SYS_PATH_READ`, `SYS_PATH_WRITE`).
 //!
 //! There is no open-file handle behind a `File`: it is a path, a position and what it was opened

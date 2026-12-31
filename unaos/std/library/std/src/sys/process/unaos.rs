@@ -1,6 +1,3 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
-// Copyright (C) 2026 The Architect & Una
-//
 //! UnaOS: starting another program (`SYS_SPAWN_PATH`), its pipe, its end.
 //!
 //! What the kernel gives a child is a program path and words. It starts with an empty environment

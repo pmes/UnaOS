@@ -1,6 +1,3 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
-// Copyright (C) 2026 The Architect & Una
-//
 //! UnaOS: the list syntax is `:`-separated, as in the shell; the rest is `pal::path` and the
 //! kernel's answers.
 use crate::ffi::{OsStr, OsString};

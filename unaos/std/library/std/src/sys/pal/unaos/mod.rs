@@ -1,6 +1,3 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
-// Copyright (C) 2026 The Architect & Una
-//
 //! UnaOS: the calls, the entry point, and the pieces every other `unaos.rs` in this std stands on.
 //!
 //! Every number and layout comes from `unaos_abi`. There is no libc here.

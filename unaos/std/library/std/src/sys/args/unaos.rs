@@ -1,6 +1,3 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
-// Copyright (C) 2026 The Architect & Una
-//
 //! UnaOS: the words on this program's arguments page (word 0 is the name it was started by).
 pub use super::common::Args;
 use crate::ffi::OsString;

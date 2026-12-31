@@ -1,6 +1,3 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
-// Copyright (C) 2026 The Architect & Una
-//
 //! UnaOS: the environment lives inside the program. The kernel hands a new program none, so it
 //! starts empty, and `process` refuses to start a child that is meant to see any of it.
 pub use super::common::Env;

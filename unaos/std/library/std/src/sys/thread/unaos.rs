@@ -1,6 +1,3 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
-// Copyright (C) 2026 The Architect & Una
-//
 //! UnaOS: this std starts no thread yet (`unsupported.rs` answers for that); sleeping and yielding
 //! are the kernel's.
 use unaos_abi::SYS_YIELD;
