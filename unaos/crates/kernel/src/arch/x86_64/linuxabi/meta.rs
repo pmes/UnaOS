@@ -46,8 +46,12 @@ pub fn times_of(native: Option<u64>, mtime: Option<u64>) -> Result<Times, i64> {
     let r = sys::pin(|| {
         crate::fs::unafs::with_unafs_read(|fs| fs.stat(id).map_err(|_| VfsError::NoSuchPath)).map_err(mount)?
     });
-    let s = r.map_err(sys::obj_errno)?;
-    Ok([Stamp { secs: s.atime, ns: s.atime_ns }, Stamp { secs: s.mtime, ns: s.mtime_ns }, Stamp { secs: s.ctime, ns: s.ctime_ns }])
+    Ok(times3(&r.map_err(sys::obj_errno)?))
+}
+
+/// Access, content, status: the order of `stat`.
+pub fn times3(s: &::unafs::fs::Stat) -> Times {
+    [Stamp { secs: s.atime, ns: s.atime_ns }, Stamp { secs: s.mtime, ns: s.mtime_ns }, Stamp { secs: s.ctime, ns: s.ctime_ns }]
 }
 
 /// A Linux program writes to `pin`. If its volume keeps times to two seconds, that is said, once for the volume and the boot.

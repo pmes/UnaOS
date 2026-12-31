@@ -163,7 +163,7 @@ pub fn resolve_str(p: &LinuxProc, path: &str) -> String {
     crate::shell::vfs_path(&join(&p.cwd, path))
 }
 
-fn mount_ancestor(mt: &crate::fs::vfs::MountTable, path: &str) -> bool {
+pub(super) fn mount_ancestor(mt: &crate::fs::vfs::MountTable, path: &str) -> bool {
     let pre = if path.ends_with('/') { String::from(path) } else { alloc::format!("{}/", path) };
     mt.prefixes().iter().any(|x| x.starts_with(pre.as_str()))
 }
@@ -228,7 +228,7 @@ pub fn stat_meta(path: &str, who: &str) -> super::names::Seen {
     super::names::of(path, who, || ask_meta(path, who)) // SELFBUILD7 (SR10795)
 }
 
-fn ask_meta(path: &str, who: &str) -> super::names::Seen {
+pub(super) fn ask_meta(path: &str, who: &str) -> super::names::Seen {
     use crate::fs::vfs::NodeKind;
     #[cfg(feature = "witness")]
     ASKS.fetch_add(1, Ordering::Relaxed);

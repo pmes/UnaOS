@@ -129,7 +129,7 @@ impl Fact {
     }
 }
 
-fn generation() -> Gen {
+pub(crate) fn generation() -> Gen {
     // FNV-1a over (which source, its slot, its size): a registration, a replacement and a retraction all move it.
     let mut h = 0xcbf2_9ce4_8422_2325u64;
     for (i, src) in fat::live_sources().into_iter().enumerate() {

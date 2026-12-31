@@ -4871,6 +4871,19 @@ impl<D: BlockDevice> UnaFS<D> {
         )
     }
 
+    /// What `name` is in the folder `dir`: one step of [`resolve_path`](Self::resolve_path), `None` = no such name there. The answer
+    /// stands for as long as [`change_of`](Self::change_of)`(dir)` does.
+    pub fn child_of(&mut self, dir: u64, name: &str) -> Result<Option<u64>, FileSystemError> {
+        self.read_gate()?;
+        let id = Self::find_via(&mut self.device, &self.fresh_held, self.superblock.block_count, &self.imap, dir, name)?;
+        match id {
+            Some(i) if self.imap.get(i as usize).copied().unwrap_or(0) == 0 => {
+                Err(FileSystemError::CorruptVolume("directory entry names an inode not in the map"))
+            }
+            i => Ok(i),
+        }
+    }
+
     /// Resolve a path through an EXPLICIT inode map — the shared body of live
     /// [`resolve_path`](Self::resolve_path) and a [`SnapshotView`] lookup.
     fn resolve_path_via(

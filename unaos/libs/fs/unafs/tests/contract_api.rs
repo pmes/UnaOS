@@ -95,6 +95,7 @@ const CLASSES: &[(&str, Class)] = &[
     ("flush_held", Accessor),
     ("mount_instance", Accessor),
     ("change_of", Accessor), // KEPTPAGES (SR10795)
+    ("child_of", Read), // the name cache of a Linux program (SR10795)
     ("view_number", Accessor),
     ("last_stamp", Accessor), // SR10806
     ("no_room_under", Accessor),
@@ -197,7 +198,7 @@ const CLASSES: &[(&str, Class)] = &[
 
 /// Pinned counts per class: a change here is a deliberate classification, never an accident.
 const PINNED: &[(Class, usize)] =
-    &[(Mutate, 44), (Read, 31), (Accessor, 32), (Config, 9), (Lifecycle, 14), (Trait, 2), (TestOnly, 2), (Resolve, 1)];
+    &[(Mutate, 44), (Read, 32), (Accessor, 32), (Config, 9), (Lifecycle, 14), (Trait, 2), (TestOnly, 2), (Resolve, 1)];
 
 /// UNAFSCONTRACT3 (SR10250): names that must not exist on the type — an instance-level doubt or resolve could hand a
 /// caller another commit's fate as its own (D1); `last_commit` was SR10246's.

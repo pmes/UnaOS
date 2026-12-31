@@ -62,6 +62,8 @@ pub mod spans; // SR10885: what keeps a core from its other tasks
 mod lockkeys; // SR10899: `tests lockkeys`
 #[cfg(feature = "witness")]
 mod sleepwake; // SR10885: `tests sleepwake`
+#[cfg(feature = "witness")]
+mod namewit; // SR10795: `tests linuxnames`
 #[cfg(all(feature = "witness", feature = "unafs", feature = "tests-at-boot"))]
 pub mod writepause; // WRITEPAUSED (SR10431): `tests writepaused`
 pub mod selfbuild6; // SELFBUILD6 (B360): `tests selfbuild6`
@@ -758,6 +760,10 @@ pub fn register_selfbuild(f: fn(&'static str, fn())) {
     f("writeyield", writeyield::selftest);
     #[cfg(feature = "witness")]
     f("sleepwake", sleepwake::selftest);
+    #[cfg(feature = "witness")]
+    f("linuxnames", namewit::selftest);
+    #[cfg(all(feature = "witness", feature = "wc"))]
+    f("ticketwait", namewit::ticketwait);
     #[cfg(all(feature = "witness", feature = "wc", feature = "login"))]
     f("lockkeys", lockkeys::selftest);
     #[cfg(feature = "witness")]

@@ -10,7 +10,8 @@
 //! * `preempt-off`: from the outermost take of the core's preempt-off count until it is given back; its line is the take.
 //! * `irq-off`: the part of a Linux system call that runs with interrupts masked, from its entry, its switch-in or its last window.
 //! * `disk`: one command of the native volume, with its waits.
-//! `[spans]` prints the three longest of each kind and, for the longest slice, how much of it was disk commands.
+//! `[spans]` prints the three longest of each kind and, for the longest slice, how much of it was disk commands. It also prints what the
+//! program's save was at ([`phase`]): for each part its time in the longest slice, and the longest it had in any one slice.
 
 use core::panic::Location;
 use core::sync::atomic::{AtomicBool, AtomicPtr, AtomicU64, AtomicUsize, Ordering::*};
@@ -49,6 +50,9 @@ struct Core {
     cmds: AtomicU64,
     cmd_us: AtomicU64,
     cmd_max: AtomicU64,
+    /// The slice's time in each part of a save, and since when the part it is in now.
+    part: [AtomicU64; 5],
+    part_t: AtomicU64,
 }
 static CORE: [Core; CPUS] = [const {
     Core {
@@ -60,6 +64,8 @@ static CORE: [Core; CPUS] = [const {
         cmds: AtomicU64::new(0),
         cmd_us: AtomicU64::new(0),
         cmd_max: AtomicU64::new(0),
+        part: [const { AtomicU64::new(0) }; 5],
+        part_t: AtomicU64::new(0),
     }
 }; CPUS];
 /// The Linux task that is inside a system call, and where it last gave its core up.
@@ -67,6 +73,11 @@ static CALLER: AtomicU64 = AtomicU64::new(0);
 static LEFT_AT: At = NOWHERE;
 /// The longest slice of a Linux system call: its time, its disk commands, their time, and the longest of them.
 static WORST: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
+const PARTS: [&str; 5] = ["no-save", "op", "stage", "write", "flip"];
+/// The part the program's save is at; each part's time in the longest slice; its longest in any slice.
+static PART: AtomicUsize = AtomicUsize::new(0);
+static PART_WORST: [AtomicU64; 5] = [const { AtomicU64::new(0) }; 5];
+static PART_MAX: [AtomicU64; 5] = [const { AtomicU64::new(0) }; 5];
 
 fn now() -> u64 {
     crate::hidstall::now_us().max(1)
@@ -110,15 +121,33 @@ fn note(kind: usize, at: &'static Location<'static>, us: u64) {
     LOST.fetch_add(1, Relaxed);
 }
 
+/// The time since the last mark goes to the part the save was at.
+fn part_end(c: &Core) {
+    let t = now();
+    let t0 = c.part_t.swap(t, Relaxed);
+    if t0 != 0 {
+        c.part[PART.load(Relaxed)].fetch_add(t.saturating_sub(t0), Relaxed);
+    }
+}
+
+/// The task's save is at part `n` of `PARTS` now. Another task's save is not measured.
+pub fn phase(n: usize) {
+    if on() && crate::arch::sched::current_id() == Some(CALLER.load(Relaxed)) {
+        part_end(core());
+        PART.store(n, Relaxed);
+    }
+}
+
 /// The scheduler, interrupts off: `tid` gets the core.
 pub fn switch_in(tid: u64) {
     if on() {
         let c = core();
         let t = now();
         c.tid.store(tid, Relaxed);
-        for a in [&c.cmds, &c.cmd_us, &c.cmd_max] {
+        for a in [&c.cmds, &c.cmd_us, &c.cmd_max].into_iter().chain(&c.part) {
             a.store(0, Relaxed);
         }
+        c.part_t.store(t, Relaxed);
         let inside = CALLER.load(Relaxed) == tid;
         if let (true, Some(l)) = (inside, get(&LEFT_AT)) {
             put(&c.irq_at, l);
@@ -142,9 +171,16 @@ pub fn switch_out(at: Option<&'static Location<'static>>) {
     if CALLER.load(Relaxed) == c.tid.load(Relaxed) {
         note(SLICE, get(&LEFT_AT).unwrap_or(at), us);
         put(&LEFT_AT, at);
+        part_end(c);
+        for (m, v) in PART_MAX.iter().zip(&c.part) {
+            m.fetch_max(v.load(Relaxed), Relaxed);
+        }
         if us > WORST[0].load(Relaxed) {
             for (w, v) in WORST.iter().zip([us, c.cmds.load(Relaxed), c.cmd_us.load(Relaxed), c.cmd_max.load(Relaxed)]) {
                 w.store(v, Relaxed);
+            }
+            for (w, v) in PART_WORST.iter().zip(&c.part) {
+                w.store(v.load(Relaxed), Relaxed);
             }
         }
     }
@@ -226,11 +262,12 @@ pub fn start() {
         r.kind.store(0, Release);
     }
     for c in &CORE {
-        for a in [&c.since, &c.irq, &c.pre] {
+        for a in [&c.since, &c.irq, &c.pre, &c.part_t] {
             a.store(0, Relaxed);
         }
     }
-    WORST.iter().chain([&LOST, &CALLER]).for_each(|w| w.store(0, Relaxed));
+    PART.store(0, Relaxed);
+    WORST.iter().chain([&LOST, &CALLER]).chain(&PART_WORST).chain(&PART_MAX).for_each(|w| w.store(0, Relaxed));
     ON.store(true, Release);
 }
 
@@ -239,6 +276,9 @@ pub fn stop(what: &str) {
     ON.store(false, Release);
     let w = WORST.each_ref().map(|w| w.load(Relaxed));
     serial_println!("[spans] {} longest slice of the program us={}: disk commands={} us={} longest_us={} lost_notes={}", what, w[0], w[1], w[2], w[3], LOST.load(Relaxed));
+    for (k, p) in PARTS.iter().enumerate() {
+        serial_println!("[spans] {} part={} in_longest_slice_us={} most_in_a_slice_us={}", what, p, PART_WORST[k].load(Relaxed), PART_MAX[k].load(Relaxed));
+    }
     for kind in SLICE..=DISK {
         let mut rows: alloc::vec::Vec<&Row> = ROW.iter().filter(|r| r.kind.load(Relaxed) == kind).collect();
         rows.sort_by_key(|r| core::cmp::Reverse(r.max.load(Relaxed)));

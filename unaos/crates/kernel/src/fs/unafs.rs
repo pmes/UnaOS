@@ -1046,11 +1046,11 @@ fn with_unafs_attempt<R>(f: &mut impl FnMut(&mut KernelUnaFS) -> R, arm: bool, #
 /// attempt's own `without_interrupts` span: the F1–F4 rule that no masked span may wait on a driver
 /// lock is not weakened by this loop, it is what the loop is built out of.
 #[track_caller] pub fn with_unafs<R>(f: impl FnMut(&mut KernelUnaFS) -> R) -> Result<R, MountError> { with_unafs_arm(f, false) } #[track_caller] #[inline(always)] fn with_unafs_arm<R>(mut f: impl FnMut(&mut KernelUnaFS) -> R, read: bool) -> Result<R, MountError> { // UNAFSREADUNMASKED (B1035): with_unafs = the masked arm; with_unafs_read (file tail) = the same loop, read = true (LINE-NEUTRAL, code first)
-    let start = crate::arch::now_cycles(); let _np = crate::drivers::block::NoPark::hold(); // BLKBUSY (SR10274): an attempt runs masked under MOUNT, so no claim inside it parks (its 8 restarts stay as before). LINE-NEUTRAL
+    let mut start = crate::arch::now_cycles(); let _np = crate::drivers::block::NoPark::hold(); // BLKBUSY (SR10274): an attempt runs masked under MOUNT, so no claim inside it parks (its 8 restarts stay as before). LINE-NEUTRAL
     let budget = crate::arch::hw_wait_budget();
     let mut restarts: u32 = 0;
     for _ in 0..TXN_BUSY_ATTEMPTS {
-        #[cfg(all(target_arch = "x86_64", feature = "wc"))] if !splitwrite::ticket_wait() { break; } if let Err(e) = prebind() { note_txn_restarts(restarts, true); return Err(e); } match { let t_mask = crate::hidstall::now_us(); #[cfg(all(target_arch = "x86_64", feature = "wc"))] let tk = lockcensus::Take::open_at(t_mask);                                                                                                                                   let arm = attempt_arm(read); #[cfg(all(target_arch = "x86_64", feature = "wc"))] let a = with_unafs_attempt(&mut f, arm, &tk);                 #[cfg(not(all(target_arch = "x86_64", feature = "wc")))] let a = with_unafs_attempt(&mut f, arm); note_attempt(arm, t_mask); #[cfg(all(target_arch = "x86_64", feature = "wc"))] { drop(tk); }                                 a } { // HIDSTALL (B485): the attempt's IRQ-masked span, on the stall line as `masked_ms=`
+        #[cfg(all(target_arch = "x86_64", feature = "wc"))] { let w = crate::arch::now_cycles(); if !splitwrite::ticket_wait() { break; } start = start.wrapping_add(crate::arch::now_cycles().wrapping_sub(w)); } if let Err(e) = prebind() { note_txn_restarts(restarts, true); return Err(e); } match { let t_mask = crate::hidstall::now_us(); #[cfg(all(target_arch = "x86_64", feature = "wc"))] let tk = lockcensus::Take::open_at(t_mask);                                                                                                                                   let arm = attempt_arm(read); #[cfg(all(target_arch = "x86_64", feature = "wc"))] let a = with_unafs_attempt(&mut f, arm, &tk);                 #[cfg(not(all(target_arch = "x86_64", feature = "wc")))] let a = with_unafs_attempt(&mut f, arm); note_attempt(arm, t_mask); #[cfg(all(target_arch = "x86_64", feature = "wc"))] { drop(tk); }                                 a } { // HIDSTALL (B485): the attempt's IRQ-masked span, on the stall line as `masked_ms=`
             Attempt::Settled(out) => {
                 if restarts > 0 {
                     note_txn_restarts(restarts, true);
@@ -4516,6 +4516,60 @@ pub mod splitwrite {
     /// The bound on any wait for the ticket: RENDERWEDGE's `MOUNT_BOUND_MS` (`video/renderwedge.rs`, 1500 ms — not
     /// re-exported by that module, so its value is restated here), past which the caller answers `Busy`.
     const TICKET_BOUND_MS: u64 = 1_500;
+
+    /// `tests ticketwait`: the rule as it was, 1.5 s for everybody.
+    #[cfg(feature = "witness")]
+    pub static OLD_BOUND: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+    /// How long this caller waits for the ticket. A commit on a slow disk, or on one that resets, takes longer than 1.5 s, and "busy" was then
+    /// the answer to every read of a folder or a setting (SR10885, review H9). A task that can sleep, and does not draw the screen,
+    /// waits as long as the disk itself is waited for.
+    fn ticket_bound_us() -> u64 {
+        #[cfg(feature = "witness")]
+        if OLD_BOUND.load(Ordering::Relaxed) {
+            return TICKET_BOUND_MS * 1000;
+        }
+        if !crate::arch::irqs_masked()
+            && crate::arch::sched::current_id().is_some()
+            && !crate::arch::sched::preemptoff::witness().0
+            && !crate::drivers::diskcmd::on_render()
+        {
+            return crate::fs::diskwait::BOUND_MS * 1000;
+        }
+        TICKET_BOUND_MS * 1000
+    }
+
+    /// `tests ticketwait` (SR10885): another task holds the ticket for 3 s, as a commit on a slow disk does; a read must wait and be answered.
+    /// `(answered, waited ms)`.
+    #[cfg(feature = "witness")]
+    pub fn slow_commit_leg(old: bool) -> (bool, u64) {
+        static HAS: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+        fn holder(_: usize) {
+            let me = crate::arch::sched::current_id().unwrap_or(0);
+            let took = ticket_take(me);
+            HAS.store(true, Ordering::Release);
+            if took {
+                crate::arch::sched::sleep_ms(3000);
+                TICKET.store(0, Ordering::Release);
+            }
+        }
+        HAS.store(false, Ordering::Release);
+        let cpu = crate::arch::percpu::this_cpu().cpu_index as usize;
+        crate::arch::sched::spawn("ticketwait", holder, 0, cpu, crate::arch::sched::PRIO_NORMAL);
+        while !HAS.load(Ordering::Acquire) {
+            crate::arch::sched::sleep_ms(1);
+        }
+        OLD_BOUND.store(old, Ordering::Release);
+        let t0 = now_us();
+        let r = super::with_unafs_read(|fs| fs.resolve_path("/").is_ok());
+        let ms = now_us().saturating_sub(t0) / 1000;
+        OLD_BOUND.store(false, Ordering::Release);
+        while TICKET.load(Ordering::Acquire) != 0 {
+            crate::arch::sched::sleep_ms(10); // the holder of this leg is done before the next begins
+        }
+        (matches!(r, Ok(true)), ms)
+    }
+
     /// Runs of the op when its stage is `Lost` (another mount bound during the write phase).
     const LOST_RUNS: u32 = 2;
     /// A split commit whose write phase took this long prints its `[unafs] commit` line.
@@ -4552,9 +4606,9 @@ pub mod splitwrite {
         if !ticket_foreign() {
             return true;
         }
-        let t0 = now_us();
+        let (t0, bound) = (now_us(), ticket_bound_us());
         while ticket_foreign() {
-            if now_us().saturating_sub(t0) >= TICKET_BOUND_MS * 1000 {
+            if now_us().saturating_sub(t0) >= bound {
                 return false;
             }
             if !pause() {
@@ -4565,12 +4619,12 @@ pub mod splitwrite {
     }
 
     pub(super) fn ticket_take(me: u64) -> bool {
-        let t0 = now_us();
+        let (t0, bound) = (now_us(), ticket_bound_us());
         loop {
             if TICKET.compare_exchange(0, me, Ordering::AcqRel, Ordering::Acquire).is_ok() {
                 return true;
             }
-            if now_us().saturating_sub(t0) >= TICKET_BOUND_MS * 1000 {
+            if now_us().saturating_sub(t0) >= bound {
                 return false;
             }
             if !pause() {
@@ -4657,6 +4711,13 @@ pub mod splitwrite {
         Err(FileSystemError),
     }
 
+    /// What the save is at, for `tests writeyield` (spans.rs): 1 the op, 2 its stage, both under MOUNT; 3 the write; 4 the flip; 0 none.
+    #[inline(always)]
+    fn phase(_n: usize) {
+        #[cfg(all(target_arch = "x86_64", feature = "linuxabi", feature = "witness"))]
+        crate::arch::linuxabi::spans::phase(_n);
+    }
+
     /// Run the write op `f` against the one coherent mount with its commit split (see the banner). Same contract
     /// as [`with_unafs`]; a commit that fails is `MountError::Fs`, and a `Busy` leaves nothing landed.
     #[track_caller] pub fn with_unafs_write<R>(mut f: impl FnMut(&mut KernelUnaFS) -> R) -> Result<R, MountError> {
@@ -4671,6 +4732,7 @@ pub mod splitwrite {
         }
         let _np = crate::drivers::block::NoPark::hold(); // BLKBUSY (SR10274): no park while this task owns the commit ticket (`write_phase` runs outside `with_unafs_arm`'s own hold); a refused write phase answers as before (`Flip::Whole`)
         let out = run(&mut f);
+        phase(0);
         TICKET.store(0, Ordering::Release);
         out
     }
@@ -4691,8 +4753,10 @@ pub mod splitwrite {
                     if let Some(a) = again {
                         hold.0.resume_again(a); // UNAFSWRITE3 (B872): the cursor of the op's last landed chunk
                     }
+                    phase(1);
                     f(&mut *hold.0)
                 };
+                phase(2);
                 let next = fs.take_again(); // UNAFSWRITE3 (B872): the op returned before it was done
                 let stage = if MOUNT_DISCARD.load(Ordering::Relaxed) || !fs.has_staged() {
                     Stage::Done // a K9 discard marks the mount stale after this closure; or nothing to commit
@@ -4729,11 +4793,13 @@ pub mod splitwrite {
 
             // WRITE: MOUNT released; the ticket keeps every other writer out.
             let t1 = now_us();
+            phase(3);
             let wrote = write_phase(&s, handle, &span, disk);
             RA_GEN.fetch_add(1, Ordering::Release);
             let write_ms = now_us().saturating_sub(t1) / 1000;
 
             // HOLD 2: the flip.
+            phase(4);
             let (flip, held2) = match with_unafs(|fs| {
                 let h0 = now_us();
                 let o = if !wrote {
