@@ -473,6 +473,42 @@ fn a_missing_picture_is_counted_though_nothing_needs_it() {
     }
 }
 
+/// SR10967: what a film's marks say holds though the last marked picture was no entry one, if others are not marked: a file may mark where a gradual
+/// refresh begins. And sets with a mark of their own before a picture that needs nothing are that one's.
+#[test]
+fn a_marked_picture_that_is_no_entry_does_not_end_the_marks() {
+    let feed = |d: &mut Decoder, f: &[(bool, Vec<u8>)]| {
+        let before = d.lost_pictures();
+        let failed: Vec<bool> = f.iter().map(|(key, data)| marked(d, true, *key, &(sample(data), vec![])).is_err()).collect();
+        d.flush();
+        (d.take_frames().iter().map(|f| f.planes[0][0]).collect::<Vec<_>>(), failed, d.lost_pictures() - before)
+    };
+    let (i, p) = (|v| intra(19, 0, v, 4), |poc, neg: &[i32]| inter(1, poc, neg, &[], 4));
+    let kept = blocks(&SliceCfg { nal_type: 1, slice_type: 2, poc_lsb: 4, neg: vec![(-4, false)], deblocking_disabled: true, ..Default::default() }, 55, 4);
+    let f = [(true, i(40)), (false, p(1, &[-1])), (true, i(50)), (true, kept), (true, vec![]), (false, p(1, &[-1]))];
+    assert_eq!(feed(&mut decoder(0), &f), (vec![40, 40, 50, 55], vec![false, false, false, false, true, true], 2));
+    for back in [false, true] {
+        let mut d = decoder(0);
+        if back {
+            assert_eq!(feed(&mut d, &[(true, i(50)), (false, p(1, &[-1]))]).2, 0);
+            d.reset();
+        }
+        assert_eq!(feed(&mut d, &[(true, sets(0)), (false, cra(4, 70, -4)), (false, p(5, &[-1]))]), (vec![70, 70], vec![false; 3], 0), "at the start, set back {back}");
+    }
+    assert_eq!(feed(&mut decoder(0), &[(true, i(50)), (false, p(1, &[-1])), (true, sets(0)), (false, i(60))]), (vec![50, 50, 60], vec![false; 4], 0));
+    // over a seek: where one was not marked, an empty one is lost at once; where all were, it waits
+    for (key, lost) in [(None, 0), (Some(false), 1)] {
+        let mut d = decoder(0);
+        let film: Vec<_> = std::iter::once((true, i(50))).chain(key.map(|k| (k, p(1, &[-1])))).collect();
+        assert_eq!(feed(&mut d, &film).2, 0);
+        d.reset();
+        for (data, lost) in [(i(60), 0), (vec![], lost)].into_iter().skip(key.is_none() as usize) {
+            d.set_key(true);
+            assert_eq!((d.decode_sample(&sample(&data)).is_err(), d.lost_pictures()), (lost > 0, lost), "{key:?}");
+        }
+    }
+}
+
 /// The first sample of a film is empty, and the decoder was set back before it (a player's open): lost there and then, not with the next one.
 #[test]
 fn a_missing_first_picture_is_lost_at_its_own_time() {

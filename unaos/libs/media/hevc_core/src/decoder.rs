@@ -82,8 +82,6 @@ struct Key {
     /// It has a parameter set that was read, and the type of its picture is an entry one.
     sets: bool,
     entry: bool,
-    /// The last marked picture was an entry one: where others are marked the marks say nothing.
-    trusted: bool,
     /// What the marks of the file were so far, kept over a [`Decoder::reset`]: any picture was marked; one that is not an entry one was; one was not.
     keys: bool,
     every: bool,
@@ -104,9 +102,9 @@ enum Owed {
 
 impl Key {
     /// A marked sample without a picture: whether an entry picture was there and is lost, as far as it can be told now; else the next picture may tell. A
-    /// file that marks a picture that is not an entry one marks them all, and there it says nothing (SR10967).
+    /// file that marks a picture that is not an entry one marks them all, if none was without a mark, and there it says nothing (SR10967).
     fn empty(&mut self) -> bool {
-        if !self.trusted || (self.every && !self.mixed) {
+        if self.every && !self.mixed {
             return false;
         }
         self.owed = if self.sets { Some(Owed::Sets) } else { (self.keys && !self.mixed).then_some(Owed::Nothing) };
@@ -127,7 +125,7 @@ impl Key {
     /// The access unit had a picture.
     fn seen(&mut self, marked: bool, entry: bool) {
         if marked {
-            (self.trusted, self.keys) = (entry, true);
+            self.keys = true;
             self.every |= !entry;
         } else {
             self.mixed = true;
@@ -291,7 +289,7 @@ impl Decoder {
             dropped: false,
             cut: false,
             holds: Holds::NoPicture,
-            key: Key { trusted: true, ..Key::default() },
+            key: Key::default(),
             shown_sps: 0,
             unread: false,
             whole: false,
@@ -417,7 +415,7 @@ impl Decoder {
         (self.lost_run, self.begun, self.dropped, self.cut, self.holds) = (0, None, false, false, Holds::NoPicture);
         let k = self.key;
         self.lost_all += u64::from(k.missing);
-        self.key = Key { trusted: k.trusted, keys: k.keys, every: k.every, mixed: k.mixed, ..Key::default() };
+        self.key = Key { keys: k.keys, every: k.every, mixed: k.mixed, ..Key::default() };
         self.settle();
     }
 
@@ -449,8 +447,12 @@ impl Decoder {
     /// stream itself: a picture hash (SEI) in what follows, which the old reference would not give.
     /// And while a file has marked every picture so far, an empty marked sample behind an entry one may be a dropped one: with an IDR or BLA picture
     /// that is marked next, or with nothing, it is not counted, though no older picture can answer there; with a marked picture that is no entry one the
-    /// file is one that marks all. A marked sample of parameter sets alone before a marked entry picture is taken for that one's own, so an entry picture
-    /// that is missing just there is not seen either. Any other picture behind such a sample has the older ones let go of, and the missing one counted.
+    /// file is one that marks all. Any other picture behind such a sample has the older ones let go of, and the missing one counted: so also a marked
+    /// CRA picture, though the sample may be a dropped one and nothing missing, up to the first marked picture that is no entry one.
+    /// Where a file marks pictures that are no entry ones and leaves others without a mark, an empty marked sample is a missing one: a file that marks all
+    /// but a few has its dropped samples counted, and its older pictures let go of.
+    /// A marked sample of parameter sets alone before a marked picture is taken for that one's own. If its own picture is missing just there, and the next
+    /// leaves older ones in place, an older picture may be shown there, uncounted: a sound file has the same bytes, so the stream cannot tell.
     pub fn set_key(&mut self, on: bool) {
         self.key.marked = on;
     }

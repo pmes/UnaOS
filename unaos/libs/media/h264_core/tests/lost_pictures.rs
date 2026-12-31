@@ -732,6 +732,24 @@ fn what_the_marks_mean_is_kept_over_a_seek() {
     assert_eq!((d.decode_sample(&[]), d.lost_pictures()), (Ok(()), 0));
 }
 
+/// SR10967: what a film's marks say holds though the last marked picture was no entry one, if others are not marked: a file may mark where a gradual
+/// refresh begins. And sets with a mark of their own before a picture that needs nothing are that one's.
+#[test]
+fn a_marked_picture_that_is_no_entry_does_not_end_the_marks() {
+    let f = [(true, idr(0, 40, 4)), (false, copy(1, 4)), (true, idr(1, 50, 4)), (true, copy(1, 4)), (true, vec![]), (false, copy(1, 4))];
+    assert_eq!(keyed(&mut decoder(), &f), (vec![(0, 40), (1, 40), (2, 50), (3, 50)], vec![4, 5], 2));
+    let own = || slice(p(0x61, 7, 1, 1), Mbs::Own(60, 4));
+    for back in [false, true] {
+        let mut d = decoder();
+        if back {
+            assert_eq!(keyed(&mut d, &[(true, idr(0, 50, 4)), (false, copy(1, 4))]).2, 0);
+            d.reset();
+        }
+        assert_eq!(keyed(&mut d, &[(true, sets()), (false, own()), (false, copy(2, 4))]), (vec![(1, 60), (2, 60)], vec![], 0), "at the start, set back {back}");
+    }
+    assert_eq!(keyed(&mut decoder(), &[(true, idr(0, 50, 4)), (false, copy(1, 4)), (true, sets()), (false, idr(1, 60, 4))]), (vec![(0, 50), (1, 50), (3, 60)], vec![], 0));
+}
+
 /// The first sample of a film is empty, and the decoder was set back before it (a player's open): lost there and then, not with the next one.
 #[test]
 fn a_missing_first_picture_is_lost_at_its_own_time() {
