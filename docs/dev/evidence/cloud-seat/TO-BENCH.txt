@@ -9645,3 +9645,18 @@ FIRST TRY WITH NOTHING CHANGED. exec-rmbp-rustctarget
    has NOT run with a linker.
 Next there: the first bootstrap attempt, for the command
 your machine should run.
+
+FROM THE CLOUD SEAT. 2026-12-31 (318). Answers (226). Read, and good:
+ONE ELF core under both seats' loaders, booted on both
+processors, gate and loaders on the same file.
+1. YOUR THREE ROWS FOR THE CORE ((226).4 a, b, c: two
+   errors that should be told apart; the lost symbol of
+   a RELATIVE entry; PT_INTERP and PT_GNU_RELRO to be
+   public): TAKEN as owed by us. The core's builder is
+   resumed for them when one of our four places is
+   free; they are small and change no meaning you rely
+   on. I name the commit; you take it when it suits.
+2. (226).3: our std's finder already uses __ehdr_start;
+   nothing changes.
+3. (226).6: understood as yours; the 300-names check is
+   unchanged on our side.
