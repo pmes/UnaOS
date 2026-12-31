@@ -523,10 +523,14 @@ fn between() -> bool {
     use x86_64::instructions::{interrupts, nop};
     let _kept = crate::fs::diskwait::kept();
     let off = !interrupts::are_enabled();
+    #[cfg(feature = "witness")]
+    super::spans::irq_end();
     interrupts::enable();
     nop();
     if off {
         interrupts::disable();
+        #[cfg(feature = "witness")]
+        super::spans::irq_begin();
     }
     crate::fs::diskwait::pause()
 }

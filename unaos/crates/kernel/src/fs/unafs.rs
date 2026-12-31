@@ -268,6 +268,16 @@ impl SdSectorDevice {
     } fn own_disk(&self) -> Result<(), SectorError> { if self.ro { return Err(SectorError::Io(String::from("read-only view"))); } if self.disk.is_some_and(|d| !d.here()) { return Err(SectorError::Io(String::from("the disk was replaced"))); } Ok(()) } // SR10302 (LINE-NEUTRAL)
 }
 
+/// One command of the volume, timed while `tests writeyield` writes (witness builds; else only `f`).
+#[track_caller]
+#[inline(always)]
+fn on_disk<R>(f: impl FnOnce() -> R) -> R {
+    #[cfg(all(target_arch = "x86_64", feature = "linuxabi", feature = "witness"))]
+    return crate::arch::linuxabi::spans::disk(f);
+    #[cfg(not(all(target_arch = "x86_64", feature = "linuxabi", feature = "witness")))]
+    f()
+}
+
 impl SectorDevice for SdSectorDevice {
     fn read_sector(&mut self, lba: u64, buf: &mut [u8]) -> Result<(), SectorError> {
         if buf.len() != 512 {
@@ -279,7 +289,7 @@ impl SectorDevice for SdSectorDevice {
         if self.ra.window_sectors() > 1 {
             return self.read_sectors(lba, buf); // BOOT80: through the read-ahead window
         } #[cfg(all(target_arch = "x86_64", feature = "wc"))] { if rawrote::warm_serve(self.handle, lba, buf) { return Ok(()); } } // F39UNAFSLOCKONE (B1125): WARM answers the windowless single-sector read too (LINE-NEUTRAL)
-        match handle_read(self.handle, lba, buf) {
+        match on_disk(|| handle_read(self.handle, lba, buf)) {
             Ok(512) => Ok(()),
             Ok(n) => Err(SectorError::Io(format!("short sector read: {n} bytes"))),
             Err(BlockError::BadLba) => Err(SectorError::OutOfBounds(lba)),
@@ -304,7 +314,7 @@ impl SectorDevice for SdSectorDevice {
                 buf.len()
             )));
         }
-        self.own_disk()?; #[cfg(all(feature = "witness", feature = "tests-at-boot"))] writeheal::refuse(lba, 1, true)?; let r = handle_write(self.handle, lba, buf); #[cfg(all(target_arch = "x86_64", feature = "wc"))] { rawrote::warm_drop(lba, 1); }
+        self.own_disk()?; #[cfg(all(feature = "witness", feature = "tests-at-boot"))] writeheal::refuse(lba, 1, true)?; let r = on_disk(|| handle_write(self.handle, lba, buf)); #[cfg(all(target_arch = "x86_64", feature = "wc"))] { rawrote::warm_drop(lba, 1); }
         if let Err(e) = &r { writeheal::refused(self.handle, e); writeheal::unsure(self.handle, e); }
         match &r { Ok(()) => self.ra.write_through(lba, buf), Err(_) => self.ra.invalidate() } // BOOT80: the window stays true to the medium
         match r {
@@ -328,19 +338,19 @@ impl SectorDevice for SdSectorDevice {
     /// ONE multi-block read of the window that holds it; without a window, one run read of the block (DISKRUN SR10848).
     fn read_sectors(&mut self, lba: u64, buf: &mut [u8]) -> Result<(), SectorError> { #[cfg(all(feature = "witness", feature = "tests-at-boot"))] writeheal::refuse(lba, buf.len() as u64 / 512, false)?; #[cfg(all(target_arch = "x86_64", feature = "wc"))] { if rawrote::warm_serve(self.handle, lba, buf) { return Ok(()); } } // F39UNAFSLOCKONE (B1125): WARM served at the head, before the windowless loop (moved from :345; LINE-NEUTRAL)
         if self.ra.window_sectors() <= 1 { TX_FILLS.fetch_add(1, Ordering::Relaxed);
-            return handle_read_multi(self.handle, lba, buf);
+            return on_disk(|| handle_read_multi(self.handle, lba, buf));
         }
         let handle = self.handle;
         let sectors = self.sectors;
         self.ra.of_disk(handle);
-        self.ra.read(lba, buf, sectors, |start, b| handle_read_multi(handle, start, b))
+        self.ra.read(lba, buf, sectors, |start, b| on_disk(|| handle_read_multi(handle, start, b)))
     }
 
     /// BOOT80 (B350): the write twin — ONE multi-block write (CMD25) on the SD card, synchronous to the
     /// medium like the single-sector path (the K8a ordering note on `flush` below holds unchanged);
     /// the read-ahead window is refreshed with what landed, and dropped if the write failed part-way.
     fn write_sectors(&mut self, lba: u64, buf: &[u8]) -> Result<(), SectorError> {
-        self.own_disk()?; #[cfg(all(feature = "witness", feature = "tests-at-boot"))] writeheal::refuse(lba, buf.len() as u64 / 512, true)?; let r = handle_write_multi(self.handle, lba, buf); #[cfg(all(target_arch = "x86_64", feature = "wc"))] { rawrote::warm_drop(lba, (buf.len() as u64).div_ceil(512)); }
+        self.own_disk()?; #[cfg(all(feature = "witness", feature = "tests-at-boot"))] writeheal::refuse(lba, buf.len() as u64 / 512, true)?; let r = on_disk(|| handle_write_multi(self.handle, lba, buf)); #[cfg(all(target_arch = "x86_64", feature = "wc"))] { rawrote::warm_drop(lba, (buf.len() as u64).div_ceil(512)); }
         match &r {
             Ok(()) => self.ra.write_through(lba, buf),
             Err(_) => self.ra.invalidate(),
@@ -355,7 +365,7 @@ impl SectorDevice for SdSectorDevice {
     fn flush(&mut self) -> Result<(), SectorError> {
         #[cfg(all(feature = "witness", feature = "tests-at-boot"))]
         writeheal::refuse_flush()?;
-        match block::barrier(self.handle).and_then(|b| self.not_lost().map(|()| b)) {
+        match on_disk(|| block::barrier(self.handle)).and_then(|b| self.not_lost().map(|()| b)) {
             Ok(b) => {
                 barrier_said(self.handle, b);
                 Ok(())
@@ -375,7 +385,7 @@ impl SectorDevice for SdSectorDevice {
         #[cfg(target_arch = "x86_64")]
         {
             let handle = self.handle;
-            block::landed(|| block::barrier(handle).map(|b| barrier_said(handle, b))).and_then(|()| self.not_lost()).map_err(|e| {
+            block::landed(|| on_disk(|| block::barrier(handle)).map(|b| barrier_said(handle, b))).and_then(|()| self.not_lost()).map_err(|e| {
                 self.flush_failed(&e);
                 SectorError::Io(format!("the disk did not flush: {:?}", e))
             })

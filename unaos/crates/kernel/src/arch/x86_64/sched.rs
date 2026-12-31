@@ -6474,9 +6474,11 @@ fn run() -> ! {
                 // below, so while it is set the span it anchors is provably not yet banked.
                 let busy_t0 = crate::arch::now_cycles();
                 ACCT[cpu].run_t0.store(busy_t0, Ordering::Relaxed);
+                #[cfg(all(feature = "linuxabi", feature = "witness"))] crate::arch::linuxabi::spans::switch_in(unsafe { (*raw).id });
                 unsafe {
                     switch_context(SCHED[cpu].scheduler_rsp.as_ptr(), entry_rsp);
                 }
+                #[cfg(all(feature = "linuxabi", feature = "witness"))] crate::arch::linuxabi::spans::switch_out(yieldsite::at(cpu));
                 // SCHEDLOAD-X86: ...and close it here, the first statement after the switch returns.
                 // Both readings are taken on THIS core, so the subtraction is a sound elapsed time
                 // even though `rdtsc` is per-core. `wrapping_sub` because the TSC is a free-running
@@ -9448,7 +9450,7 @@ pub mod preemptoff {
     /// B1069 (Z89's `note_holder`): record `cpu`'s holder at its outermost take and bump its epoch, returning the new one.
     fn note_holder(cpu: usize, site: &'static Location<'static>) -> u32 {
         HOLD_TID[cpu].store(SCHED[cpu].current_tid.load(Ordering::Relaxed), Ordering::Relaxed);
-        HOLD_SITE[cpu].store(site as *const Location<'static> as *mut Location<'static>, Ordering::Relaxed);
+        HOLD_SITE[cpu].store(site as *const Location<'static> as *mut Location<'static>, Ordering::Relaxed); #[cfg(all(feature = "linuxabi", feature = "witness"))] crate::arch::linuxabi::spans::pre_begin();
         HOLD_EPOCH[cpu].fetch_add(1, Ordering::Relaxed).wrapping_add(1)
     }
 
@@ -9471,7 +9473,15 @@ pub mod preemptoff {
                 return (1u8, now, tid);
             }
             match OFF[cpu].fetch_update(Ordering::AcqRel, Ordering::Relaxed, |n| n.checked_sub(1)) {
-                Ok(_) => (0u8, now, tid),
+                Ok(n) => {
+                    #[cfg(all(feature = "linuxabi", feature = "witness"))]
+                    if n == 1 {
+                        // SAFETY: only ever stored from a `&'static Location<'static>` (`note_holder`); null until the first take.
+                        crate::arch::linuxabi::spans::pre_end(unsafe { HOLD_SITE[cpu].load(Ordering::Relaxed).as_ref() });
+                    }
+                    let _ = n;
+                    (0u8, now, tid)
+                }
                 Err(_) => (2u8, now, tid),
             }
         });

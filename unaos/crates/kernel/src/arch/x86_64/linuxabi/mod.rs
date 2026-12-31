@@ -56,6 +56,8 @@ pub mod ldso; // SELFBUILD6 (B360): PT_INTERP programs through the shared loader
 #[cfg(feature = "unafs")]
 pub mod history; // UNLINKRING-SAVE (SR10262): `tests linuxhistory`
 pub mod writeyield; // SR10885: `tests writeyield`
+#[cfg(feature = "witness")]
+pub mod spans; // SR10885: what keeps a core from its other tasks
 #[cfg(all(feature = "witness", feature = "wc", feature = "login"))]
 mod lockkeys; // SR10899: `tests lockkeys`
 #[cfg(all(feature = "witness", feature = "unafs", feature = "tests-at-boot"))]
@@ -666,6 +668,8 @@ pub fn dispatch(nr: u64, a0: u64, a1: u64, a2: u64, a3: u64, a4: u64, a5: u64) -
     let me = thread::cur(&info); // SELFBUILD2: None for a process without threads
     let call = me.as_ref().map_or(&info.call, |m| &m.call); // SR10522
     call.enter(nr);
+    #[cfg(feature = "witness")]
+    spans::call(true);
     let rc = loop {
         let rc = {
             let mut p = fd::lk(&lp);
@@ -724,6 +728,8 @@ pub fn dispatch(nr: u64, a0: u64, a1: u64, a2: u64, a3: u64, a4: u64, a5: u64) -
         serial_println!("[linux] sys={} {} pid={} a0={:#x} a1={:#x} a2={:#x} -> {}", nr, sys_name(nr), info.pid, a0, a1, a2, rc);
     }
     call.leave();
+    #[cfg(feature = "witness")]
+    spans::call(false);
     calls::note(info.pid, nr, rc);
     cost::call(nr, t0, blocked);
     crate::arch::sched::kill_check_current();

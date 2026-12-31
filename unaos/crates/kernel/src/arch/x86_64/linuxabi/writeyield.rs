@@ -63,9 +63,13 @@ fn run(file: &str, whole: bool) -> (bool, u64, u64, u64) {
     let cpu = crate::arch::percpu::this_cpu().cpu_index as usize;
     crate::arch::sched::spawn("write-watch", watch, 0, cpu, crate::arch::sched::PRIO_NORMAL);
     let mut cap = String::new();
+    #[cfg(feature = "witness")]
+    super::spans::start();
     let t0 = crate::arch::ms();
     let r = run_path(HOG, &[HOG, "write", file], 300_000, false, &mut |l| cap.push_str(l));
     let ms = crate::arch::ms() - t0;
+    #[cfg(feature = "witness")]
+    super::spans::stop(if whole { "kept" } else { "given" });
     ON.store(false, Release);
     while !GONE.load(Acquire) {
         crate::arch::sched::sleep_ms(1);
