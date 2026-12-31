@@ -49,7 +49,7 @@ pub fn ensure() {
         crate::tests::register_root("stdcheck", std_selftest);
         #[cfg(feature = "witness")]
         crate::tests::register_root("fatover", crate::fs::fat::nameover::fixture::selftest);
-        #[cfg(feature = "witness")]
+        #[cfg(all(feature = "witness", any(target_arch = "aarch64", feature = "unafs")))]
         crate::tests::register_root("safesave", crate::safesavewit::selftest);
     }
 }
