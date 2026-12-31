@@ -1,0 +1,145 @@
+Survey only, never for use: what stands in for the missing things so that cargo check goes on. See survey.sh.
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -1007,4 +1007,2 @@
+ version = "3.5.1"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "73736a89c4aff73035ba2ed2e565061954da00d4970fc9ac25dcc85a2a20d790"
+ dependencies = [
+@@ -2285,4 +2283,2 @@
+ version = "0.2.191"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "65cd87c9a6d60536580b316ad985726104730a5151c99845f2490428ef91240a"
+ 
+@@ -2323,4 +2319,2 @@
+ version = "0.9.0"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "754ca22de805bb5744484a5b151a9e1a8e837d5dc232c2d7d8c2e3492edc8b60"
+ dependencies = [
+@@ -2493,4 +2487,2 @@
+ version = "0.2.3"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "723e3ebdcdc5c023db1df315364573789f8857c11b631a2fdfad7c00f5c046b4"
+ dependencies = [
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -88,2 +88,6 @@
+ # For git dependencies, also add your source to ALLOWED_SOURCES in src/tools/tidy/src/extdeps.rs.
+-#[patch.crates-io]
++[patch.crates-io]
++memmap2 = { path = "SURVEY-STUBS/memmap2-0.2.3" }
++ctrlc = { path = "SURVEY-STUBS/ctrlc-3.5.1" }
++libc = { path = "SURVEY-STUBS/libc-0.2.191" }
++libloading = { path = "SURVEY-STUBS/libloading-0.9.0" }
+--- a/compiler/rustc_driver/Cargo.toml
++++ b/compiler/rustc_driver/Cargo.toml
+@@ -6,3 +6,3 @@
+ [lib]
+-crate-type = ["dylib"]
++crate-type = ["rlib"] # SURVEY STUB
+ 
+--- a/compiler/rustc_fs_util/src/lib.rs
++++ b/compiler/rustc_fs_util/src/lib.rs
+@@ -97,3 +97,3 @@
+ }
+-#[cfg(windows)]
++/* SURVEY STUB */ #[cfg(any(windows, target_os = "unaos"))]
+ pub fn path_to_c_string(p: &Path) -> CString {
+--- a/compiler/rustc_session/src/filesearch.rs
++++ b/compiler/rustc_session/src/filesearch.rs
+@@ -259,3 +259,3 @@
+ 
+-#[cfg(target_os = "wasi")]
++/* SURVEY STUB */ #[cfg(any(target_os = "wasi", target_os = "unaos"))]
+ pub unsafe fn dll_path(_function: *mut std::ffi::c_void) -> Result<PathBuf, String> {
+--- a/SURVEY-STUBS/ctrlc-3.5.1/src/platform/mod.rs
++++ b/SURVEY-STUBS/ctrlc-3.5.1/src/platform/mod.rs
+@@ -20 +20,17 @@
+ pub use self::windows::*;
++
++// SURVEY STUB: not for use.
++#[cfg(target_os = "unaos")]
++mod survey {
++    #[derive(Debug, PartialEq)]
++    pub struct Error;
++    impl Error { pub const EEXIST: Error = Error; }
++    impl std::fmt::Display for Error { fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { f.write_str("stub") } }
++    impl std::error::Error for Error {}
++    impl From<Error> for std::io::Error { fn from(_: Error) -> Self { std::io::ErrorKind::Unsupported.into() } }
++    pub type Signal = u32;
++    pub unsafe fn init_os_handler(_: bool) -> Result<(), Error> { Err(Error) }
++    pub unsafe fn block_ctrl_c() -> Result<(), crate::Error> { Err(crate::Error::System(std::io::ErrorKind::Unsupported.into())) }
++}
++#[cfg(target_os = "unaos")]
++pub use survey::*;
+--- a/SURVEY-STUBS/libc-0.2.191/src/lib.rs
++++ b/SURVEY-STUBS/libc-0.2.191/src/lib.rs
+@@ -361 +361,9 @@
+ }
++
++// SURVEY STUB: names only.
++#[cfg(target_os = "unaos")]
++pub type size_t = usize;
++#[cfg(target_os = "unaos")]
++pub use core::ffi::{c_char, c_int, c_longlong, c_uchar, c_uint, c_ulonglong};
++#[cfg(target_os = "unaos")]
++extern "C" { pub fn free(p: *mut c_void); }
+--- a/SURVEY-STUBS/libloading-0.9.0/src/lib.rs
++++ b/SURVEY-STUBS/libloading-0.9.0/src/lib.rs
+@@ -96 +96,26 @@
+ }
++
++// SURVEY STUB: not for use.
++#[cfg(target_os = "unaos")]
++#[derive(Debug)]
++pub struct Library(());
++#[cfg(target_os = "unaos")]
++#[derive(Debug, Clone)]
++pub struct Symbol<'l, T>(T, core::marker::PhantomData<&'l T>);
++#[cfg(target_os = "unaos")]
++impl<T> core::ops::Deref for Symbol<'_, T> { type Target = T; fn deref(&self) -> &T { &self.0 } }
++#[cfg(target_os = "unaos")]
++impl Library {
++    pub unsafe fn new(_: impl AsFilename) -> Result<Library, Error> { Err(Error::DlOpenUnknown) }
++    pub unsafe fn get<T>(&self, _: impl AsSymbolName) -> Result<Symbol<'_, T>, Error> { Err(Error::DlSymUnknown) }
++}
++#[cfg(target_os = "unaos")]
++#[derive(Debug)]
++pub struct RawSymbol<T>(T);
++#[cfg(target_os = "unaos")]
++impl<T> core::ops::Deref for RawSymbol<T> { type Target = T; fn deref(&self) -> &T { &self.0 } }
++#[cfg(target_os = "unaos")]
++impl<'l, T> Symbol<'l, T> {
++    pub unsafe fn into_raw(self) -> RawSymbol<T> { RawSymbol(self.0) }
++    pub unsafe fn try_as_raw_ptr(self) -> Option<*mut core::ffi::c_void> { None }
++}
+--- a/SURVEY-STUBS/memmap2-0.2.3/src/stub.rs
++++ b/SURVEY-STUBS/memmap2-0.2.3/src/stub.rs
+@@ -1 +1,2 @@
++// SURVEY STUB: not for use. The pub fns take the fourth argument lib.rs passes.
+ use std::fs::File;
+@@ -17,3 +18,3 @@
+ 
+-    pub fn map(_: usize, _: &File, _: u64) -> io::Result<MmapInner> {
++    pub fn map(_: usize, _: &File, _: u64, _: bool) -> io::Result<MmapInner> {
+         MmapInner::new()
+@@ -21,3 +22,3 @@
+ 
+-    pub fn map_exec(_: usize, _: &File, _: u64) -> io::Result<MmapInner> {
++    pub fn map_exec(_: usize, _: &File, _: u64, _: bool) -> io::Result<MmapInner> {
+         MmapInner::new()
+@@ -25,3 +26,3 @@
+ 
+-    pub fn map_mut(_: usize, _: &File, _: u64) -> io::Result<MmapInner> {
++    pub fn map_mut(_: usize, _: &File, _: u64, _: bool) -> io::Result<MmapInner> {
+         MmapInner::new()
+@@ -29,3 +30,3 @@
+ 
+-    pub fn map_copy(_: usize, _: &File, _: u64) -> io::Result<MmapInner> {
++    pub fn map_copy(_: usize, _: &File, _: u64, _: bool) -> io::Result<MmapInner> {
+         MmapInner::new()
+@@ -33,3 +34,3 @@
+ 
+-    pub fn map_copy_read_only(_: usize, _: &File, _: u64) -> io::Result<MmapInner> {
++    pub fn map_copy_read_only(_: usize, _: &File, _: u64, _: bool) -> io::Result<MmapInner> {
+         MmapInner::new()
