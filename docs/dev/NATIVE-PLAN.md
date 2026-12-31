@@ -64,7 +64,7 @@ owns the table; the pipes builder plugs the pipe object into it.
 | Piece | State |
 |---|---|
 | Rust source for our pin on both machines (sha256 9cb193c3...c1cf) | DONE |
-| x86_64-unknown-unaos as a built-in target in rustc's tree (patch + new files) | WRITING |
+| x86_64-unknown-unaos as a built-in target in rustc's tree (2 new source files, the platform page, +15 -4 lines of theirs in 10 files); their tidy passes; rustc_target's test passes for all 342 targets; no LLVM built | ON REMOTE exec-rmbp-rustctarget 7325c6671f |
 | check rustc's own crates against our std: the list of what is missing by name | WRITING |
 | two-page plan: repositories, sizes, the ordered road to "UnaOS compiles its own kernel" | WRITING |
 
