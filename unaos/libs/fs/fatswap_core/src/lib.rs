@@ -172,6 +172,50 @@ pub trait ChainVolume {
     fn free_chain(&mut self, first: u32) -> Result<(), Fault<Self::Error>>;
 }
 
+/// What became of the time [`touch`] was asked to give.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Touched<E> {
+    /// The slot holds the new time.
+    Given,
+    /// There is no clock; nothing was read or written.
+    NoClock,
+    /// The slot is another file's by now; nothing was written.
+    Moved,
+    /// The sector could not be read or written.
+    Missed(E),
+}
+
+/// Give the directory entry at `off` of a sector the last-write `stamp` (time, date) and change nothing else: what a truncate
+/// to the size the file has comes to (LEDGER SR10908). The answer is a note and not an error (SR10914): the caller's truncate
+/// has succeeded before this is asked. Run it under the directory's lock.
+pub fn touch<E>(
+    off: usize,
+    stamp: (u16, u16),
+    read: impl FnOnce(&mut [u8; SECTOR]) -> Result<(), E>,
+    is_it: impl FnOnce(&[u8]) -> bool,
+    write: impl FnOnce(&[u8; SECTOR]) -> Result<(), E>,
+) -> Touched<E> {
+    if stamp == (0, 0) {
+        return Touched::NoClock;
+    }
+    if off.checked_add(32).is_none_or(|end| end > SECTOR) {
+        return Touched::Moved;
+    }
+    let mut b = [0u8; SECTOR];
+    if let Err(e) = read(&mut b) {
+        return Touched::Missed(e);
+    }
+    if !is_it(&b) {
+        return Touched::Moved;
+    }
+    b[off + 22..off + 24].copy_from_slice(&stamp.0.to_le_bytes());
+    b[off + 24..off + 26].copy_from_slice(&stamp.1.to_le_bytes());
+    match write(&b) {
+        Ok(()) => Touched::Given,
+        Err(e) => Touched::Missed(e),
+    }
+}
+
 /// What became of a chain the core meant to free.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Freed<E> {

@@ -508,7 +508,11 @@ fn fat_truncate(pin: &Pin, len: u64) -> Result<(), VfsError> {
     if dir {
         return Err(VfsError::IsADirectory);
     }
-    if len >= size as u64 { // the same size: a new time (SR10908)
+    if len == size as u64 {
+        let _ = fat_put(pin, 0, &[], Some(size)); // a new time (SR10908); the size is right whatever comes of it (SR10914)
+        return Ok(());
+    }
+    if len > size as u64 {
         let len = len.try_into().map_err(|_| VfsError::Unsupported)?;
         return fat_put(pin, 0, &[], Some(len)).map(|_| ());
     }

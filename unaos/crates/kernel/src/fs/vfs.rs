@@ -1741,7 +1741,8 @@ impl VfsBackend for FatBackend {
         }
         let cur = de.size as u64;
         if size == cur {
-            return fs.touch_located(dir_lba, dir_off, de.first_cluster()).map_err(fat_err); // SR10908: no byte changes, its time does
+            fs.touch_located(dir_lba, dir_off, de.first_cluster()); // SR10908: no byte changes, its time does
+            return Ok(());
         }
         if size == 0 {
             // In place (SR10299): the name, the owned mark and the slot its owner row is keyed by all stay. The row stops
@@ -6081,7 +6082,7 @@ impl FatBackend {
         let (named, cluster, size) = (w.now)()?;
         let zeros;
         let (off, data) = match w.zero_to {
-            Some(len) if len == size && named => return fs.touch_located(w.slot.0, w.slot.1, cluster).map(|()| (0, cluster)).map_err(fat_err), // SR10908
+            Some(len) if len == size && named => { fs.touch_located(w.slot.0, w.slot.1, cluster); return Ok((0, cluster)) } // SR10908
             Some(len) if len <= size => return Ok((0, cluster)),
             Some(len) => { zeros = alloc::vec![0u8; (len - size) as usize]; (size, &zeros[..]) }
             None => (w.off, w.data),

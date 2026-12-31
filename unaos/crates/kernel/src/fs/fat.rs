@@ -8160,26 +8160,21 @@ impl FatFs {
         })
     }
 
-    /// Give the file at this slot a new last-write time and nothing else (SR10908): a truncate to the size it has. `Stale` as
-    /// [`empty_located`](Self::empty_located). With no clock set the old time stays, as at every FAT write.
-    pub fn touch_located(&self, dir_lba: u64, dir_off: usize, first_cluster: u32) -> Result<(), FatError> {
-        if dir_off + 32 > SECTOR_SIZE {
-            return Err(FatError::Io);
+    /// Give the file at this slot a new last-write time and nothing else (SR10908): a truncate to the size it has. It has no
+    /// error to give (SR10914): the file has the size that was asked for, whatever becomes of the time. A miss is logged.
+    pub fn touch_located(&self, dir_lba: u64, dir_off: usize, first_cluster: u32) {
+        let r = with_dir_lock_src(self.source, "touch_located", || {
+            Ok::<_, FatError>(fatswap_core::touch(
+                dir_off,
+                crate::clock::fat_stamp(),
+                |b| self.rd_sector(dir_lba, b),
+                |b| replace::slot_entry_is(b, dir_off, None, Some(first_cluster)),
+                |b| self.wr_sector(dir_lba, b),
+            ))
+        });
+        if !matches!(r, Ok(fatswap_core::Touched::Given | fatswap_core::Touched::NoClock)) {
+            serial_println!("[fat] a truncate to the same size kept the old time: {:?}", r);
         }
-        with_dir_lock_src(self.source, "touch_located", || {
-            let mut buf = [0u8; SECTOR_SIZE];
-            self.rd_sector(dir_lba, &mut buf)?;
-            if !replace::slot_entry_is(&buf, dir_off, None, Some(first_cluster)) {
-                return Err(FatError::Stale);
-            }
-            let (mt, md) = crate::clock::fat_stamp();
-            if (mt, md) == (0, 0) {
-                return Ok(());
-            }
-            buf[dir_off + 22..dir_off + 24].copy_from_slice(&mt.to_le_bytes());
-            buf[dir_off + 24..dir_off + 26].copy_from_slice(&md.to_le_bytes());
-            self.wr_sector(dir_lba, &buf)
-        })
     }
 }
 
