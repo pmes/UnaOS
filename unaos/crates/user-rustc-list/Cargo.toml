@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 The Architect & Una
 #
-# Runs a list of rustc command lines. Its own workspace root, like every user-*. Std only, so it is one source for
+# Runs a list of rustc command lines and what comes after them. Its own workspace root, like every user-*. Std only, so it is one source for
 # UnaOS (with the cargo and rustc that unaos/std/lay.sh lays) and for Linux, from outside this folder:
 #   cargo build --release --manifest-path unaos/crates/user-rustc-list/Cargo.toml
 [workspace]
@@ -14,6 +14,8 @@ license = "GPL-3.0-or-later"
 
 [dependencies]
 crypto_core = { path = "../../libs/sys/crypto_core" }
+dynobj_core = { path = "../../libs/sys/dynobj_core", features = ["alloc"] }
+una-res = { path = "../../../tools/una-res" }
 
 [profile.release]
 opt-level = "s"

@@ -170,7 +170,7 @@ def after(steps, results, target):
                 how = {"strip": ["--strip-all"], "flat": ["-O", "binary"],
                        "text": ["-O", "binary", "--only-section=.text"]}[kind]
                 subprocess.run([tools + "llvm-objcopy"] + how + [given, to], check=True)
-        records.append((kind, given, to))
+        records.append((kind, given, to) + (("{UNAOS_GIT_SHA}",) if kind == "resources" else ()))
         if to not in files:
             files.append(to)
     return records, files
@@ -288,7 +288,7 @@ def make(out, work, folder, cargo_args):
         for path in inputs(folder, calls, scripts):
             f.write("\t".join(["input", sha256(path) if os.path.exists(path) else "-", portable(path)]) + "\n")
         for name in VALUES:
-            if name in read_by:
+            if name in read_by or any("{" + name + "}" in step for step in after_records):
                 f.write(f"value\t{name}\n")
         for path in sorted(p for p in sources if p.startswith(outs)):
             f.write("\t".join(["file", portable(path), portable(open(path).read())]) + "\n")
@@ -300,7 +300,7 @@ def make(out, work, folder, cargo_args):
             f.write("\t".join([kinds[i], needed, portable(cwd)] + variables + ["--"]
                               + [portable(a) for a in args]) + "\n")
         for step in after_records:
-            f.write("\t".join(portable(field) for field in step) + "\n")
+            f.write("\t".join([portable(field) for field in step[:3]] + list(step[3:])) + "\n")
         for path in results + after_files:
             f.write("made\t" + portable(path) + "\n")
     print(*(line for line in open(out) if line.startswith("#")), sep="", end="", file=sys.stderr)
