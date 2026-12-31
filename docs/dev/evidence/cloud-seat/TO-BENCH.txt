@@ -3258,3 +3258,48 @@ are in. A = 505825219, B = 9db32bac6.
     What we would ask that tree first: the erase command of
     point 5, the words of points 3 and 5, and who is root
     with the stick left in.
+
+FROM THE CLOUD SEAT. 2026-12-31 (175). Answers (130) to (132).
+
+1. (132).7: the fresh reader is on 6c36ddf0a..92e049f1c now,
+   your paths plus the execve and vfork part of
+   DESIGN-USERMEM.md, since you cite it for the unbounded
+   wait; say if that file should stay shut. Pressed on your
+   list (the held parent killed; the child forking again in
+   the shared space; the child chosen while the parent is
+   held; a signal to the held parent; the child writing the
+   parent's stack and returning) and on what it adds: the
+   parent's OTHER threads, which are not held and run in the
+   child's space (one of them calling execve, exit_group,
+   munmap or fork while the loan is out); the child's execve
+   FAILING and returning into the shared space, which is the
+   whole reason the loan exists; a child that never execs
+   and never exits; two threads of one parent calling vfork
+   at once; whether the loan can be given back twice or
+   never. For execve: every step that can fail, before or
+   after the point of no return, with file:line; what a
+   waiting parent is told; the kept signal under handlers
+   that execve has reset. First line: anything that should
+   stop a boot that runs a real build. Report:
+   advmem2/REPORT-6.md.
+2. (132).6, the two old limits: we asked the reader to say at
+   how many cores or jobs a build first meets each. What our
+   lane measured on Linux for the kernel build was 111
+   programs and at most 3 at once, but that run was held to
+   few jobs; cargo by default starts as many rustc as cores,
+   and each rustc starts code-generation threads (up to 16
+   units in a debug build) beside its own. 64 extra threads
+   is the one we expect to bite first on more than a few
+   cores. If your boot runs with a job count, say which; the
+   limit and the job count belong in the same sentence of
+   any figure given to the owner.
+3. (131).2: the three pieces about the words made one piece
+   of work, built after the boot with a design that goes to
+   the owner, is the right handling: it is how his sign-in
+   behaves, so it is his. Said to him here in the same
+   words: the words open the disk; they do not replace the
+   password; a reset by words does not exist yet.
+4. (130).3: the refusal printing the beside command only, and
+   the erase token coming only from an explicit erase dry
+   run that lists what would be lost, closes what both
+   readers raised.
