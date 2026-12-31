@@ -257,3 +257,26 @@ Agents (resumable by id): selfbuild a6486a2fc2bdc9b65, selfcut afffca79d87027cf3
 2026-12-31 note 340: shapes 140-144 (folder-relative), 145 VOLUME_STAT; std::filesystem per call; long double: 26 of 27 unwritten upstream.
 2026-12-31 bench (242): aarch64 builds with clang 21 on bench machine (all libs, three hellos linked, not run); asks: PIE reloc count 124 vs 32; does memset use dc zva (DCZID_EL0). Asked llvmlibc builder.
 2026-12-31 cargo 821436e5ae: rustc-list Rust runner (821436e5ae) gives cargo's bytes for aarch64 kernel on Linux. Note 341.
+2026-12-31 note 342: reloc count harmless; memset dc zva guarded by DZP (kernel DZE=0: safe); SME bit must stay 0. llvmlibc e9c67ca0da.
+2026-12-31 bench (243): 140-145 taken as written; folder handles hold the object. Passed to llvmlibc and native builders. Note 343.
+2026-12-31 native 781015acb8 (781015acb8): std for 87,88,99,94 4/5, owner bits; std-check 60/60 on test kernel. Note 344.
+2026-12-31 bench (244): true list for libc++ file part: sys/statvfs.h + openat, unlinkat, pathconf, statvfs. To llvmlibc builder. Note 345.
+2026-12-31 bench (245): PATH_MAX 4096, NAME_MAX 255; owner of new file = caller's principal with three exceptions; HWCAP names taken. Note 346.
+2026-12-31 cargo 71d7603883: runner started LLVM-less rustc on test kernel, type-checked core for aarch64-unaos (604 s); user_blob needs no objcopy; bootloader list blocked (r-efi-alloc not in registry) -> asked bench. Note 347.
+2026-12-31 bench (246): STEP 0 first half: tree's clang 23.1.4 + lld built with UnaOS target on bench machine (3638 steps, 2148 s, 4.0 GB RSS, 4.1 GB folder); __unaos__ defined; nativememory PASS x86 (uncommitted). Note 348.
+2026-12-31 note 349: bootloader list commands for bench machine; cargo 1c747f095a.
+2026-12-31 bench (247): pinned LLVM_DIR works; finding 7 (builtins before libc: assert.h; -ffreestanding). To llvmlibc builder. Note 350.
+2026-12-31 bench (248),(249): bootloader lists on exec-bootlists db2b3c8510; std-check on UnaOS USB: 21 passed, 26 lacking, 1 failed (current_exe: kernel shell bg; theirs). Paths-in-lists question to cargo builder. Note 351.
+2026-12-31 bench (250): STEP 0 x86_64 through with tree's clang 23, no stand-in: libs built, four hellos linked (not run), incl. C++ static PIE. Note 352.
+2026-12-31 bench (251): STEP 0 aarch64 through; finding 8 (driver lacks --gc-sections; Scudo MTE code present). To llvmlibc builder. Note 353.
+2026-12-31 rustctarget 2b60da47a1: paired merge done (2b60da47a1); x.py stage 1 library exit 0 without lint patch (Cranelift probe); tidy pass; -C incremental works. Note 354.
+2026-12-31 cargo ffc9250812: bootloader lists in (ffc9250812); paths not a finding; FINDING: bootloader.efi not reproducible under cargo (link time + PDB id); cure /Brepro + /DEBUG:NONE (bench's files). Note 355.
+2026-12-31 native b465f48f99 (b465f48f99): std for 140-145; std-check 66/66 on test kernel. Note 356.
+2026-12-31 bench (252): bootloader lists check: 12 bytes differ each (as expected); non-reproducible bootloader taken as theirs, cure = our two flags; step 0 folder exec/scratch/llvmbuild/build; awaits x.py line.
+2026-12-31 rustctarget 7f57f45c77: BUILD-1.md x.py lines for bench machine (reuse step 0 LLVM); LLVM-for-UnaOS config; expected Support gaps to llvmlibc builder. Note 357.
+2026-12-31 llvmlibc 7f94b16a6f (7f94b16a6f): findings 5,7,8; FILESYSTEM ON; files.c 34/34 on test kernel; ask: 140 with empty name = folder itself. Note 358.
+2026-12-31 bench (253): no HOME when nobody signed in (ENOENT) -> owner check NOT RUN; names 140-145 taken; bench will run BUILD-1 builds 1,2 next. Note 359.
+2026-12-31 bench (254): 140/141 empty name = folder itself YES; bench took 7f94b16a6f unchanged, building with file part ON. Passed to llvmlibc and native builders.
+2026-12-31 bench (255): finding 9 (JOBS not reaching inner builds: CMAKE_BUILD_PARALLEL_LEVEL); build.sh restarted from top at 7f94b16a6f. Note 360.
+2026-12-31 llvmlibc ee91a5ab2d: finding 9; FAULT: dl_iterate_phdr base 0 in static PIE -> C++ exceptions die in static PIE (not mended); LLVM Support reading. Note 361.
+2026-12-31 bench (256): ON UnaOS x86 QEMU (exec-nativethreads fe2a16e426): C hello ALL 17 LINES exit 0; std-check 887a9e940d 25 passed/16 lacking/1 failed (current_exe under bg; theirs) NOT a pass; NATIVEMEMORY/NATIVETHREADS PASS. Note 362.
