@@ -27,6 +27,11 @@ while :; do
     esac
 done
 [ "$#" -eq 2 ] || { echo "usage: $0 [--arch x86_64|aarch64] [--cxx] <llvm-project> <out-dir>" >&2; exit 2; }
+cc="${CC:-clang}" cxxc="${CXX:-clang++}"
+if [ -n "$cxx" ] && [ "$("$cxxc" -dumpversion | cut -d. -f1)" -lt 21 ]; then
+    echo "build.sh: libc++ needs clang 21 or later, and $cxxc is $("$cxxc" -dumpversion); name one in CC and CXX" >&2
+    exit 1
+fi
 mkdir -p "$2"
 out="$(cd "$2" && pwd)"
 lld="${LLD:-$(cd "$here/.." && rustc --print sysroot)/lib/rustlib/x86_64-unknown-linux-gnu/bin/rust-lld}"
@@ -44,12 +49,16 @@ case "$arch" in
     aarch64) flags="$flags -mno-outline-atomics" link="--image-base=0x7840200000 --fix-cortex-a53-843419" ;;
     *) echo "build.sh: no UnaOS on $arch" >&2; exit 2 ;;
 esac
+# The tree's own clang does know it.
+if "$cc" --target=$triple -dM -E -x c /dev/null | awk '/ __unaos__ /{f=1} END{exit !f}'; then
+    flags=
+fi
 # The same bytes from any folder.
 flags="$flags -ffile-prefix-map=$out/=/unaos/ -ffile-prefix-map=$here/=/unaos/"
 triples="-DCMAKE_C_COMPILER_TARGET=$triple -DCMAKE_CXX_COMPILER_TARGET=$triple -DCMAKE_ASM_COMPILER_TARGET=$triple"
 common=(-G Ninja -DCMAKE_INSTALL_PREFIX="$out/sysroot"
     -DCMAKE_SYSTEM_NAME=UnaOS -DCMAKE_MODULE_PATH="$here/cmake" -DCMAKE_TRY_COMPILE_TARGET_TYPE=STATIC_LIBRARY
-    -DCMAKE_C_COMPILER="${CC:-clang}" -DCMAKE_CXX_COMPILER="${CXX:-clang++}"
+    -DCMAKE_C_COMPILER="$cc" -DCMAKE_CXX_COMPILER="$cxxc"
     -DCMAKE_AR="$(command -v llvm-ar || echo /usr/lib/llvm-18/bin/llvm-ar)"
     -DCMAKE_RANLIB="$(command -v llvm-ranlib || echo /usr/lib/llvm-18/bin/llvm-ranlib)"
     $triples -DCOMPILER_RT_DEFAULT_TARGET_ONLY=ON -DLLVM_ENABLE_PER_TARGET_RUNTIME_DIR=ON)
@@ -74,36 +83,40 @@ run cmake cmake "${common[@]}" -S "$out/src/runtimes" -B "$out/build" -DCMAKE_BU
     -DLIBCXXABI_ENABLE_SHARED=OFF -DLIBCXXABI_USE_COMPILER_RT=ON -DLIBCXXABI_USE_LLVM_UNWINDER=ON \
     -DLIBCXXABI_ENABLE_STATIC_UNWINDER=OFF \
     -DLIBCXX_ENABLE_SHARED=OFF -DLIBCXX_USE_COMPILER_RT=ON -DLIBCXX_CXX_ABI=libcxxabi \
-    -DLIBCXX_ENABLE_STATIC_ABI_LIBRARY=OFF -DLIBCXX_INCLUDE_BENCHMARKS=OFF -DLIBCXX_ENABLE_TIME_ZONE_DATABASE=OFF
+    -DLIBCXX_ENABLE_STATIC_ABI_LIBRARY=ON -DLIBCXX_INCLUDE_BENCHMARKS=OFF -DLIBCXX_ENABLE_TIME_ZONE_DATABASE=OFF \
+    -DLIBCXX_ENABLE_FILESYSTEM=OFF
 run ninja ninja -C "$out/build" -j "${JOBS:-2}" libc libm libc-startup
 run ninja ninja -C "$out/build" install-libc
 cp -r "$here/kernel-headers/." "$include/"
 
 # The builtins have a build of their own, as in every LLVM toolchain. The installed clang would look for headers in this
-# machine's /usr/include, so they come after the C library's.
+# machine's /usr/include, so they come after the C library's. Function multi-versioning reads the processor's registers,
+# which the kernel does not let a program do.
 bflags="$flags -nostdlibinc -isystem $include"
 run builtins cmake "${common[@]}" -S "$out/src/compiler-rt/lib/builtins" -B "$out/build-builtins" \
-    -DCMAKE_BUILD_TYPE=Release -DCOMPILER_RT_BAREMETAL_BUILD=ON -DLLVM_CMAKE_DIR="$out/src/llvm/cmake/modules" \
+    -DCMAKE_BUILD_TYPE=Release -DCOMPILER_RT_BAREMETAL_BUILD=ON -DCOMPILER_RT_DISABLE_AARCH64_FMV=ON \
+    -DLLVM_CMAKE_DIR="$out/src/llvm/cmake/modules" \
     -DCMAKE_C_FLAGS="$bflags" -DCMAKE_CXX_FLAGS="$bflags" -DCMAKE_ASM_FLAGS="$bflags"
 run builtins ninja -C "$out/build-builtins" -j "${JOBS:-2}" install
 
 if [ -n "$cxx" ]; then
-    run ninja ninja -C "$out/build" -j "${JOBS:-2}" install-unwind install-cxxabi install-cxx
+    run ninja ninja -C "$out/build" -j "${JOBS:-2}" install-unwind
+    run ninja ninja -C "$out/build" -j "${JOBS:-2}" install-cxxabi install-cxx
 fi
 
 # shellcheck disable=SC2086
-"${CC:-clang}" --target=$triple $flags -O2 -Wall -nostdlibinc -isystem "$include" -c "$here/check/hello.c" -o "$out/hello.o"
+"$cc" --target=$triple $flags -O2 -Wall -nostdlibinc -isystem "$include" -c "$here/check/hello.c" -o "$out/hello.o"
 link="-flavor gnu -static $link -z max-page-size=0x1000 -z stack-size=0x100000 --gc-sections --strip-all"
 # shellcheck disable=SC2086
 "$lld" $link "$lib/crt1.o" "$out/hello.o" -L"$lib" -lc -lm -lclang_rt.builtins -o "$out/hello.ELF"
 echo "$out/hello.ELF"
 if [ -n "$cxx" ]; then
     # shellcheck disable=SC2086
-    "${CXX:-clang++}" --target=$triple $flags -O2 -Wall -std=c++20 -nostdinc++ -nostdlibinc \
+    "$cxxc" --target=$triple $flags -O2 -Wall -std=c++20 -nostdinc++ -nostdlibinc \
         -isystem "$include/c++/v1" -isystem "$out/sysroot/include/c++/v1" -isystem "$include" \
         -c "$here/check/hello.cpp" -o "$out/hello-cxx.o"
     # shellcheck disable=SC2086
-    "$lld" $link --eh-frame-hdr "$lib/crt1.o" "$out/hello-cxx.o" -L"$lib" -lc++ -lc++abi -lunwind -lc -lm \
+    "$lld" $link --eh-frame-hdr "$lib/crt1.o" "$out/hello-cxx.o" -L"$lib" -lc++ -lunwind -lc -lm \
         -lclang_rt.builtins -o "$out/hello-cxx.ELF"
     echo "$out/hello-cxx.ELF"
 fi
