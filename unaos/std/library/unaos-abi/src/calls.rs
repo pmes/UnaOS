@@ -3,7 +3,7 @@
 //! Every answer is the kernel's: zero or more, or an error of this crate. A kernel that does not
 //! have a call yet answers `ENOSYS`. Paths are UTF-8; one that does not begin with `/` begins in
 //! the current folder. Times are in nanoseconds, with `FUTEX_FOREVER` for none. A handle names a
-//! file, a folder, one end of a pipe or the console; a program starts with 0 its input, 1 its
+//! file, a folder, one end of a pipe, the console or a socket; a program starts with 0 its input, 1 its
 //! output and 2 its error output.
 
 use crate::*;
@@ -389,6 +389,116 @@ pub fn rename(from: &str, to: &str) -> i64 {
             f.len() as u64,
             t.as_ptr() as u64,
             t.len() as u64,
+        ])
+    }
+}
+
+// ---- sockets ----
+
+/// A new socket, `NET_STREAM` or `NET_DATAGRAM`.
+pub fn net_socket(family: u16, kind: u64) -> i64 {
+    // SAFETY: no pointers.
+    unsafe { call::<SYS_NET_SOCKET, 2>([family.into(), kind]) }
+}
+
+/// Give a socket its own address. Port 0 is one that is free.
+pub fn net_bind(handle: u64, addr: &NetAddr) -> i64 {
+    // SAFETY: `addr` is readable for the length given.
+    unsafe {
+        call::<SYS_NET_BIND, 3>([handle, addr as *const _ as u64, size_of::<NetAddr>() as u64])
+    }
+}
+
+/// Connect a stream, and wait for it: on a handle that does not wait, `EINPROGRESS`, and the socket can be written when
+/// it is known how it went. A datagram socket only remembers the address; of family 0 it forgets it.
+pub fn net_connect(handle: u64, addr: &NetAddr) -> i64 {
+    // SAFETY: `addr` is readable for the length given.
+    unsafe {
+        call::<SYS_NET_CONNECT, 3>([handle, addr as *const _ as u64, size_of::<NetAddr>() as u64])
+    }
+}
+
+/// Let others connect to a stream socket. Up to `backlog` of them wait for `net_accept`.
+pub fn net_listen(handle: u64, backlog: u64) -> i64 {
+    // SAFETY: no pointers.
+    unsafe { call::<SYS_NET_LISTEN, 2>([handle, backlog]) }
+}
+
+/// The next connection to a listening socket, a new handle, and who it is.
+pub fn net_accept(handle: u64, peer: &mut NetAddr) -> i64 {
+    // SAFETY: `peer` is writable for the length given.
+    unsafe {
+        call::<SYS_NET_ACCEPT, 3>([handle, peer as *mut _ as u64, size_of::<NetAddr>() as u64])
+    }
+}
+
+/// Send what `msg` says. How many bytes: all of a datagram, even of an empty one.
+///
+/// # Safety
+/// `msg.buf` is readable for `msg.len` bytes.
+pub unsafe fn net_send(handle: u64, msg: &NetMsg) -> i64 {
+    // SAFETY: the caller's; `msg` is readable for the length given.
+    unsafe { call::<SYS_NET_SEND, 3>([handle, msg as *const _ as u64, size_of::<NetMsg>() as u64]) }
+}
+
+/// Receive into what `msg` says. How many bytes.
+///
+/// # Safety
+/// `msg.buf` is writable for `msg.len` bytes.
+pub unsafe fn net_recv(handle: u64, msg: &mut NetMsg) -> i64 {
+    // SAFETY: the caller's; `msg` is readable and writable for the length given.
+    unsafe { call::<SYS_NET_RECV, 3>([handle, msg as *mut _ as u64, size_of::<NetMsg>() as u64]) }
+}
+
+/// End one direction of a connection, or both.
+pub fn net_shutdown(handle: u64, how: u64) -> i64 {
+    // SAFETY: no pointers.
+    unsafe { call::<SYS_NET_SHUTDOWN, 2>([handle, how]) }
+}
+
+/// The address of the socket (`NET_ADDR_OWN`) or of its peer (`NET_ADDR_PEER`).
+pub fn net_addr(handle: u64, which: u64, out: &mut NetAddr) -> i64 {
+    // SAFETY: `out` is writable for the length given.
+    unsafe {
+        call::<SYS_NET_ADDR, 4>([handle, which, out as *mut _ as u64, size_of::<NetAddr>() as u64])
+    }
+}
+
+/// The value of one of the `NET_OPT_`.
+pub fn net_option(handle: u64, option: u64) -> i64 {
+    // SAFETY: no pointers.
+    unsafe { call::<SYS_NET_OPTION, 4>([handle, option, 0, 0]) }
+}
+
+/// Set one of the `NET_OPT_`.
+pub fn net_set_option(handle: u64, option: u64, value: u64) -> i64 {
+    // SAFETY: no pointers.
+    unsafe { call::<SYS_NET_OPTION, 4>([handle, option, 1, value]) }
+}
+
+/// Join or leave a multicast group.
+pub fn net_group(handle: u64, op: u64, group: &NetGroup) -> i64 {
+    // SAFETY: `group` is readable for the length given.
+    unsafe {
+        call::<SYS_NET_GROUP, 4>([
+            handle,
+            op,
+            group as *const _ as u64,
+            size_of::<NetGroup>() as u64,
+        ])
+    }
+}
+
+/// The addresses of the machine `name`, the best first and with port 0. How many there are, also when `out` has no room
+/// for all.
+pub fn net_resolve(name: &str, out: &mut [NetAddr]) -> i64 {
+    // SAFETY: `name` is readable and `out` writable for the lengths given.
+    unsafe {
+        call::<SYS_NET_RESOLVE, 4>([
+            name.as_ptr() as u64,
+            name.len() as u64,
+            out.as_mut_ptr() as u64,
+            out.len() as u64,
         ])
     }
 }
