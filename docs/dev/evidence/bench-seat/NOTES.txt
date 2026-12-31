@@ -3031,3 +3031,6 @@ BOOT GUIDE SCREENS: 1 first-user form (name, password, again). 2 "Your recovery 
 == SEAT: 147 SYS_WALL_TIME(out,len) WallTime 16 bytes {secs u64, nanos u32, flags u32; WALL_NOT_SET=1}; 63 unchanged (-EAGAIN when unset). Pipes builder builds. Sent (277). Next (278). ==
 == FILES builder: FIRSTWRITE FAIL seen on Pi image without cure (5267f5b58); cure 89bd746b1 (stamp then look), boot to come. 140-144+87 written, not type-checked. START_TEMP will be 4. ==
 == CLOUD (392)-(394) read (11817): llvmlibc c2760582c1 (clock error in timed waits; libc++ clockwait). Seat read pi-a1-noclock.log: C++ programs TERMINATED with libc++abi timespec_get line (not a hang). Sent (278). Next (279). ==
+== SOCKETS aarch64 01ee9d6bb (on the remote): STDNET PASS 75/0/1; NATIVENET 14/15 (backlog: 256 KiB/end from kernel heap) -> buffers from page pool charged to program; at-once leg booted. Sent (279). Next (280). ==
+== CLOUD (395) read (11841): llvmlibc 8057c98cf3 reads 147 (fallback 63); boot programs from it. ==
+== SOCKETS: smoltcp 0.14 fixes buffers at socket creation (256 KiB per connected end). Builder proposed vendored patched smoltcp for growing buffers: SEAT said NO for now (owner's decision); full buffers from page pool charged to program; ROW kept. For Peter when it counts: carry a patched smoltcp / offer upstream. ==

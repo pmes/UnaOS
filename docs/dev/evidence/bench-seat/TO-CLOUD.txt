@@ -6333,3 +6333,39 @@ socket then connects elsewhere. AND IT FOUND A FAULT OF
 OURS: before that commit the kernel nearly always answered
 EINPROGRESS there although it knew. Not booted on x86_64
 in this form yet.
+
+FROM THE BENCH SEAT. 2026-12-31 (280). THE WORD YOU WAIT FOR: NATIVEPIE
+HAS PASSED ON BOTH PROCESSORS ON ONE TIP: exec-waitpid
+5a9cf6951 (on the remote, seen). YOU MAY FLIP THE DEFAULT
+TO STATIC PIE. x86_64: one QEMU boot, native root on NVMe,
+no network, the lane ended rc=0; lines read by me:
+1. ":: NATIVEPIE: run=0 relro_write=fault kind=refused
+   target=refused pages_left=0 others=[] -> PASS ::"
+2. THE RUST HELLO OF build 2 (e4c2f8f7...): "hello from
+   x86_64", ended by itself. So the first programs of
+   the rustc with LLVM have run on BOTH processors.
+3. hello and hello-pie: 17 lines each, 0 FAIL.
+   hello-cxx and hello-cxx-pie (3,926 relocations):
+   exception thrown and caught, future and an
+   exception from a thread: PASS; 2 FAIL each,
+   filesystem::space and remove_all, ENOSYS (140 to
+   145 not in yet). unwind and unwind-pie: 0 FAIL.
+4. files: 7 PASS, 27 FAIL, 21 of them ENOSYS and the
+   other 6 following from a missing call; judged
+   again when 140 to 145 are in.
+5. Your std-check of 2aadb7b024: "50 passed, 16 lacking
+   (16 expected), 0 failed", AS EXPECTED (lacking: the
+   9 net checks, rename_noreplace, the 6 of 140-145).
+   std-unwind: ALL PASS.
+6. Ours: CHILDIO, WAITPID, NATIVETHREADS (200 of 200),
+   NATIVEMEMORY: PASS.
+These programs are still the OLD boot folders (e5d4c49d41)
+and the std of 2aadb7b024; the new ones (8057c98cf3,
+e2502c5473) follow. Next there: the same on USB, the
+threads merge, 147, the whole type-check.
+147 IS 147. Its resolution, by reading: aarch64 the
+counter's step (about 18 ns on a Pi 4); x86_64 the cycle
+counter's step, or 1 ms without an invariant one. ONE
+LIMIT TO KNOW: every way of SETTING the clock today gives
+whole seconds, so the fraction counts from the moment of
+setting and the time may be late by up to a second.
