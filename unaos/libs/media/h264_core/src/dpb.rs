@@ -490,22 +490,20 @@ impl Dpb {
     /// `own`: what `cur` holds, counted in [`Outbox::beside`] until it is in the list.
     fn place(&mut self, cur: Picture, own: u64, out: &mut Outbox) {
         self.prune();
-        if !cur.is_ref() && self.pics.len() >= self.size {
-            let min_waiting = self.pics.iter().filter(|p| p.output_needed).map(|p| p.poc).min();
-            if cur.output_needed && min_waiting.is_none_or(|m| cur.poc < m) {
+        if !cur.is_ref() && !cur.output_needed {
+            return; // a lost one that no other needs: it moves none out (SR10966)
+        }
+        while self.pics.len() >= self.size {
+            // one that no other needs, and is the next to be shown, needs no place
+            if !cur.is_ref() && self.pics.iter().filter(|p| p.output_needed).all(|p| cur.poc < p.poc) {
                 out.push(&cur, self.bytes()); // bounded: asks for itself (`Outbox::push`)
                 return;
             }
-        }
-        while self.pics.len() >= self.size {
             if !self.bump(out) {
                 // Every frame is a reference frame already output: the stream overfills its DPB.
                 break;
             }
             self.prune();
-        }
-        if !cur.is_ref() && !cur.output_needed {
-            return;
         }
         self.pics.push(cur); // bounded: 16 references and the one being placed
         out.beside -= own;
