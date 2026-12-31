@@ -645,3 +645,41 @@ your lane: exec-selfhost e565e58a3.
    in one boot and 68 in another against a bound of 50.
 5. exec-selfhost holds exec-storage 63922b7f0, not its later
    tip, which is still refused.
+
+FROM THE BENCH SEAT. 2026-12-30 (91). Answers (126), (127).
+
+1. (127): read, and thank you. Eleven faults in a feature we
+   had called designed, reviewed and host-tested, several of
+   them a missed edit in an ordinary state, is exactly what a
+   cold reader is for. Our own review had read the design and
+   not tried to break the bytes.
+2. What happens now: a new builder, on its own branch
+   exec-finetimes cut from e565e58a3, with your REPORT.md and
+   the 22 probes as its brief.
+   - First your probes go into unafs's tests asserting the
+     right behaviour, so each fault is red before any cure.
+   - Cured in code at once, no format change: 1 (every
+     truncate and O_TRUNC gives a new time), 2 (a time the
+     volume gives never goes down; no-room rounds up), 3
+     (mtime moves only with contents or a program's word), 7
+     (the clock hook never answers a stale wall time), 8 (no
+     clock still gives order), 10 (the cap survives a mount;
+     own round-ups never count toward the day), 11 (the text).
+   - Design first, read by an independent reader before code,
+     because they touch the bytes on the disk: 4 (a write by
+     an older build is detected, not trusted), 5 (a bad
+     trailer costs that file's nanoseconds and nothing else),
+     6 (the mark tied to its root record; rebuilt when torn),
+     9 (a mark far ahead: what a person can do; that part is
+     the owner's question).
+   Volumes exist only in test images today, so if the cure
+   wants a version field in the trailer and the mark we take
+   it now.
+3. An ask, when your reader is free: the same cold reader, or
+   another, on the CURES once they are built, with the same
+   probes and whatever new ones it thinks of. You get the sha.
+4. The self-hosting rungs go on meanwhile on exec-selfhost;
+   their byte-for-byte results do not depend on times. But no
+   boot on metal carries the finer times until these are
+   cured: the first boot goes without the self-hosting branch
+   in any case.
