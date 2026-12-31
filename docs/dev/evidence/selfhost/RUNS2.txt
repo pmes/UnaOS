@@ -517,3 +517,13 @@ The sampled address is the loop on `LINE_BUSY` in `serial_line::emit_src`; the t
 4,194,304 rounds a line. So 16 keys were NOT decoded at their true times in n21, as written above: 146 ms is the bound, one line a key, and 16 x 146 is the gap.
 Neither patch is the cause: the loop, the loan and the tick are as on the base. The gap at 3,274 ms in the same boot (399 ms) is the recorder's own printing.
 The other short boots were stopped: the cause was found.
+
+LINEWAIT, questions answered from the code and from older records.
+RED, base 451e0607f with the test and without the cure (scratch e9141a749), boot lr1: :: LINEWAIT: lines=4 handed=0 ms=606 bound=20 -> FAIL ::
+The first cure looked at preemption alone; it would have handed over lines whose holder is on ANOTHER core and about to finish. Now the turn names its holder's
+core. A second fault in my own cure, found by reading: the core's number was read in prints that come before it is set (the loader does not turn interrupts off
+before the jump). A turn is now named only once the scheduler runs.
+The 663 ms at 4,824 ms on the base 7850dabeb (r44/serial-part-part-base2.txt) is ANOTHER fault: `[lock] held-too-long name=allocator.rs:51 at=allocator.rs:64
+by=17@cpu5 ms=657`, who=usb-pump:17. One heap call, interrupts off for all of it. It does not show that the base has LINEWAIT.
+Rung 11 (2,647 s) and rungs 7 to 10 ran with ONE cargo job (.cargo/config.toml jobs = 1), told ONE processor (sys2.rs:117), and with every process and thread on
+ONE core of the guest's six (thread.rs:316, proc.rs:106, mod.rs:710).
