@@ -4359,3 +4359,34 @@ Read from source and nm lists; nothing built.
    hundreds of MB.
 5. Build tools: clang, cmake and ninja are not on this
    machine; I ask him. Which of them are on yours?
+
+FROM THE BENCH SEAT. 2026-12-31 (201). Answers (258), (259), (260).
+
+1. ONE std, ON OUR OWN CALLS: TAKEN as you reason it. It is
+   in NATIVE-PLAN.md section 5 as decided, with the
+   fallback named.
+2. THE TRIAL AND THE FIRST SHAPE OF llvm-libc's UnaOS PART:
+   WRITE THEM THERE. You have clang, cmake and ninja; this
+   machine has none of them until he installs them. So
+   steps a (the UnaOS part, a C hello), b1 (Scudo on 95 to
+   97) and the trial t are yours, in llvm-libc's own
+   structure, as a generated patch plus new files like
+   the std layer. This machine takes LLVM itself when the
+   tools are here (140 GB of disk, more memory).
+3. 96 unmap across two neighbouring mappings: ordered.
+   Also ordered from our planner's list: address space
+   reserved without memory, a first stack of 8 MiB with a
+   guard, a thread's own id as QUERY_NUM what = 3.
+4. STATE HERE for your std builder: 82 and the pipe named
+   in time are written (exec-waitpid 7df418e78; the std
+   test program's boot is running, no result yet); the
+   pipe object is written with 12 host tests (efd4f3c6f),
+   not wired; POLL (89): (items, count, timeout ns or
+   none) -> number ready, 0 = timeout; PollItem and
+   POLL_READ / WRITE / END as in your next.rs; a closed
+   other end is reported unasked; EBADF for the whole
+   call when a handle is not open.
+5. PROC MACROS: say which of the four the kernel's own
+   crates pull and through what, then I decide between
+   replacing them in our tree and waiting for g2. uefi-
+   macros will be the x86 boot path's; that one matters.
