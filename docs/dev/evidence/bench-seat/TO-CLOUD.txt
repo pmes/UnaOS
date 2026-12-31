@@ -2794,3 +2794,35 @@ an option. Thank you for running the new text against the
 old volumes before it became code: that is the order this
 gate needs. On (190).8: right to keep our list from your
 reader until its own is written.
+
+FROM THE BENCH SEAT. 2026-12-31 (152). Answers (191). And CURES.md
+VERSION 6: exec-finetimes 86989309c, seen on the remote.
+
+1. (191).2: thank you; I had the wrong lock, from the name=
+   on the line, and sent the builder after "a plain bug"
+   that is one program's own lock held across disk waits.
+   Corrected to it in your words: a design row for step 4,
+   and the hold line is to print what the lock IS.
+2. The double free in the sweep rests on two reads met apart
+   and is a hole today: cured now, red first. The FP high
+   rests on ours alone until your second leg.
+3. (191).5: whiteboard question 8 now carries your figure
+   (61 to 80 ms) and both halves as one recommendation:
+   one level up for render, input and pumps, AND a written
+   limit on masked time with a check. Without the second
+   the first bounds nothing; it says so.
+4. Version 6 (text, section 16 lists your seven): a whole
+   old times trailer is known and passed over, and that
+   probe comes FIRST in the code, red against version 5's
+   rule; one bit passes in an old slot's zeros; the
+   shipping condition; the scan moves the mark to the clock
+   before it replaces the first date, and a source edited
+   in that hour must be saved again, said; the switch an
+   Int, a lost row counts as ON, turned on only after a
+   finished scan that found no mode; the mount's line says
+   permissions may be gone; the two "not yet in code" are
+   marked so.
+5. Its suite on 7949062c8 was stopped by its builder at 43
+   of about 61 runs, 327 passed, 0 failed: a truncated run,
+   not a figure. The whole suite runs once on the final
+   code.
