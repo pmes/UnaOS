@@ -19,8 +19,9 @@ no boot has run it. What each candidate did in each case is kept apart, in `runs
    its own, and one run remembers nothing of another (SR11033). The tables below stop after the first part: none of them has tried this step.
 5. **Process groups:** what hangs under one program and holds as much as it is no swarm when it is of several process groups. The largest
    group ends alone, and nobody is next.
-6. **The first program:** its end is the end of the run. While it holds less than F by itself, the largest of its branches and of its own
-   copies goes, however small.
+6. **The first program:** its end is the end of the run. While it holds less than F, the largest of its branches and of its own copies goes,
+   however small, also when there is no branch (SR11035). It holds what does not come back when all of its copies end: what it shares with them is its
+   own, what each has alone is not. A server of 300 with six copies that share it holds 300, and no small helper ends for it: the run does.
 7. **Waiting:** nobody is chosen while a page is on its way back. 31 s for each program that ends, longer while it writes its files home. Two
    choices that come to nothing are the disk's fault: then whoever asks ends alone, and the terminal says so.
 

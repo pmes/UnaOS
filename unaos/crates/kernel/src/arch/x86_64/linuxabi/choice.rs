@@ -124,7 +124,7 @@ impl<'a> World<'a> {
     /// One copy that holds twice what any other of its node does. It is measured against its like, not against the program.
     fn odd(&self, n: usize) -> Option<u64> {
         let [a, b] = self.copies(n);
-        a.filter(|a| (a.0 >= F || n == FIRST) && b.is_none_or(|b| a.0 >= 2 * b.0)).map(|a| 1 << a.1)
+        a.filter(|a| a.0 >= F && b.is_none_or(|b| a.0 >= 2 * b.0)).map(|a| 1 << a.1)
     }
 
     /// What hangs under `n` holds as much as it and is of several process groups: the largest of them.
@@ -151,19 +151,16 @@ fn frames(who: u64) -> u64 {
 /// `(who ends now, who ends next if a page is lacking still)`, of the processes `on`. `going`: the spaces of those that are ending.
 pub fn pick(all: &Procs, on: u64, going: u64) -> (u64, u64) {
     let w = World::new(all, on, going);
+    // The end of the first program is the end of the run. While it holds less than F the largest of its branches and copies goes, however small
+    // (SR11035). It holds what does not come back when all of its copies end: what it shares with them too.
+    let copies = bits(w.members[FIRST]).filter(|k| all.get(*k).is_some_and(|i| i.pid != FIRST_PID)).fold(0, |m, k| m | 1 << k);
+    let small = w.own(FIRST).saturating_sub(w.back(copies)) < F;
+    if small && let Some(c) = w.copies(FIRST)[0] && w.largest(FIRST).is_none_or(|b| c.0 >= b.0) {
+        return (1 << c.1, 0);
+    }
     let mut top = FIRST;
     while let Some((a, _, k)) = w.largest(top) {
-        if top == FIRST {
-            // Its end is the end of the run. While it holds less than F by itself the largest of its branches and copies goes, however small.
-            let alone = bits(w.members[FIRST]).filter(|k| all.get(*k).is_some_and(|i| i.pid == FIRST_PID)).fold(0, |m, k| m | 1 << k);
-            if w.back(alone) < F {
-                if let Some(c) = w.copies(FIRST)[0] && c.0 >= a {
-                    return (1 << c.1, 0);
-                }
-            } else if a < w.own(FIRST) {
-                break;
-            }
-        } else if a < w.own(top) || a < F {
+        if !(small && top == FIRST) && (a < w.own(top) || a < F) {
             break;
         }
         top = k;

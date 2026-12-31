@@ -576,6 +576,39 @@ tests! {
         assert!(proc::snapshot().iter().filter(|i| i.is_live()).count() == 3);
     }
 
+    /// SR11035: the first program has only forks: the largest of them ends, not the run. The harness writer's two cases and the fresh reader's (eight alike).
+    f57_a_first_program_with_only_forks {
+        let cases: [(&str, u64, &[u64], u64); 4] = [("python", 20, &[100, 90], 1), ("shell", 2, &[140, 130, 120], 1), ("python", 60, &[150; 8], 1), ("python", 2, &[20], 1)];
+        for (name, own, kids, ends) in cases {
+            if arch::memory::POOL.get().is_none() { boot(2048) } else { clean() }
+            let p = run(name, None, own);
+            let v: Vec<I> = kids.iter().map(|m| copy("worker", &p, *m)).collect();
+            assert!(as_task(&p, || oom::again(&mut fs::diskwait::Wait::alone(), None)), "the run ends");
+            let n = v.iter().filter(|i| asked(i)).count() as u64;
+            println!("   {name} of {own} with {kids:?}: {n} workers end, {name} ends={}", asked(&p));
+            assert!(!asked(&p) && n == ends && (asked(&v[0]) || kids[0] == 150));
+            others(); others();
+        }
+        clean();
+        // Nobody but itself is there, or it holds the memory itself: it ends.
+        let p = run("alone", None, 200);
+        assert!(!as_task(&p, || oom::again(&mut fs::diskwait::Wait::alone(), None)) && asked(&p));
+        others(); others();
+        clean();
+        let p = run("python", None, 700);
+        let k = copy("worker", &p, 5);
+        assert!(!as_task(&p, || oom::again(&mut fs::diskwait::Wait::alone(), None)) && asked(&p) && asked(&k));
+        others(); others();
+        clean();
+        // What it shares with its copies is its own too: no small helper ends for a server of 300.
+        let p = run("server", None, 300);
+        let v: Vec<I> = (0..6).map(|_| copy("worker", &p, 0)).collect();
+        let h = run("helper", Some(&p), 5);
+        assert!(!as_task(&h, || oom::again(&mut fs::diskwait::Wait::alone(), None)));
+        println!("   server of 300 shared with six copies, helper of 5: server ends={}, workers {}", asked(&p), v.iter().filter(|i| asked(i)).count());
+        assert!(asked(&p));
+    }
+
     /// SR11033: what one run remembers is nothing to the next, whose programs have the same pids. A family of the first run ends in part; within the
     /// minute the second run is full, and the pid that was to go next is a make that did nothing.
     f54_a_run_forgets_the_last_one {

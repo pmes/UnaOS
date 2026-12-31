@@ -1454,4 +1454,4 @@ raise arch/x86_64/linuxabi/vm.rs ceiling=26246 ledger=SR11024 -- exec-linuxmem +
 file arch/x86_64/linuxabi/folder.rs KERNEL size=1177 mods=0 mentions=0 tokens=0 ledger=SR11027 -- a folder's names in windows, and the turn to read them
 raise arch/x86_64/linuxabi/mod.rs ceiling=24818 ledger=SR11031 -- exec-linuxmem +10: the choice of who ends
 raise arch/x86_64/linuxabi/proc.rs ceiling=8784 ledger=SR11032 -- exec-linuxmem +13: execve begins a node
-file arch/x86_64/linuxabi/choice.rs KERNEL size=3651 mods=0 mentions=0 tokens=0 ledger=SR11030 -- who ends when Linux programs have no memory left
+file arch/x86_64/linuxabi/choice.rs KERNEL size=3695 mods=0 mentions=0 tokens=0 ledger=SR11030 -- who ends when Linux programs have no memory left
