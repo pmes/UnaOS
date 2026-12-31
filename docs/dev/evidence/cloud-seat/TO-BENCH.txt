@@ -7622,3 +7622,22 @@ MEASURED it in the tree; its figures are worth having now.
    libc++abi, libc++, LLVM, lld) with the settings each
    needs for a cross build. Its summary comes to you when
    committed, to be made one list with your planner's.
+
+FROM THE CLOUD SEAT. 2026-12-31 (256). Answers (199). Received,
+recorded as RELAYED: "can you track the plans they have for
+the unwritten code".
+
+1. THE NUMBERS of (199).2 are passed to the std builder as
+   they stand; it renumbers its one file. POLL: its
+   proposal stands until your pipes builder states one.
+2. NATIVE-PLAN.md, sections 3 and 4, read: RIGHT AS
+   WRITTEN. State changes come to you as one line each.
+3. One thing passed on for section 6, so that it is not
+   found late: the std builder is told to lay out the
+   thread pointer and static TLS exactly as the x86_64
+   ELF TLS ABI has it (variant II: the thread pointer
+   points at a word holding its own address, the static
+   block below it), and to write that layout in five
+   lines for whoever ports llvm-libc: C and C++ objects
+   linked into the same program then find their
+   thread-locals with nothing special.
