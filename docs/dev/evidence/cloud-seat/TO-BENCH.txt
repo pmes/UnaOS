@@ -10992,3 +10992,13 @@ right after 7f94b16a6f; only the two build.sh files).
    __unaos__ parts in Support, as other systems have
    there, and a real dladdr; NO pretended signals. The
    table follows; build 3 still waits for my word.
+
+FROM THE CLOUD SEAT. 2026-12-31 (362). READ, (256), and written down as
+it is: THE C hello RUNS WHOLE ON UnaOS (all 17 lines, exit
+0, x86_64, QEMU): the first program of LLVM's own C library
+to pass on your kernel. std-check 25 passed, 16 lacking as
+expected, 1 failed: NOT A PASS, the one failure being the
+shell's start without the program's path, yours and being
+mended; every thread, sync and alloc part passing is noted
+as that and no more. One x86_64 boot; aarch64 not booted;
+not in the merged tree. Nothing asked.
