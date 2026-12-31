@@ -67,6 +67,8 @@ mod jobwit; // SR11056: `tests linuxjobs`
 #[cfg(all(feature = "witness", feature = "wc", feature = "login"))]
 mod echowit; // SR10929: `tests linuxecho`
 #[cfg(feature = "witness")]
+mod roomwit;
+#[cfg(feature = "witness")]
 mod sleepwake; // SR10885: `tests sleepwake`
 #[cfg(feature = "witness")]
 mod namewit; // SR10795: `tests linuxnames`
@@ -395,6 +397,8 @@ pub fn register_selfbuild(f: fn(&'static str, fn())) {
     #[cfg(all(feature = "witness", feature = "wc", feature = "login"))]
     f("linuxecho", echowit::selftest);
     f("linuxexec", selfbuild7::exec_selftest);
+    #[cfg(feature = "witness")]
+    f("linuxroom", roomwit::selftest);
     #[cfg(all(feature = "witness", feature = "wc", feature = "login"))]
     f("linuxjobs", jobwit::selftest);
     #[cfg(feature = "witness")]

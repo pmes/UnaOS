@@ -610,6 +610,46 @@ g_ck_end:
 
 static u64 now(int c) { i64 t[2] = { 0, 0 }; S2(228, c, t); return (u64)t[0] * 1000000000 + (u64)t[1]; }
 
+/* `tests linuxroom`. "hold <mib> <delay_ms> <mib_a_second> <stay_ms>": maps that much, waits, writes a word into every page (0 a second = at
+ * once), stays, looks at every word again; exit 7, 12 = mmap refused, 13 = a word was not its own. "forks <mib>": four forks take a tenth, two, three and
+ * six tenths of it side by side and stay a while; "room forks <code>*4" (137 = signal 9). "helpers <mib>": a program and four children that hold
+ * that much each and work for 20 s; "room helpers <code>*4". */
+#define PART (64UL << 20)
+static u64 num(const char *a) { u64 v = 0; while (*a >= '0' && *a <= '9') v = v * 10 + (u64)(*a++ - '0'); return v; }
+static int hold(u64 mib, u64 delay, u64 rate, u64 stay)
+{
+    static i64 at[1024];
+    u64 parts = (mib + 63) / 64, done = 0;
+    if (parts > 1024) return 14;
+    for (u64 i = 0; i < parts; i++) if ((at[i] = sc6(9, 0, PART, 3, 0x22, -1, 0)) < 0) return 12;
+    sleep_ms((i64)delay);
+    for (u64 b = 0; b < mib << 20; b += 4096) {
+        *(volatile u64 *)(at[b / PART] + (i64)(b % PART)) = b + 1;
+        done += 4096;
+        if (rate && done >= rate << 18) { sleep_ms(250); done = 0; }
+    }
+    sleep_ms((i64)stay);
+    for (u64 b = 0; b < mib << 20; b += 4096) if (*(volatile u64 *)(at[b / PART] + (i64)(b % PART)) != b + 1) return 13;
+    return 7;
+}
+static void four(const char *name, u64 mib, int same_size)
+{
+    static const int tenth[4] = { 1, 2, 3, 6 };
+    i64 pid[4], st;
+    for (int i = 0; i < 4; i++) {
+        pid[i] = S0(57);
+        if (pid[i] == 0) S1(231, same_size ? hold(mib, 0, 0, 20000) : hold(mib * (u64)tenth[i] / 10, 0, mib * (u64)tenth[i] / 100 + 1, 6000));
+    }
+    out("room "); out(name);
+    for (int i = 0; i < 4; i++) {
+        st = 0;
+        S4(61, pid[i], &st, 0, 0);
+        out(" "); outn((u64)((st & 0x7f) ? 128 + (st & 0x7f) : st >> 8 & 0xff));
+    }
+    out("\n");
+    S1(231, 7);
+}
+
 void cmain(u64 *sp)
 {
     u64 t0, ns;
@@ -619,6 +659,9 @@ void cmain(u64 *sp)
     if (sp[0] > 1000 && ((const char *)sp[2])[0] == 'a') S1(231, sp[0] & 0xff);
     if (sp[0] > 1 && (S2(72, 70, 1) >= 0 || same((const char *)sp[2], "seven") || same((const char *)sp[2], "slow") || same((const char *)sp[2], "line two"))) S1(231, child((const char *)sp[2]));
     if (sp[0] > 1 && same((const char *)sp[2], "spawn")) spawns();
+    if (sp[0] > 5 && same((const char *)sp[2], "hold")) S1(231, hold(num((char *)sp[3]), num((char *)sp[4]), num((char *)sp[5]), num((char *)sp[6])));
+    if (sp[0] > 2 && same((const char *)sp[2], "forks")) four("forks", num((char *)sp[3]), 0);
+    if (sp[0] > 2 && same((const char *)sp[2], "helpers")) four("helpers", num((char *)sp[3]), 1);
     if (sp[0] > 1 && same((const char *)sp[2], "texec")) threads_exec(0);
     if (sp[0] > 1 && same((const char *)sp[2], "uexec")) threads_exec(1);
     t_threads();
