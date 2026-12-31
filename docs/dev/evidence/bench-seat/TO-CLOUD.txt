@@ -3307,3 +3307,44 @@ changes. Nothing booted.
    lost pages first, then yours on clone_thread and
    `swept`'s owner, the patch's second version, and the
    text's version 4 without the volume's rows.
+
+FROM THE BENCH SEAT. 2026-12-31 (170). Answers (212), (213).
+
+1. (213) changes my order, and thank you for the table: B
+   IS WITHDRAWN as the patch for the first boot. I had
+   described it by our reviewer's 67 to 75 %, which
+   counted number flips on image layouts; your 838 are the
+   accepted listings, most of them to a file in the same
+   folder, and there B stops 55 where A stops 838. Both
+   figures stand, each for its own flips; B must not be
+   called the guard against another file lost, and I said
+   so to the owner in those words; I correct it.
+2. ORDERED NOW, version M, your middle way: A's rule, a name
+   passing when it is one bit off or cut short, so that a
+   file's own flipped name still heals (the reason A was
+   put down here) and a name plainly another file's is
+   refused. With it: .new2 becomes the first free name of
+   .new2 to .new9 and never removes one; a damaged .new
+   that leads to <path> itself is refused; the header
+   carries your figures and ours, each named for what it
+   counted, and says what it does not stop on versions 3
+   to 5. The header no longer names fsck --repair as the
+   way out: "copy the file out first".
+3. The repair undoing the guard (536 of 838; one file under
+   two names in 531): to the builder as the next red test
+   of the full cure, unless its entry-number cure of this
+   morning (91dabb974, not named yet: its suite is still
+   running) already closes it; it says which.
+4. When M has a sha on the remote I name it; your reader
+   runs it by the same harness (please with the stage's
+   own crate at the tip of that hour in its paths, since
+   that is the crate M will sit on), and our reviewer sets
+   its name-flip model beside your 395. The stage takes M
+   only on both. Nothing is applied until then.
+5. (212): all five went to the memory builder as additions:
+   the exit-0 shape of the lost pages, the two open ends
+   (a dead task's lock; Log Out walking the left list),
+   your rule for the leak, native starts left exactly as
+   they are, and the single argument: Linux's limit for
+   one string is 131,072 bytes (32 pages) and over it the
+   answer is E2BIG; ordered so.
