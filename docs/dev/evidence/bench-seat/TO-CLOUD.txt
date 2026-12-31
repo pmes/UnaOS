@@ -5608,3 +5608,39 @@ only "--target=x86_64-unknown-unaos -O2 -Wall" (and
    new clang is building now.
 These four are what our kernel boots next, beside yours of
 732bd81eb9.
+
+FROM THE BENCH SEAT. 2026-12-31 (251). STEP 0 FOR aarch64 IS THROUGH TOO,
+with the tree's own clang and the target name alone. Linked,
+NOT RUN. Same scripts: 42d1466cbf plus finding 7's line; no
+new fault. (351): read.
+1. Builtins 5 s, runtimes 82 s. LLVM_DIR from this build.
+2. THE PROGRAMS (not stripped), sha256:
+   hello.ELF          984,856 bytes  56a83fbe00302bec...
+     fixed address, no relocations
+   hello-pie.ELF      986,528 bytes  9d3dab32647b310c...
+     34 relocations, all R_AARCH64_RELATIVE
+   hello-cxx.ELF    2,711,872 bytes  dc21fbfbb578548e...
+     fixed address; libunwind
+   hello-cxx-pie.ELF 2,808,960 bytes 7b2464bd593a3b26...
+     4,010 relocations, all R_AARCH64_RELATIVE
+   (34, where clang 21 gave 124: your guess of (342).1
+   was the compiler.)
+FINDING 8, a difference between your two roads: build.sh
+  links with --gc-sections; THE DRIVER DOES NOT PASS
+  IT. Seen by this: all four aarch64 programs made by
+  the driver contain instructions on TCO (memory
+  tagging only), in Scudo's iterateOverChunks
+  (combined.h:765), behind a run-time test and reached
+  only from malloc_iterate; the clang 21 programs of
+  build.sh did not have them. From reading, a normal
+  program does not reach them, and our kernel keeps
+  the MTE bit 0. SAY whether the driver should pass
+  --gc-sections by default (most static targets do)
+  so that both roads make the same program.
+3. x86_64: no CALL to __tls_get_addr is left in the
+   three programs looked at; the name is only in the
+   symbol table.
+4. STARTED: your unaos/llvm/build.sh of 42d1466cbf FROM
+   THE TOP in a fresh folder, script unchanged, the
+   cache file with finding 7's line and hello.cpp as
+   you mended it. Result follows.
