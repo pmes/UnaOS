@@ -19,7 +19,10 @@ set(TARGET_PUBLIC_HEADERS
     libc.include.link
     libc.include.locale
     libc.include.math
+    libc.include.netdb
     libc.include.netinet_in
+    libc.include.netinet_tcp
+    libc.include.netinet_udp
     libc.include.nl_types
     libc.include.poll
     libc.include.pthread
@@ -43,6 +46,7 @@ set(TARGET_PUBLIC_HEADERS
     libc.include.sys_queue
     libc.include.sys_random
     libc.include.sys_resource
+    libc.include.sys_select
     libc.include.sys_socket
     libc.include.sys_stat
     libc.include.sys_statvfs

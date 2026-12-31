@@ -1,0 +1,57 @@
+add_entrypoint_object(
+  getaddrinfo
+  SRCS
+    getaddrinfo.cpp
+  HDRS
+    ../getaddrinfo.h
+  DEPENDS
+    libc.hdr.errno_macros
+    libc.hdr.func.malloc
+    libc.hdr.inet_address_macros
+    libc.hdr.netdb_macros
+    libc.hdr.netinet_in_macros
+    libc.hdr.sys_socket_macros
+    libc.hdr.types.size_t
+    libc.hdr.types.struct_addrinfo
+    libc.include.sys_syscall
+    libc.src.__support.CPP.string_view
+    libc.src.__support.OSUtil.osutil
+    libc.src.__support.OSUtil.unaos.net_address
+    libc.src.__support.common
+    libc.src.__support.ctype_utils
+    libc.src.__support.error_or
+    libc.src.__support.macros.config
+    libc.src.__support.net.address
+    libc.src.errno.errno
+    libc.src.netdb.freeaddrinfo
+    libc.src.netdb.services
+    libc.src.string.memory_utils.inline_memcpy
+    libc.src.string.memory_utils.inline_memset
+    libc.src.string.string_utils
+)
+
+add_entrypoint_object(
+  getnameinfo
+  SRCS
+    getnameinfo.cpp
+  HDRS
+    ../getnameinfo.h
+  DEPENDS
+    libc.hdr.netdb_macros
+    libc.hdr.types.size_t
+    libc.hdr.types.socklen_t
+    libc.hdr.types.struct_sockaddr
+    libc.hdr.types.struct_sockaddr_in
+    libc.hdr.types.struct_sockaddr_in6
+    libc.include.sys_syscall
+    libc.src.__support.CPP.string_view
+    libc.src.__support.OSUtil.unaos.net_address
+    libc.src.__support.common
+    libc.src.__support.integer_to_string
+    libc.src.__support.macros.config
+    libc.src.__support.net.address
+    libc.src.errno.errno
+    libc.src.netdb.services
+    libc.src.string.memory_utils.inline_memcpy
+    libc.src.string.string_utils
+)

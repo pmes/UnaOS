@@ -202,6 +202,78 @@ struct unaos_times {
                             */
 #define UNAOS_FLAG_NOWAIT 1 /* the handle's own; files never wait */
 
+/* Sockets. A socket is a handle: SYS_FILE_READ and _WRITE at UNAOS_AT_POSITION,
+ * _CLOSE, _DUPLICATE, _FLAGS and SYS_POLL are for it too. */
+struct unaos_net_addr {
+  unsigned short family; /* 0 is no address */
+  unsigned short port;
+  unsigned flow;
+  unsigned char addr[16]; /* as it is written; IPv4 is the first four */
+  unsigned scope;         /* the interface of a link-local IPv6 address, or 0 */
+  unsigned reserved;
+};
+#define UNAOS_NET_V4 4
+#define UNAOS_NET_V6 6
+struct unaos_net_msg {
+  unsigned long long buf;
+  unsigned long long len;
+  unsigned flags;
+  unsigned got;               /* written by SYS_NET_RECV */
+  struct unaos_net_addr addr; /* to whom, or who sent it; 0: the peer */
+};
+#define UNAOS_NET_PEEK 1   /* flags: leave it there */
+#define UNAOS_NET_NOWAIT 2 /* flags: this once */
+#define UNAOS_NET_CUT 1    /* got: the datagram was longer; the rest is gone */
+struct unaos_net_group {
+  struct unaos_net_addr group;
+  struct unaos_net_addr iface; /* IPv4: its address. IPv6: scope. 0: any */
+};
+#define SYS_NET_SOCKET 121 /* (UNAOS_NET_V*, UNAOS_NET_STREAM) -> handle */
+#define UNAOS_NET_STREAM 1
+#define UNAOS_NET_DATAGRAM 2
+#define SYS_NET_BIND 122     /* (handle, struct unaos_net_addr *, size) */
+#define SYS_NET_CONNECT 123  /* (handle, struct unaos_net_addr *, size) */
+#define SYS_NET_LISTEN 124   /* (handle, backlog) */
+#define SYS_NET_ACCEPT 125   /* (handle, struct unaos_net_addr *, size) */
+#define SYS_NET_SEND 126     /* (handle, struct unaos_net_msg *, size) */
+#define SYS_NET_RECV 127     /* (handle, struct unaos_net_msg *, size) */
+#define SYS_NET_SHUTDOWN 128 /* (handle, 1 reading, 2 writing, 3 both) */
+#define SYS_NET_ADDR 129 /* (handle, which, struct unaos_net_addr *, size) */
+#define UNAOS_NET_OWN 0
+#define UNAOS_NET_PEER 1
+#define SYS_NET_OPTION 130 /* (handle, option, 1 to set, value) -> value */
+#define UNAOS_NET_OPT_ERROR 1 /* asking clears it */
+#define UNAOS_NET_OPT_FAMILY 2
+#define UNAOS_NET_OPT_KIND 3
+#define UNAOS_NET_OPT_LISTENING 4
+#define UNAOS_NET_OPT_READABLE 5     /* bytes */
+#define UNAOS_NET_OPT_READ_TIMEOUT 6 /* nanoseconds, 0 for none */
+#define UNAOS_NET_OPT_WRITE_TIMEOUT 7
+#define UNAOS_NET_OPT_NODELAY 8
+#define UNAOS_NET_OPT_LINGER 9 /* milliseconds */
+#define UNAOS_NET_LINGER_OFF 0xffffffffll
+#define UNAOS_NET_OPT_KEEPALIVE 10
+#define UNAOS_NET_OPT_KEEP_IDLE 11 /* seconds */
+#define UNAOS_NET_OPT_KEEP_EVERY 12
+#define UNAOS_NET_OPT_KEEP_COUNT 13
+#define UNAOS_NET_OPT_TTL_V4 14
+#define UNAOS_NET_OPT_HOPS_V6 15
+#define UNAOS_NET_OPT_ONLY_V6 16
+#define UNAOS_NET_OPT_BROADCAST 17
+#define UNAOS_NET_OPT_GROUP_LOOP_V4 18
+#define UNAOS_NET_OPT_GROUP_TTL_V4 19
+#define UNAOS_NET_OPT_GROUP_IFACE_V4 20 /* its address as a number */
+#define UNAOS_NET_OPT_GROUP_LOOP_V6 21
+#define UNAOS_NET_OPT_GROUP_HOPS_V6 22
+#define UNAOS_NET_OPT_GROUP_IFACE_V6 23 /* its number */
+#define UNAOS_NET_OPT_SHARE_PORT 24
+#define UNAOS_NET_OPT_RECV_SIZE 25
+#define UNAOS_NET_OPT_SEND_SIZE 26
+#define UNAOS_NET_OPT_TOS_V4 27
+#define SYS_NET_GROUP 131 /* (handle, 1 join 2 leave, struct *, size) */
+#define SYS_NET_RESOLVE \
+  132 /* (name, len, struct unaos_net_addr *, count) -> how many it has */
+
 /* Names in a folder: |folder| is a handle, and means the folder however it is
  * renamed. A name has one or more parts, no empty, `.` or `..` one, and no `/`
  * before it. A length of 0 is the folder itself, for the first two. */

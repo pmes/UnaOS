@@ -40,6 +40,27 @@ LLVM_LIBC_FUNCTION(int, ioctl, (int fd, unsigned long request, ...)) {
     size->ws_row = static_cast<unsigned short>(result.value() >> 32);
     return 0;
   }
+  case FIONREAD: {
+    // The kernel counts for a socket only.
+    auto result = unaos_syscalls::syscall_checked<int>(
+        SYS_NET_OPTION, fd, UNAOS_NET_OPT_READABLE, 0, 0);
+    if (!result) {
+      libc_errno = result.error() == ENOTSOCK ? ENOTTY : result.error();
+      return -1;
+    }
+    *static_cast<int *>(data) = result.value();
+    return 0;
+  }
+  case FIONBIO: {
+    auto result = unaos_syscalls::syscall_checked<int>(
+        SYS_FILE_FLAGS, fd, UNAOS_FLAG_NOWAIT,
+        *static_cast<const int *>(data) != 0 ? UNAOS_FLAG_NOWAIT : 0);
+    if (!result) {
+      libc_errno = result.error();
+      return -1;
+    }
+    return 0;
+  }
   default:
     libc_errno = ENOTTY;
     return -1;

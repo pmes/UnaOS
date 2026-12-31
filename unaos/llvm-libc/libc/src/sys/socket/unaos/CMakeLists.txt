@@ -1,0 +1,281 @@
+add_header_library(
+  options
+  HDRS
+    options.h
+  DEPENDS
+    libc.hdr.netinet_in_macros
+    libc.hdr.sys_socket_macros
+    libc.include.netinet_in
+    libc.include.netinet_tcp
+    libc.include.sys_syscall
+    libc.src.__support.common
+    libc.src.__support.macros.config
+)
+
+add_entrypoint_object(
+  accept
+  SRCS
+    accept.cpp
+  HDRS
+    ../accept.h
+  DEPENDS
+    .accept4
+    libc.src.__support.common
+    libc.src.__support.macros.config
+    libc.src.errno.errno
+)
+
+add_entrypoint_object(
+  accept4
+  SRCS
+    accept4.cpp
+  HDRS
+    ../accept4.h
+  DEPENDS
+    libc.hdr.errno_macros
+    libc.hdr.sys_socket_macros
+    libc.include.sys_syscall
+    libc.src.__support.OSUtil.osutil
+    libc.src.__support.OSUtil.unaos.net_address
+    libc.src.__support.common
+    libc.src.__support.macros.config
+    libc.src.errno.errno
+)
+
+add_entrypoint_object(
+  bind
+  SRCS
+    bind.cpp
+  HDRS
+    ../bind.h
+  DEPENDS
+    libc.include.sys_syscall
+    libc.src.__support.OSUtil.osutil
+    libc.src.__support.OSUtil.unaos.net_address
+    libc.src.__support.common
+    libc.src.__support.macros.config
+    libc.src.errno.errno
+)
+
+add_entrypoint_object(
+  connect
+  SRCS
+    connect.cpp
+  HDRS
+    ../connect.h
+  DEPENDS
+    libc.include.sys_syscall
+    libc.src.__support.OSUtil.osutil
+    libc.src.__support.OSUtil.unaos.net_address
+    libc.src.__support.common
+    libc.src.__support.macros.config
+    libc.src.errno.errno
+)
+
+add_entrypoint_object(
+  getpeername
+  SRCS
+    getpeername.cpp
+  HDRS
+    ../getpeername.h
+  DEPENDS
+    libc.include.sys_syscall
+    libc.src.__support.OSUtil.osutil
+    libc.src.__support.OSUtil.unaos.net_address
+    libc.src.__support.common
+    libc.src.__support.macros.config
+    libc.src.errno.errno
+)
+
+add_entrypoint_object(
+  getsockname
+  SRCS
+    getsockname.cpp
+  HDRS
+    ../getsockname.h
+  DEPENDS
+    libc.include.sys_syscall
+    libc.src.__support.OSUtil.osutil
+    libc.src.__support.OSUtil.unaos.net_address
+    libc.src.__support.common
+    libc.src.__support.macros.config
+    libc.src.errno.errno
+)
+
+add_entrypoint_object(
+  getsockopt
+  SRCS
+    getsockopt.cpp
+  HDRS
+    ../getsockopt.h
+  DEPENDS
+    .options
+    libc.hdr.errno_macros
+    libc.hdr.sys_socket_macros
+    libc.hdr.types.struct_in_addr
+    libc.hdr.types.struct_linger
+    libc.hdr.types.struct_timeval
+    libc.include.sys_syscall
+    libc.src.__support.OSUtil.osutil
+    libc.src.__support.common
+    libc.src.__support.macros.config
+    libc.src.__support.time.units
+    libc.src.errno.errno
+    libc.src.string.memory_utils.inline_memcpy
+)
+
+add_entrypoint_object(
+  listen
+  SRCS
+    listen.cpp
+  HDRS
+    ../listen.h
+  DEPENDS
+    libc.include.sys_syscall
+    libc.src.__support.OSUtil.osutil
+    libc.src.__support.common
+    libc.src.__support.macros.config
+    libc.src.errno.errno
+)
+
+add_entrypoint_object(
+  recv
+  SRCS
+    recv.cpp
+  HDRS
+    ../recv.h
+  DEPENDS
+    libc.src.__support.OSUtil.unaos.net_io
+    libc.src.__support.common
+    libc.src.__support.macros.config
+    libc.src.errno.errno
+)
+
+add_entrypoint_object(
+  recvfrom
+  SRCS
+    recvfrom.cpp
+  HDRS
+    ../recvfrom.h
+  DEPENDS
+    libc.src.__support.OSUtil.unaos.net_address
+    libc.src.__support.OSUtil.unaos.net_io
+    libc.src.__support.common
+    libc.src.__support.macros.config
+    libc.src.errno.errno
+)
+
+add_entrypoint_object(
+  recvmsg
+  SRCS
+    recvmsg.cpp
+  HDRS
+    ../recvmsg.h
+  DEPENDS
+    libc.hdr.sys_socket_macros
+    libc.src.__support.OSUtil.unaos.joined_buffer
+    libc.src.__support.OSUtil.unaos.net_address
+    libc.src.__support.OSUtil.unaos.net_io
+    libc.src.__support.common
+    libc.src.__support.macros.config
+    libc.src.errno.errno
+)
+
+add_entrypoint_object(
+  send
+  SRCS
+    send.cpp
+  HDRS
+    ../send.h
+  DEPENDS
+    libc.src.__support.OSUtil.unaos.net_io
+    libc.src.__support.common
+    libc.src.__support.macros.config
+    libc.src.errno.errno
+)
+
+add_entrypoint_object(
+  sendmsg
+  SRCS
+    sendmsg.cpp
+  HDRS
+    ../sendmsg.h
+  DEPENDS
+    .sendto
+    libc.hdr.errno_macros
+    libc.src.__support.OSUtil.unaos.joined_buffer
+    libc.src.__support.common
+    libc.src.__support.macros.config
+    libc.src.errno.errno
+)
+
+add_entrypoint_object(
+  sendto
+  SRCS
+    sendto.cpp
+  HDRS
+    ../sendto.h
+  DEPENDS
+    libc.hdr.errno_macros
+    libc.src.__support.OSUtil.unaos.net_address
+    libc.src.__support.OSUtil.unaos.net_io
+    libc.src.__support.common
+    libc.src.__support.macros.config
+    libc.src.errno.errno
+)
+
+add_entrypoint_object(
+  setsockopt
+  SRCS
+    setsockopt.cpp
+  HDRS
+    ../setsockopt.h
+  DEPENDS
+    .options
+    libc.hdr.errno_macros
+    libc.hdr.types.struct_in_addr
+    libc.hdr.types.struct_linger
+    libc.hdr.types.struct_timeval
+    libc.include.sys_syscall
+    libc.src.__support.CPP.limits
+    libc.src.__support.OSUtil.osutil
+    libc.src.__support.common
+    libc.src.__support.error_or
+    libc.src.__support.macros.config
+    libc.src.__support.time.units
+    libc.src.errno.errno
+    libc.src.string.memory_utils.inline_memcpy
+)
+
+add_entrypoint_object(
+  shutdown
+  SRCS
+    shutdown.cpp
+  HDRS
+    ../shutdown.h
+  DEPENDS
+    libc.hdr.errno_macros
+    libc.hdr.sys_socket_macros
+    libc.include.sys_syscall
+    libc.src.__support.OSUtil.osutil
+    libc.src.__support.common
+    libc.src.__support.macros.config
+    libc.src.errno.errno
+)
+
+add_entrypoint_object(
+  socket
+  SRCS
+    socket.cpp
+  HDRS
+    ../socket.h
+  DEPENDS
+    libc.hdr.errno_macros
+    libc.hdr.netinet_in_macros
+    libc.hdr.sys_socket_macros
+    libc.include.sys_syscall
+    libc.src.__support.OSUtil.osutil
+    libc.src.__support.common
+    libc.src.__support.macros.config
+    libc.src.errno.errno
+)

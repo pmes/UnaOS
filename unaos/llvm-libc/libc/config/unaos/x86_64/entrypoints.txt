@@ -4,8 +4,16 @@ set(TARGET_LIBC_ENTRYPOINTS
     libc.src.arpa.inet.htons
     libc.src.arpa.inet.inet_addr
     libc.src.arpa.inet.inet_aton
+    libc.src.arpa.inet.inet_ntop
+    libc.src.arpa.inet.inet_pton
     libc.src.arpa.inet.ntohl
     libc.src.arpa.inet.ntohs
+    libc.src.netdb.freeaddrinfo
+    libc.src.netdb.gai_strerror
+    libc.src.netdb.getaddrinfo
+    libc.src.netdb.getnameinfo
+    libc.src.netinet.in6addr_any
+    libc.src.netinet.in6addr_loopback
 
     # assert.h entrypoints
     libc.src.assert.__assert_fail
@@ -505,6 +513,26 @@ set(TARGET_LIBC_ENTRYPOINTS
     libc.src.sys.random.getrandom
     libc.src.sys.auxv.getauxval
     libc.src.sys.file.flock
+    libc.src.sys.select.select
+    libc.src.sys.socket.accept
+    libc.src.sys.socket.accept4
+    libc.src.sys.socket.bind
+    libc.src.sys.socket.connect
+    libc.src.sys.socket.getpeername
+    libc.src.sys.socket.getsockname
+    libc.src.sys.socket.getsockopt
+    libc.src.sys.socket.listen
+    libc.src.sys.socket.recv
+    libc.src.sys.socket.recvfrom
+    libc.src.sys.socket.recvmsg
+    libc.src.sys.socket.send
+    libc.src.sys.socket.sendmsg
+    libc.src.sys.socket.sendto
+    libc.src.sys.socket.setsockopt
+    libc.src.sys.socket.shutdown
+    libc.src.sys.socket.socket
+    libc.src.sys.uio.readv
+    libc.src.sys.uio.writev
     libc.src.sys.ioctl.ioctl
 
     # sys/resource.h entrypoints

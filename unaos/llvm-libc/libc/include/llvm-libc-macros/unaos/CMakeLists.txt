@@ -53,6 +53,12 @@ add_header(
 )
 
 add_header(
+  sys_socket_macros
+  HDR
+    sys-socket-macros.h
+)
+
+add_header(
   sys_stat_macros
   HDR
     sys-stat-macros.h

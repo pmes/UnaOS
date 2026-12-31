@@ -1,0 +1,33 @@
+add_entrypoint_object(
+  readv
+  SRCS
+    readv.cpp
+  HDRS
+    ../readv.h
+  DEPENDS
+    libc.hdr.errno_macros
+    libc.hdr.types.ssize_t
+    libc.hdr.types.struct_iovec
+    libc.src.__support.OSUtil.unaos.joined_buffer
+    libc.src.__support.OSUtil.unaos.syscall_wrappers.read
+    libc.src.__support.common
+    libc.src.__support.macros.config
+    libc.src.errno.errno
+)
+
+add_entrypoint_object(
+  writev
+  SRCS
+    writev.cpp
+  HDRS
+    ../writev.h
+  DEPENDS
+    libc.hdr.errno_macros
+    libc.hdr.types.ssize_t
+    libc.hdr.types.struct_iovec
+    libc.src.__support.OSUtil.unaos.joined_buffer
+    libc.src.__support.OSUtil.unaos.syscall_wrappers.write
+    libc.src.__support.common
+    libc.src.__support.macros.config
+    libc.src.errno.errno
+)

@@ -1,0 +1,20 @@
+add_entrypoint_object(
+  select
+  SRCS
+    select.cpp
+  HDRS
+    ../select.h
+  DEPENDS
+    libc.hdr.errno_macros
+    libc.hdr.types.size_t
+    libc.hdr.types.struct_timeval
+    libc.include.sys_select
+    libc.include.sys_syscall
+    libc.src.__support.CPP.new
+    libc.src.__support.OSUtil.osutil
+    libc.src.__support.alloc_checker
+    libc.src.__support.common
+    libc.src.__support.macros.config
+    libc.src.__support.time.units
+    libc.src.errno.errno
+)

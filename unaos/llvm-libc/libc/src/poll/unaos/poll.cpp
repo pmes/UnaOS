@@ -73,6 +73,18 @@ LLVM_LIBC_FUNCTION(int, poll, (pollfd * fds, nfds_t nfds, int timeout)) {
   if (items != stack_items)
     delete[] items;
 
+  if (!result && result.error() == EBADF) {
+    // The kernel says that one is no handle; POSIX has an answer for each.
+    for (nfds_t i = 0; i < nfds; ++i) {
+      if (fds[i].fd < 0 ||
+          syscall_impl<long>(SYS_FILE_FLAGS, fds[i].fd, 0, 0) != -EBADF)
+        continue;
+      fds[i].revents = POLLNVAL;
+      ++ready;
+    }
+    if (ready > 0)
+      return ready;
+  }
   if (!result) {
     libc_errno = result.error();
     return -1;

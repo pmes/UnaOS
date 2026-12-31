@@ -42,6 +42,24 @@ Against: src/llvm-project of rust 76456a688bc0ed897fa23a677d4ddb5b3fdb575a
  #elif defined(__UEFI__)
  #include "uefi/app.h"
  #endif
+--- a/libc/hdr/CMakeLists.txt
++++ b/libc/hdr/CMakeLists.txt
+@@ -96,6 +96,15 @@
+ )
+ 
+ add_proxy_header_library(
++  netdb_macros
++  HDRS
++    netdb_macros.h
++  FULL_BUILD_DEPENDS
++    libc.include.netdb
++    libc.include.llvm-libc-macros.netdb_macros
++)
++
++add_proxy_header_library(
+   netinet_in_macros
+   HDRS
+     netinet_in_macros.h
 --- a/libc/hdr/errno_macros.h
 +++ b/libc/hdr/errno_macros.h
 @@ -15,6 +15,8 @@
@@ -53,6 +71,24 @@ Against: src/llvm-project of rust 76456a688bc0ed897fa23a677d4ddb5b3fdb575a
  #elif defined(__APPLE__)
  #include <sys/errno.h>
  #else // __APPLE__
+--- a/libc/hdr/types/CMakeLists.txt
++++ b/libc/hdr/types/CMakeLists.txt
+@@ -548,6 +548,15 @@
+ )
+ 
+ add_proxy_header_library(
++  struct_addrinfo
++  HDRS
++    struct_addrinfo.h
++  FULL_BUILD_DEPENDS
++    libc.include.llvm-libc-types.struct_addrinfo
++    libc.include.netdb
++)
++
++add_proxy_header_library(
+   struct_sockaddr
+   HDRS
+     struct_sockaddr.h
 --- a/libc/include/CMakeLists.txt
 +++ b/libc/include/CMakeLists.txt
 @@ -448,6 +448,7 @@
@@ -79,7 +115,25 @@ Against: src/llvm-project of rust 76456a688bc0ed897fa23a677d4ddb5b3fdb575a
    sys_ioctl
    ../libc/include/sys/ioctl.yaml
    sys/ioctl.h
-@@ -1041,6 +1051,18 @@
+@@ -916,6 +926,17 @@
+     .llvm-libc-types.struct_ifreq
+ )
+ 
++add_header_macro(
++  netdb
++  ../libc/include/netdb.yaml
++  netdb.h
++  DEPENDS
++    .llvm_libc_common_h
++    .llvm-libc-macros.netdb_macros
++    .llvm-libc-types.socklen_t
++    .llvm-libc-types.struct_addrinfo
++)
++
+ # TODO: This should be conditional on POSIX networking being included.
+ file(MAKE_DIRECTORY ${LIBC_INCLUDE_DIR}/netinet)
+ 
+@@ -1041,6 +1062,18 @@
  )
  
  add_header_macro(
@@ -98,6 +152,20 @@ Against: src/llvm-project of rust 76456a688bc0ed897fa23a677d4ddb5b3fdb575a
    poll
    ../libc/include/poll.yaml
    poll.h
+--- a/libc/include/arpa/inet.yaml
++++ b/libc/include/arpa/inet.yaml
+@@ -48,3 +48,11 @@
+       - type: const void *__restrict
+       - type: char *__restrict
+       - type: socklen_t
++  - name: inet_pton
++    standards:
++      - posix
++    return_type: int
++    arguments:
++      - type: int
++      - type: const char *__restrict
++      - type: void *__restrict
 --- a/libc/include/errno.h.def
 +++ b/libc/include/errno.h.def
 @@ -21,6 +21,10 @@
@@ -137,6 +205,19 @@ Against: src/llvm-project of rust 76456a688bc0ed897fa23a677d4ddb5b3fdb575a
    sys_ioctl_macros
    HDR
      sys-ioctl-macros.h
+@@ -321,6 +327,12 @@
+ )
+ 
+ add_macro_header(
++  netdb_macros
++  HDR
++    netdb-macros.h
++)
++
++add_macro_header(
+   sys_time_macros
+   HDR
+     sys-time-macros.h
 --- a/libc/include/llvm-libc-macros/error-number-macros.h
 +++ b/libc/include/llvm-libc-macros/error-number-macros.h
 @@ -3,6 +3,8 @@
@@ -269,6 +350,17 @@ Against: src/llvm-project of rust 76456a688bc0ed897fa23a677d4ddb5b3fdb575a
  #endif
  
  #endif // LLVM_LIBC_MACROS_SYS_RESOURCE_MACROS_H
+--- a/libc/include/llvm-libc-macros/sys-socket-macros.h
++++ b/libc/include/llvm-libc-macros/sys-socket-macros.h
+@@ -11,6 +11,8 @@
+ 
+ #ifdef __linux__
+ #include "linux/sys-socket-macros.h"
++#elif defined(__unaos__)
++#include "unaos/sys-socket-macros.h"
+ #endif
+ 
+ #endif // LLVM_LIBC_MACROS_SYS_SOCKET_MACROS_H
 --- a/libc/include/llvm-libc-macros/sys-stat-macros.h
 +++ b/libc/include/llvm-libc-macros/sys-stat-macros.h
 @@ -11,6 +11,8 @@
@@ -342,6 +434,21 @@ Against: src/llvm-project of rust 76456a688bc0ed897fa23a677d4ddb5b3fdb575a
  add_header(struct_winsize HDR struct_winsize.h)
  add_header(__getoptargv_t HDR __getoptargv_t.h)
  add_header(wchar_t HDR wchar_t.h)
+@@ -224,6 +226,14 @@
+     .struct_in6_addr
+     libc.include.llvm-libc-macros.stdint_macros
+ )
++add_header(
++  struct_addrinfo
++  HDR
++    struct_addrinfo.h
++  DEPENDS
++    .socklen_t
++    .struct_sockaddr
++)
+ add_header(struct_sockaddr_storage HDR struct_sockaddr_storage.h DEPENDS .sa_family_t)
+ add_header(struct_sockaddr_un HDR struct_sockaddr_un.h DEPENDS .sa_family_t)
+ add_header(struct_ifreq HDR struct_ifreq.h DEPENDS libc.include.llvm-libc-macros.net_if_macros .struct_sockaddr)
 --- a/libc/include/llvm-libc-types/__mutex_type.h
 +++ b/libc/include/llvm-libc-types/__mutex_type.h
 @@ -14,7 +14,7 @@
@@ -375,6 +482,20 @@ Against: src/llvm-project of rust 76456a688bc0ed897fa23a677d4ddb5b3fdb575a
  typedef __futex_word pthread_once_t;
  #else
  #error "Once flag type not defined for the target platform."
+--- a/libc/include/llvm-libc-types/socklen_t.h
++++ b/libc/include/llvm-libc-types/socklen_t.h
+@@ -13,6 +13,11 @@
+ // width of at least 32 bits. The long type is defined as being at least 32
+ // bits, so an unsigned long should be fine.
+ 
++#ifdef __unaos__
++// Programs keep it in an int, and give its address.
++typedef unsigned int socklen_t;
++#else
+ typedef unsigned long socklen_t;
++#endif
+ 
+ #endif // LLVM_LIBC_TYPES_SOCKLEN_T_H
 --- a/libc/include/llvm-libc-types/struct_dirent.h
 +++ b/libc/include/llvm-libc-types/struct_dirent.h
 @@ -14,7 +14,7 @@
@@ -419,6 +540,21 @@ Against: src/llvm-project of rust 76456a688bc0ed897fa23a677d4ddb5b3fdb575a
  #define __UTS_NAME_LENGTH 65
  #elif defined(__APPLE__)
  #define __UTS_NAME_LENGTH 256
+--- a/libc/include/netinet/tcp.yaml
++++ b/libc/include/netinet/tcp.yaml
+@@ -4,6 +4,12 @@
+ macros:
+   - macro_name: TCP_NODELAY
+     macro_value: 1
++  - macro_name: TCP_KEEPIDLE
++    macro_value: 4
++  - macro_name: TCP_KEEPINTVL
++    macro_value: 5
++  - macro_name: TCP_KEEPCNT
++    macro_value: 6
+ types: []
+ enums: []
+ objects: []
 --- a/libc/include/stdio.yaml
 +++ b/libc/include/stdio.yaml
 @@ -20,6 +20,8 @@
@@ -446,6 +582,17 @@ Against: src/llvm-project of rust 76456a688bc0ed897fa23a677d4ddb5b3fdb575a
    - name: scanf
      standards:
        - stdc
+--- a/libc/include/sys/ioctl.yaml
++++ b/libc/include/sys/ioctl.yaml
+@@ -2,6 +2,8 @@
+ standards:
+   - linux
+ macros:
++  - macro_name: FIONBIO
++    macro_header: sys-ioctl-macros.h
+   - macro_name: FIONREAD
+     macro_header: sys-ioctl-macros.h
+   - macro_name: TIOCGWINSZ
 --- a/libc/include/sys/stat.yaml
 +++ b/libc/include/sys/stat.yaml
 @@ -42,6 +42,18 @@
@@ -557,7 +704,15 @@ Against: src/llvm-project of rust 76456a688bc0ed897fa23a677d4ddb5b3fdb575a
        - posix
 --- a/libc/src/CMakeLists.txt
 +++ b/libc/src/CMakeLists.txt
-@@ -25,12 +25,13 @@
+@@ -11,6 +11,7 @@
+ add_subdirectory(link)
+ add_subdirectory(math)
+ add_subdirectory(net)
++add_subdirectory(netdb)
+ add_subdirectory(netinet)
+ add_subdirectory(stdbit)
+ add_subdirectory(stdfix)
+@@ -25,12 +26,13 @@
  add_subdirectory(wchar)
  add_subdirectory(wctype)
  
@@ -696,6 +851,118 @@ Against: src/llvm-project of rust 76456a688bc0ed897fa23a677d4ddb5b3fdb575a
 +#endif
 +
  #endif // LLVM_LIBC_SRC___SUPPORT_MACROS_PROPERTIES_OS_H
+--- a/libc/src/__support/net/address.cpp
++++ b/libc/src/__support/net/address.cpp
+@@ -223,5 +223,93 @@
+   return true;
+ }
+ 
++cpp::optional<struct in_addr> str_to_ipv4(const char *src) {
++  uint8_t bytes[4];
++  for (unsigned i = 0; i < 4; ++i) {
++    int value = 0;
++    unsigned digits = 0;
++    for (; internal::isdigit(*src); ++src, ++digits) {
++      // A number with a zero before it could be meant as octal.
++      if (digits > 0 && value == 0)
++        return cpp::nullopt;
++      value = value * 10 + internal::b36_char_to_int(*src);
++      if (value > 255)
++        return cpp::nullopt;
++    }
++    if (digits == 0 || *src != (i < 3 ? '.' : '\0'))
++      return cpp::nullopt;
++    ++src;
++    bytes[i] = static_cast<uint8_t>(value);
++  }
++  struct in_addr result;
++  inline_memcpy(&result, bytes, sizeof(result));
++  return result;
++}
++
++cpp::optional<struct in6_addr> str_to_ipv6(const char *src) {
++  constexpr unsigned WORDS = 8;
++  uint16_t words[WORDS] = {};
++  unsigned count = 0;
++  // The number of words before "::".
++  constexpr unsigned NO_GAP = WORDS + 1;
++  unsigned gap = NO_GAP;
++
++  if (src[0] == ':') {
++    if (src[1] != ':')
++      return cpp::nullopt;
++    gap = 0;
++    src += 2;
++  }
++  while (*src != '\0') {
++    if (count == WORDS)
++      return cpp::nullopt;
++    const char *const word = src;
++    int value = 0;
++    for (; internal::isalnum(*src) && internal::b36_char_to_int(*src) < 16;
++         ++src) {
++      if (src - word == 4)
++        return cpp::nullopt;
++      value = value * 16 + internal::b36_char_to_int(*src);
++    }
++    if (*src == '.') {
++      // The last two words may be an IPv4 address.
++      auto ipv4 = str_to_ipv4(word);
++      if (!ipv4 || count > WORDS - 2)
++        return cpp::nullopt;
++      const uint32_t both = Endian::from_big_endian(ipv4->s_addr);
++      words[count++] = static_cast<uint16_t>(both >> 16);
++      words[count++] = static_cast<uint16_t>(both);
++      break;
++    }
++    if (src == word)
++      return cpp::nullopt;
++    words[count++] = static_cast<uint16_t>(value);
++    if (*src == '\0')
++      break;
++    if (*src != ':')
++      return cpp::nullopt;
++    ++src;
++    if (*src == ':') {
++      if (gap != NO_GAP)
++        return cpp::nullopt;
++      gap = count;
++      ++src;
++    } else if (*src == '\0') {
++      return cpp::nullopt;
++    }
++  }
++  // The gap stands for at least one word.
++  if (gap == NO_GAP ? count != WORDS : count == WORDS)
++    return cpp::nullopt;
++
++  struct in6_addr result = {};
++  const unsigned before = gap == NO_GAP ? count : gap;
++  for (unsigned i = 0; i < before; ++i)
++    result.s6_addr16[i] = Endian::to_big_endian(words[i]);
++  for (unsigned i = before; i < count; ++i)
++    result.s6_addr16[i + WORDS - count] = Endian::to_big_endian(words[i]);
++  return result;
++}
++
+ } // namespace net
+ } // namespace LIBC_NAMESPACE_DECL
+--- a/libc/src/__support/net/address.h
++++ b/libc/src/__support/net/address.h
+@@ -36,6 +36,13 @@
+ /// false and does not modify the buffer.
+ [[nodiscard]] bool ipv6_to_str(const struct in6_addr &src, cpp::span<char> dst);
+ 
++/// Reads four decimal numbers from 0 to 255 with dots between them and nothing
++/// else, as inet_pton does.
++cpp::optional<struct in_addr> str_to_ipv4(const char *src);
++
++/// Reads an address in one of the three forms of RFC 4291, section 2.2.
++cpp::optional<struct in6_addr> str_to_ipv6(const char *src);
++
+ } // namespace net
+ } // namespace LIBC_NAMESPACE_DECL
+ 
 --- a/libc/src/__support/threads/CMakeLists.txt
 +++ b/libc/src/__support/threads/CMakeLists.txt
 @@ -127,6 +127,7 @@
@@ -875,6 +1142,33 @@ Against: src/llvm-project of rust 76456a688bc0ed897fa23a677d4ddb5b3fdb575a
  // Call the currently registered thread specific atexit callbacks. Useful for
  // implementing the thread_exit function.
  void call_atexit_callbacks(ThreadAttributes *attrib);
+--- a/libc/src/arpa/inet/CMakeLists.txt
++++ b/libc/src/arpa/inet/CMakeLists.txt
+@@ -74,6 +74,24 @@
+ 
+ 
+ add_entrypoint_object(
++  inet_pton
++  SRCS
++    inet_pton.cpp
++  HDRS
++    inet_pton.h
++  DEPENDS
++    libc.include.arpa_inet
++    libc.hdr.errno_macros
++    libc.hdr.sys_socket_macros
++    libc.src.__support.common
++    libc.src.__support.libc_errno
++    libc.src.__support.macros.config
++    libc.src.__support.macros.null_check
++    libc.src.__support.net.address
++    libc.src.string.memory_utils.inline_memcpy
++)
++
++add_entrypoint_object(
+   ntohl
+   SRCS
+     ntohl.cpp
 --- a/libc/src/dlfcn/CMakeLists.txt
 +++ b/libc/src/dlfcn/CMakeLists.txt
 @@ -1,3 +1,7 @@
@@ -1789,6 +2083,28 @@ Against: src/llvm-project of rust 76456a688bc0ed897fa23a677d4ddb5b3fdb575a
  }
  
  } // namespace LIBC_NAMESPACE_DECL
+--- a/libc/test/src/arpa/inet/CMakeLists.txt
++++ b/libc/test/src/arpa/inet/CMakeLists.txt
+@@ -62,6 +62,19 @@
+ 
+ 
+ add_libc_unittest(
++  inet_pton
++  SUITE
++    libc_arpa_inet_unittests
++  SRCS
++    inet_pton_test.cpp
++  DEPENDS
++    libc.src.arpa.inet.inet_pton
++    libc.hdr.errno_macros
++    libc.hdr.sys_socket_macros
++    libc.test.UnitTest.ErrnoCheckingTest
++)
++
++add_libc_unittest(
+   ntohl
+   SUITE
+     libc_arpa_inet_unittests
 --- a/libc/test/src/wchar/swprintf_test.cpp
 +++ b/libc/test/src/wchar/swprintf_test.cpp
 @@ -20,9 +20,49 @@
