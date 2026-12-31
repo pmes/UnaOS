@@ -334,7 +334,7 @@ fn fat_selftest() {
 }
 
 /// The program's legs of `files more`.
-const MORE: [&str; 9] = ["lock", "times", "flags", "at-open", "at-stat", "at-remove", "at-make", "at-rename", "rename-new"];
+const MORE: [&str; 10] = ["volume", "lock", "times", "flags", "at-open", "at-stat", "at-remove", "at-make", "at-rename", "rename-new"];
 
 /// `tests filelock`: `files more` in the person's home and, where there is one, on the removable FAT disk; and what a kill leaves of a
 /// lock: a holder's goes to who waits, a waiter leaves no place in the line.

@@ -20,6 +20,14 @@ pub struct HeldFolders<'a> {
     pub wall: bool,
 }
 
+/// What a volume says of its room, in bytes.
+pub struct Room {
+    pub total: u64,
+    pub free: u64,
+    pub block: u32,
+    pub read_only: bool,
+}
+
 /// The machine store or one of the kernel's records at the volume's root.
 fn store_or_record(vol: &str) -> bool {
     crate::fs::rootacl::machine_store_path(vol) || pathauth_core::kernel_record(vol)
@@ -29,6 +37,11 @@ impl MountTable {
     fn volume_of<'a>(&'a self, p: &'a Pin) -> Result<&'a dyn VfsBackend, VfsError> {
         let (b, _) = self.resolve(&p.path)?;
         if b.volume_id().unwrap_or(0) == p.mk.vol { Ok(b) } else { Err(VfsError::NoSuchPath) } // another disk is there now
+    }
+
+    /// The room on the volume of the open object `p`.
+    pub fn room_of(&self, p: &Pin) -> Result<Room, VfsError> {
+        self.volume_of(p)?.room()
     }
 
     /// `f` with the volume of the folder `from` as seen from there, for `who`. `change`: `f` changes something.

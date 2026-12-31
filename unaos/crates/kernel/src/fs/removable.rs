@@ -830,6 +830,7 @@ impl crate::fs::vfs::VfsBackend for RemFat {
     fn fat_pin_write(&self, rel: &str, w: crate::fs::vfs::FatPinWrite<'_>) -> Result<crate::fs::vfs::FatPut, crate::fs::vfs::VfsError> { self.mutate(|| self.inner.fat_pin_write(rel, w)) }
     fn mount_root(&self) -> &str { self.inner.mount_root() }
     fn in_folder(&self, h: &crate::fs::vfs::folderat::HeldFolders<'_>, change: bool, f: &mut dyn FnMut(&dyn crate::fs::vfs::VfsBackend) -> Result<(), crate::fs::vfs::VfsError>) -> Result<(), crate::fs::vfs::VfsError> { if change { self.mutate(|| self.inner.in_folder(h, change, f)) } else { self.inner.in_folder(h, change, f) } } // NATIVEFILE
+    fn room(&self) -> Result<crate::fs::vfs::folderat::Room, crate::fs::vfs::VfsError> { self.inner.room() }
     fn fat_folder(&self, pin: &crate::fs::openobj::Pin, wall: bool) -> Option<Result<crate::fs::vfs::FatBackend, crate::fs::vfs::VfsError>> { self.inner.fat_folder(pin, wall) }
     fn rename_new(&self, from: &str, to: &str, p: &str) -> Result<(), crate::fs::vfs::VfsError> { self.mutate(|| self.inner.rename_new(from, to, p)) }
     fn on_volume(&self, rel: &str) -> String { self.inner.on_volume(rel) }

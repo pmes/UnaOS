@@ -191,6 +191,11 @@ pub trait VfsBackend: Send + Sync {
         None
     }
 
+    /// NATIVEFILE: how much room there is. `Unsupported`: this volume cannot say.
+    fn room(&self) -> Result<folderat::Room, VfsError> {
+        Err(VfsError::Unsupported)
+    }
+
     /// NATIVEFILE: [`rename`](Self::rename) that refuses with `exists` whatever has the new name, the object itself too.
     fn rename_new(&self, _from_rel: &str, _to_rel: &str, _principal: &str) -> Result<(), VfsError> {
         Err(VfsError::Unsupported)
@@ -1870,6 +1875,12 @@ impl VfsBackend for FatBackend {
         Some(self.folder_of(pin, wall))
     }
 
+    fn room(&self) -> Result<folderat::Room, VfsError> {
+        let fs = crate::fs::fat::mount_source(self.source).map_err(fat_err)?;
+        let (all, free, block) = fs.clusters_free().map_err(fat_err)?;
+        Ok(folderat::Room { total: all as u64 * block as u64, free: free as u64 * block as u64, block, read_only: fs.write_veto().is_some() })
+    }
+
     fn rename_new(&self, from_rel: &str, to_rel: &str, principal: &str) -> Result<(), VfsError> {
         self.dest().authorize_write(to_rel, principal, pathauth_core::Want::Enter)?;
         self.authorize_write(from_rel, principal, pathauth_core::Want::Modify)?;
@@ -2546,6 +2557,14 @@ impl VfsBackend for NativeBackend {
 
     fn in_folder(&self, h: &HeldFolders<'_>, _change: bool, f: &mut dyn FnMut(&dyn VfsBackend) -> Result<(), VfsError>) -> Result<(), VfsError> {
         f(&NativeBackend { volume: self.volume.clone(), at: Some(folderat::HeldNative::of(h)?) })
+    }
+
+    fn room(&self) -> Result<folderat::Room, VfsError> {
+        crate::fs::unafs::with_unafs_read(|fs| {
+            let block = ::unafs::BLOCK_SIZE;
+            folderat::Room { total: fs.superblock().block_count * block, free: fs.free_blocks() * block, block: block as u32, read_only: fs.read_only() }
+        })
+        .map_err(unafs_err)
     }
 
     /// UNLINKRING-SAVE (SR10262, review N4): the crate's `rename_over`. The name keeps the replaced file's access: when that file

@@ -20,7 +20,7 @@ use una_abi::*;
 use crate::fs::attrsys::errno_of;
 use crate::fs::diskflush::{self, Failed, Reached, Which};
 use crate::fs::openobj::{self, ObjKey, ObjRef, Pin};
-use crate::fs::pathauth::{self, hide_absent, Intent};
+use crate::fs::pathauth::{self, Intent};
 use crate::fs::vfs::{DirEnt, Keep, MountTable, NodeKind, VfsError};
 use crate::fs::{diskwait, filelock, ns_bump};
 use crate::handle::{self, Caller, Object, Turn, Using};
@@ -97,9 +97,13 @@ pub fn errno(e: &VfsError) -> i64 {
     }
 }
 
-/// What a refusal tells `who`: a name that is not there only where the caller may look.
+/// What a refusal tells `who`: a name that is not there only where the caller may look; and -ENOTDIR for one below a file, which a
+/// UnaFS lookup calls absent.
 fn told(mt: &MountTable, path: &str, who: &str, e: VfsError) -> i64 {
-    hide_absent(mt, path, who, errno(&e))
+    match pathauth::absent(mt, path, who, errno(&e)) {
+        (ENOENT, true) => ENOTDIR,
+        (e, _) => e,
+    }
 }
 
 /// [`told`] of `name` in the folder `dir`: the nearest thing that is there answers, may the caller read it.
@@ -111,6 +115,7 @@ fn told_at(dir: &Pin, name: &str, who: &str, e: VfsError) -> i64 {
     let mut at = name;
     loop {
         match diskwait::run(|| openobj::open_at(dir, at, true, false, who)) {
+            Ok(pin) if e == ENOENT && at.len() < name.len() && matches!(diskwait::run(|| openobj::stat_obj(&pin)), Ok((false, ..))) => return ENOTDIR,
             Ok(_) => return e,
             Err(VfsError::NoSuchPath | VfsError::NotADirectory) if !at.is_empty() => at = at.rfind('/').map_or("", |i| &at[..i]),
             Err(VfsError::NoSuchPath) => return ENOENT, // the folder is gone; the caller had it open
@@ -452,10 +457,30 @@ impl OpenFile {
         Err(EAGAIN) // somebody renames it all the time
     }
 
+    /// Of the volume it is on.
+    pub fn volume_stat(&self) -> Result<VolumeStat, i64> {
+        let r = diskwait::run(|| crate::fs::bootdisk::live_table().room_of(&self.pin)).map_err(|e| errno(&e))?;
+        Ok(VolumeStat {
+            total: r.total,
+            free: r.free,
+            available: if r.read_only { 0 } else { r.free },
+            volume: volume_no(&self.pin),
+            block: r.block,
+            name_max: 255,
+            flags: if r.read_only { VOLUME_READ_ONLY } else { 0 },
+            ..VolumeStat::default()
+        })
+    }
+
     /// `who` asks: a handle can have come from a program of another principal.
     pub fn stat(&self, who: &str) -> Result<FileStat, i64> {
         stat_pin(&self.pin, who).map_err(|e| errno(&e))
     }
+}
+
+/// [`FileStat::volume`].
+fn volume_no(pin: &Pin) -> u64 {
+    pin.mk.vol ^ (pin.mk.inst as u64).rotate_left(32)
 }
 
 fn stat_pin(pin: &Pin, who: &str) -> Result<FileStat, VfsError> {
@@ -483,7 +508,7 @@ fn stat_pin(pin: &Pin, who: &str) -> Result<FileStat, VfsError> {
         flags,
         size: if dir { 0 } else { size },
         id: if let ObjKey::Native(id) = pin.key { id } else { openobj::ino(pin) }, // the native one as `SYS_STAT` has it
-        volume: pin.mk.vol ^ (pin.mk.inst as u64).rotate_left(32),
+        volume: volume_no(pin),
         modified: modified.unwrap_or(0),
         created,
         accessed,

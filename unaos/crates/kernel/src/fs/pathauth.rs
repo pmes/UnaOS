@@ -248,8 +248,13 @@ fn parent_of(path: &str) -> &str {
 /// PATHAUTH2 (SR10257): a `-ENOENT` (PATHAUTH3: or `-ENOTDIR`) is said only to a caller who may READ (list) the nearest existing ancestor; anyone
 /// else learns `-EACCES`, so another home's files are not an existence oracle. Every other errno passes through.
 pub fn hide_absent(mt: &crate::fs::vfs::MountTable, path: &str, who: &str, e: i64) -> i64 {
+    absent(mt, path, who, e).0
+}
+
+/// [`hide_absent`], and whether the path goes through a file (`false` where the answer is a refusal).
+pub fn absent(mt: &crate::fs::vfs::MountTable, path: &str, who: &str, e: i64) -> (i64, bool) {
     if (e != una_abi::ENOENT && e != una_abi::ENOTDIR) || who == crate::fs::vfs::KERNEL_PRINCIPAL { // PATHAUTH3: a file mid-path is the same oracle
-        return e;
+        return (e, false);
     }
     let mut busy = false; // a busy ancestor is not an absent one: a farther, readable one must not answer for it
     let at = pathauth_core::nearest_existing(path, |p| match crate::fs::diskwait::run(|| mt.stat(p)) {
@@ -260,12 +265,12 @@ pub fn hide_absent(mt: &crate::fs::vfs::MountTable, path: &str, who: &str, e: i6
         }
     });
     if busy {
-        return una_abi::EAGAIN;
+        return (una_abi::EAGAIN, false);
     }
-    match crate::fs::diskwait::run(|| mt.open_read(at, who).map(|_| ())) {
-        Ok(()) => e,
-        Err(b) if crate::fs::vfs::is_busy(&b) => una_abi::EAGAIN, // a busy disk is not a refusal
-        Err(_) => una_abi::EACCES,
+    match crate::fs::diskwait::run(|| mt.open_read(at, who)) {
+        Ok(st) => (e, st.kind == crate::fs::vfs::NodeKind::File && at.trim_end_matches('/') != path.trim_end_matches('/')),
+        Err(b) if crate::fs::vfs::is_busy(&b) => (una_abi::EAGAIN, false), // a busy disk is not a refusal
+        Err(_) => (una_abi::EACCES, false),
     }
 }
 

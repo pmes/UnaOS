@@ -691,6 +691,17 @@ fn fulfil(nr: u64, [a0, a1, a2, a3]: [u64; 4], c: &Caller) -> Result<i64, i64> {
             let (to, to_name) = at_arg(c, r.to_folder, r.to_ptr, r.to_len, false)?;
             nativefile::rename_at(&from, &name, &to, &to_name, &who(), r.flags & RENAME_NEW != 0).map(|()| 0)
         }
+        SYS_VOLUME_STAT => {
+            if a2 != VOLUME_STAT_LEN as u64 {
+                return Err(EINVAL);
+            }
+            let u = using(Vec::new())?;
+            let _disk = disk();
+            let v = u.object().as_file().ok_or(ENOTSUP)?.volume_stat()?;
+            // SAFETY: `VolumeStat` is plain numbers without a gap, of this size.
+            let b = unsafe { core::slice::from_raw_parts((&v as *const VolumeStat).cast::<u8>(), VOLUME_STAT_LEN) };
+            c.give_out(a1, b).map(|()| 0)
+        }
         SYS_FILE_RENAME_NEW => {
             let _disk = disk();
             nativefile::rename_new(&path(a0, a1)?, &path(a2, a3)?, &who()).map(|()| 0)

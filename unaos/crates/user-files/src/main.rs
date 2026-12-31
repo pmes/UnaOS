@@ -285,6 +285,7 @@ fn leg_stat(l: &mut Leg) {
     l.is(b"kind", s.kind as i64, FILE_KIND_FILE as i64).is(b"size", s.size as i64, 7);
     l.yes(b"id", s.flags & STAT_HAS_ID != 0 && s.id != 0).yes(b"time", s.flags & STAT_HAS_MTIME == 0 || s.modified > 0);
     l.is(b"folder", path_stat(b".").1.kind as i64, FILE_KIND_FOLDER as i64).is(b"absent", path_stat(b"none").0, ENOENT);
+    l.is(b"through-a-file", path_stat(b"st/x").0, ENOTDIR).is(b"open-through", open(b"st/x", FILE_O_WRITE | FILE_O_CREATE), ENOTDIR);
     // What this program made is its own; `/system` is somebody else's.
     let own = STAT_HAS_OWNER | STAT_OWNED;
     let (r, sys_) = path_stat(b"/system");
@@ -732,7 +733,33 @@ fn leg_rename_new(l: &mut Leg) {
     l.is(b"clean", path1(SYS_PATH_REMOVE, b"a2") | path1(SYS_PATH_REMOVE, b"a3"), 0);
 }
 
-const MORE: [(&[u8], fn(&mut Leg)); 9] = [
+fn leg_volume(l: &mut Leg) {
+    let room = |h: i64, size: usize| {
+        let mut v = VolumeStat::default();
+        let r = sys(SYS_VOLUME_STAT, h as u64, &mut v as *mut VolumeStat as u64, size as u64, 0);
+        // SAFETY: as `stat`.
+        (r, unsafe { core::ptr::read_volatile(&v) })
+    };
+    let d = open(b".", FILE_O_READ);
+    let (r, a) = room(d, VOLUME_STAT_LEN);
+    l.is(b"folder", r, 0).is(b"size", room(d, 56).0, EINVAL).is(b"console", room(0, VOLUME_STAT_LEN).0, ENOTSUP).is(b"none", room(900, VOLUME_STAT_LEN).0, EBADF);
+    l.yes(b"sane", a.block >= 512 && a.free > 0 && a.free < a.total && a.available <= a.free && a.free % a.block as u64 == 0 && a.name_max == 255);
+    l.is(b"flags", a.flags as i64, 0).is(b"volume", (a.volume == stat(d).1.volume) as i64, 1);
+    // A file of 40 KiB takes at least its own size from what is free, and asked of the file the answer is the same volume's.
+    l.yes(b"make", make(b"v", b"v"));
+    let h = open(b"v", RW);
+    for i in 0..10 {
+        l.is(b"grow", write(h, &[i as u8 + 1; 4096], i * 4096), 4096);
+    }
+    let (r, b) = room(h, VOLUME_STAT_LEN);
+    l.is(b"file", r, 0).yes(b"less", b.volume == a.volume && b.total == a.total && b.free + 40960 <= a.free);
+    close(h);
+    close(d);
+    l.is(b"clean", path1(SYS_PATH_REMOVE, b"v"), 0);
+}
+
+const MORE: [(&[u8], fn(&mut Leg)); 10] = [
+    (b"volume", leg_volume),
     (b"lock", leg_lock),
     (b"times", leg_times),
     (b"flags", leg_flags),

@@ -3975,7 +3975,7 @@ pub struct VolumeStat {
     pub files_free: u64,
     /// The unit that room is given out in.
     pub block: u32,
-    /// The longest name, in bytes.
+    /// A name of up to this many bytes fits.
     pub name_max: u32,
     pub flags: u32,
     pub reserved: u32,

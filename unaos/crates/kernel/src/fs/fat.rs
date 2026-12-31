@@ -4251,6 +4251,29 @@ impl FatFs {
         self.mark_dir_deleted_if(dir_lba, dir_off, None, first_cluster)?; self.free_chain(first_cluster)
     }
 
+    /// NATIVEFILE: the clusters of this volume, how many of them are free, and the bytes of one. The whole FAT is read, without the
+    /// volume's lock: what others take or free meanwhile may be counted either way.
+    pub fn clusters_free(&self) -> Result<(u32, u32, u32), FatError> {
+        const RUN: usize = 64;
+        let entry = if self.kind == FatKind::Fat32 { 4 } else { 2 };
+        let (last, per) = (self.count_of_clusters as u64 + 2, (SECTOR_SIZE / entry) as u64);
+        let mut buf = alloc::vec::Vec::new();
+        buf.try_reserve_exact(RUN * SECTOR_SIZE).map_err(|_| FatError::NoSpace)?;
+        buf.resize(RUN * SECTOR_SIZE, 0u8);
+        let (sectors, mut at, mut free) = (last.div_ceil(per).min(self.fat_sz as u64), 0u64, 0u32);
+        while at < sectors {
+            let n = (sectors - at).min(RUN as u64) as usize;
+            self.rd_sectors(self.fat_start + at, &mut buf[..n * SECTOR_SIZE])?;
+            for (i, e) in buf[..n * SECTOR_SIZE].chunks_exact(entry).enumerate() {
+                let c = at * per + i as u64;
+                let v = if entry == 4 { u32le(e, 0) & 0x0FFF_FFFF } else { u16le(e, 0) as u32 };
+                free += (c >= 2 && c < last && v == 0) as u32;
+            }
+            at += n as u64;
+        }
+        Ok((self.count_of_clusters, free, self.sec_per_clus * SECTOR_SIZE as u32))
+    }
+
     /// U10: the number of the first FREE data cluster (a bounded read-only first-fit scan), or `NoSpace` if the
     /// volume is full. Does NOT allocate — the peek twin of `alloc_cluster`'s search, for the launcher's
     /// re-allocatability proof (the cluster a just-deleted file used is free again == the first-free is unchanged).
