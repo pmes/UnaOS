@@ -310,3 +310,31 @@ slower while you type. No core is reserved.
 
 Nothing of this is built. Details:
 `exec-benchlog:docs/dev/evidence/bench-seat/reviews/REVIEW-design-linuxsmp-e00551d01.md`.
+
+## 9. Words when a setting or a permission could not be saved (bench)
+
+**What changes:** a setting you change takes effect at once and is saved in
+the background. If the disk refuses for 30 seconds you are told once. A
+permission you take back takes effect at once and never comes back because a
+save failed. Written, not yet booted (exec-selfhost, SR11074).
+
+**The builder's drafts, yours to change:**
+1. On the panel before Shut Down or Restart, when a taken-back permission is
+   still not on the disk: "A permission you took back was not saved." /
+   "The disk did not take it." / "<what> for <program> may be allowed again
+   after the next start."
+2. Notice at the next login after a Log Out, title "Permission not saved":
+   "<what> for <program>: taken back, but the disk did not take it."
+3. Card after 30 seconds, title "Setting not saved": "<name>, <name>: the
+   disk refused it." The name is the internal one today, for example
+   `dock.pins`. **Recommended:** the plain name the Settings window shows.
+4. Card for a folder window, title "Folder view not saved": "The disk
+   refused it. The folder may open as before."
+
+## 10. One more ending for the editor's end line (bench)
+
+**When:** a clip that begins in the middle of a gradual picture refresh. Its
+first pictures cannot be shown, and they are counted apart from lost ones.
+
+**The builder's draft, shown nowhere yet:** "; 3 frames at the start show a
+later picture: the clip begins mid-refresh".
