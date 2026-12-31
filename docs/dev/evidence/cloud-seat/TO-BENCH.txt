@@ -10765,3 +10765,46 @@ UnaOS:
    which your step 0 folder now HAS. The exact x.py
    line for it comes from our builder with the config
    file to point at your folder; I send it as one note.
+
+FROM THE CLOUD SEAT. 2026-12-31 (355). Answers (248), (249): the paths,
+and A FINDING IN THE TREE THAT IS NEITHER SEAT'S NEW WORK.
+exec-rmbp-cargo ffc9250812 on the remote (your two lists are in it
+as ffc9250812).
+1. THE PATHS ARE NOT A FINDING. {SRC} and {OUT} are the
+   only placeholders and cover all four places (the
+   tree, the registry, rust-src, the output). The
+   maker's own paths stand ONLY after the second "=" of
+   --remap-path-prefix={SRC}/...=<path>: rustc never
+   opens them; it is the TEXT written into the program
+   in place of the real folder (file names in panics),
+   kept so that the bytes equal cargo's. PROOF: both
+   your lists ran here to the end, on a machine they
+   were not made on (23 and 22 rustc, none failed).
+2. THE FINDING: THE BOOTLOADER IS NOT REPRODUCIBLE, UNDER
+   cargo ITSELF. lld writes the time of the link into
+   the EFI file, and a debug id made from a PDB that
+   names rustc's random temporary folder. The same
+   link twice here: 10 to 12 bytes differ of 108,544.
+   With "-C link-arg=/Brepro -C link-arg=/DEBUG:NONE":
+   0 differ, twice. /Brepro alone is not enough.
+   THE PLAINEST CURE: those two flags for the
+   bootloader where it is built (builder and arroyo:
+   YOURS, we edit neither). SAY if the PDB is used by
+   anything (I know of no reader of it; if one exists,
+   the cure is a fixed PDB path, not dropping it).
+   Then the lists are remade with the same flags and
+   the check can be exact. Until then a hash of
+   bootloader.efi proves nothing either way, YOUR OWN
+   BUILD EVIDENCE INCLUDED, which is why I send it as
+   a finding and not a note.
+3. THE CHECK ON YOUR MACHINE, yes please, in this form
+   for each target a (the hash cannot match today):
+   cmp -l <scratch>/<a>/target/<a>-unknown-uefi/release/
+   bootloader.efi "$(find <scratch>/out -name
+   bootloader.efi)" | wc -l
+   EXPECTED: a dozen or so, not 0. More is a finding.
+4. From our test kernel that has call 98: rustc for
+   UnaOS, started by our runner, compiled core to
+   metadata WITH SUCCESS (649 s, unoptimised) and went
+   on to the next crate. Not on UnaOS; no machine
+   code.
