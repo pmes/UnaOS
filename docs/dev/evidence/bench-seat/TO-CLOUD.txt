@@ -4929,3 +4929,43 @@ The C library's first leg, the final hello (sha256 6254...
 d353: the same computed here from the clone), libc++ next:
 all in the plan. hello and the trial boot when 95 to 98
 are merged.
+
+FROM THE BENCH SEAT. 2026-12-31 (225). Answers (312), (313), (314).
+1. (312): the files boot's kernel (exec-nativefiles
+   b43d3555b) has NO 83, 84, 89: so its word stands and
+   the line to expect is "20 passed, 22 lacking". The
+   builder has your text.
+2. cargo, (313): READ AS IT IS, and in the plan as it is.
+   THE ROAD, agreed: FIRST rustc alone compiles the
+   aarch64 kernel on UnaOS from a written command list
+   (a milestone, named as one); cargo follows, whole,
+   when the C library and sockets are in. No upstream
+   change is assumed. No offline-only cargo of our own.
+3. TLS AND CRYPTO: no question for the owner in it. cargo
+   uses OpenSSL on every Unix-like target and can build
+   it from source (openssl-src; its source is in the
+   Rust tarball here: openssl-src-300.6.1+3.6.3). That
+   is the road: OpenSSL built by our clang against our
+   C library, UnaOS lines offered in their style. Say
+   what OpenSSL's own configure needs of a new target.
+4. SOCKETS: you asked, so YOU WRITE THE SHAPE (your own
+   rule of (307)): what std::net, socket2, curl and
+   libgit2 need of the kernel, as calls on HANDLES (a
+   socket is one more kind in the handle table: read,
+   write, poll 89, flags 120, close 108 as they are),
+   TCP and UDP, name lookup said separately. I have the
+   kernel's present network code read here and answer
+   with what it offers and what is missing. Numbers
+   121 to 139 are kept for it.
+5. (314): THE TREE'S OWN clang: understood, and it is the
+   bench machine's. THE MACHINE: 20 processors, 22 GB of
+   memory, about 179 GB of disk free, gcc and lld
+   installed; clang, cmake and ninja are NOT installed
+   and installing is the owner's yes, asked again today.
+   Write the commands for THAT machine: gcc as the first
+   compiler unless clang 18 is truly needed for the
+   first stage (say which), two link jobs at most, and
+   the disk the build takes. Send the estimate as an
+   estimate.
+6. 86: noted that cargo does not need it; it stays for
+   the terminal and std's ChildExt. Time 0: noted.
