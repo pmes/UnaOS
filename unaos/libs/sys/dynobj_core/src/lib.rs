@@ -28,7 +28,10 @@ mod program;
 use core::fmt;
 
 pub use dynamic::{Dynamic, Name, Outside, Relocated, Symbol, elf_hash, gnu_hash};
-pub use file::{FileHeader, Headers, Load, MAX_SEGMENTS, Plan, Segment, Tls};
+pub use file::{
+    FileHeader, Headers, Load, MAX_SEGMENTS, PF_R, PF_W, PF_X, PT_DYNAMIC, PT_GNU_RELRO, PT_INTERP,
+    PT_LOAD, PT_TLS, Plan, Segment, Tls,
+};
 pub use program::{File, relocate_program};
 
 /// The memory an object is loaded in, at the addresses that are written in its file.
