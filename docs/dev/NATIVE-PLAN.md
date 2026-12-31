@@ -65,7 +65,7 @@ DUP is final: 109 (handle, onto).
 | wanted call shapes 83-110 (next.rs) | ON REMOTE 7eefcd3757 |
 | threads, thread-locals, futex, allocator on anonymous memory, files on handles, processes, pipes, the three streams, environment | ON REMOTE exec-rmbp-native 0b87ce349c (compiles; NOT RUN) |
 | the test program for those: ONE build for every kernel stage, 42 checks, exact expected counts per set of calls present (all: 41 passed, 1 lacking) | ON REMOTE exec-rmbp-native a0748f0bf8; seen on the stand-in kernel only |
-| switch the target to static PIE | PLANNED, waits for the loader |
+| switch the target to static PIE | WRITTEN, ON REMOTE exec-rmbp-native 0da21c11f1 (not switched on; on the stand-in kernel both test programs run at a picked address, 41 / 1; only RELATIVE relocations); waits for our loader |
 
 ## 4. The compiler itself (cloud seat)
 
