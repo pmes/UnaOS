@@ -159,12 +159,14 @@ const CLASSES: &[(&str, Class)] = &[
     ("read_inode", Read),
     ("read_data", Read),
     ("ls", Read),
+    ("ls_visit", Read),
     ("resolve_path", Read),
     ("get_attribute", Read),
     ("snapshot_index", Read),
     ("open_snapshot", Read),
     ("reclaim_queue", Read),
     ("query", Read),
+    ("query_limited", Read),
     ("query_inodes", Read),
     ("catalog_record", Read),
     ("path_of", Read),
@@ -188,7 +190,7 @@ const CLASSES: &[(&str, Class)] = &[
 
 /// Pinned counts per class: a change here is a deliberate classification, never an accident.
 const PINNED: &[(Class, usize)] =
-    &[(Mutate, 42), (Read, 29), (Accessor, 28), (Config, 8), (Lifecycle, 14), (Trait, 2), (TestOnly, 2), (Resolve, 1)];
+    &[(Mutate, 42), (Read, 31), (Accessor, 28), (Config, 8), (Lifecycle, 14), (Trait, 2), (TestOnly, 2), (Resolve, 1)];
 
 /// UNAFSCONTRACT3 (SR10250): names that must not exist on the type — an instance-level doubt or resolve could hand a
 /// caller another commit's fate as its own (D1); `last_commit` was SR10246's.
@@ -1080,12 +1082,21 @@ fn reads(sc: &Scene, id: u64, ver: u64) -> Vec<(&'static str, ReadOp)> {
         ("read_inode", Box::new(move |fs: &mut UnaFS<Dev>| format!("{:?}", fs.read_inode(id)))),
         ("read_data", Box::new(move |fs: &mut UnaFS<Dev>| format!("{:?}", fs.read_data(id, 0, 1 << 20)))),
         ("ls", Box::new(move |fs: &mut UnaFS<Dev>| format!("{:?}", fs.ls(root)))),
+        ("ls_visit", Box::new(move |fs: &mut UnaFS<Dev>| {
+            let mut out = Vec::new();
+            let r = fs.ls_visit(root, |n, k| {
+                out.push((n.to_string(), k));
+                false
+            });
+            format!("{r:?} {out:?}")
+        })),
         ("resolve_path", Box::new(|fs: &mut UnaFS<Dev>| format!("{:?}", fs.resolve_path("/doc.txt")))),
         ("get_attribute", Box::new(move |fs: &mut UnaFS<Dev>| format!("{:?}", fs.get_attribute(id, "owner")))),
         ("snapshot_index", Box::new(|fs: &mut UnaFS<Dev>| format!("{:?}", fs.snapshot_index()))),
         ("open_snapshot", Box::new(|fs: &mut UnaFS<Dev>| format!("{:?}", fs.open_snapshot(1).map(|v| v.generation())))),
         ("reclaim_queue", Box::new(|fs: &mut UnaFS<Dev>| format!("{:?}", fs.reclaim_queue()))),
         ("query", Box::new(|fs: &mut UnaFS<Dev>| format!("{:?}", fs.query("owner == \"alice\"")))),
+        ("query_limited", Box::new(|fs: &mut UnaFS<Dev>| format!("{:?}", fs.query_limited("owner == \"alice\"", 8)))),
         ("query_inodes", Box::new(|fs: &mut UnaFS<Dev>| format!("{:?}", fs.query_inodes("owner == \"alice\"")))),
         ("catalog_record", Box::new(|fs: &mut UnaFS<Dev>| format!("{:?}", fs.catalog_record()))),
         ("path_of", Box::new(move |fs: &mut UnaFS<Dev>| format!("{:?}", fs.path_of(id)))),

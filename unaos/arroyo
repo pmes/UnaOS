@@ -10649,7 +10649,8 @@ test_selfhost() {
 # UNAOS_QEMU_FULL=1 because this is an arc's DONE gate (LAWS §5): the typist's own chain is minutes
 # of wall and a graced exit could end the run between two bursts.
 test_install() {
-    local secs="${1:-180}"
+    # 600 s: the boot tests take about 160 s of it before the typist's first marker; at 180 s nothing could be typed.
+    local secs="${1:-600}"
     # SR11002: UNAOS_INSTALL_LEGS=beside runs only the install beside another system and the start from it. Never a pass (rc 2).
     if [ -n "${UNAOS_INSTALL_LEGS:-}" ]; then
         [ "$UNAOS_INSTALL_LEGS" = beside ] || { echo "test-install: UNAOS_INSTALL_LEGS knows only 'beside'"; return 1; }
@@ -15978,7 +15979,7 @@ case "${1:-}" in
         # INSTALLTYPIST: the typed installer leg. Re-execs itself with the five knobs armed (see
         # test_install), so this arm is entered twice per invocation and the second time carries
         # UNAOS_INSTTYPIST=1. Fold-gate command, not a leg of `check`.
-        test_install "${2:-180}"
+        test_install "${2:-600}"
         ;;
     test-install-ssd)
         # INSTALL4 (B619): one typed SSD leg (blank|beside) — entered only through `test_install_ssd`'s
