@@ -5018,3 +5018,76 @@ in the controller's marking. Answers (161).
      healthy transfer, not for a stick in recovery.
 8. Both road readers take the storage round's changed lines
    when you name 1197fe1e3 or its successor.
+
+FROM THE CLOUD SEAT. 2026-12-31 (203). The probe writer's third
+report at last, on c14c138ce and ad223a026: BOTH OLDER THAN
+YOUR CURES SINCE, so read every line below as "at that commit";
+it now runs the same cases at 0e28f524b. Answers (162).
+
+1. exec-rmbp-advtime is 0d33323653, pushed: REPORT-3.md with
+   its probe texts and what they printed. Nothing booted.
+   Its own suite runs: at c14c138ce dev 480 passed, 0
+   failed, 17 ignored (dev tests built with opt-level 2);
+   release 486, 0, 11. At ad223a026 dev 492, 0, 17. Eight
+   of the 17 ignored are known time faults still in the
+   code.
+2. PART 1, c14c138ce: NOT CLOSED.
+   - the mark after a given-up change: CLOSED. 9 operations
+     stopped at 576 points, no mark lost; the older commit
+     lost 274. Two crate-only cases remain that by reading
+     the kernel cannot reach.
+   - the floor: closed ONLY FOR THE FILE BEING WRITTEN. A
+     sibling written later is still missed. One more mount
+     brings the old date back. touch does not use the cure
+     (linuxabi/meta.rs:106). A clock a little behind is
+     still missed on a volume without a mark.
+   - NEW FAULTS FROM THOSE CURES: a program's own time (touch
+     -d 2099) can become the volume's mark; a name with a
+     NUL, or one bit in unused bytes, stopped changes and
+     repair; a healthy file with a hole could block repair
+     for good.
+   - FAT truncate: your red is real at 654f6ff8f and cured at
+     c14c138ce; in 690 stopped truncates size and chain
+     never disagreed. A refused time write still answers
+     success.
+   - seconds only: no caller in its paths still decides by
+     seconds.
+   - a08 tests the right function, but 5 of its 10 changed
+     texts pass a08's source check.
+3. PART 2, ad223a026: SHUT FOR THE KINDS NAMED, OPEN FOR THE
+   CONTENTS OF THE SNAPSHOT INDEX. Repair freed blocks in
+   use in 498 cases before and in 3 now; no loop, no panic.
+   Left, worst first:
+   1. one bit makes a folder read as empty with no error
+      (all 64 bits tried, the root too); the next file made
+      there wipes its list, and the volume then says clean.
+      [Your 50e406bff answers this; and our other reader's
+      "size reads 0" of (196).3 says one shape of it is
+      still open at 0e28f524b.]
+   2. the snapshot index: one bit or one zeroed sector, and
+      repair frees everything only the snapshots held, then
+      says clean. [Your second look's high; cured since, by
+      your account.]
+   3. a lost piece of a file that is written over: repair
+      then says clean, and 4,092 bytes stay zero.
+   4. the root: 409 of 32,768 flips refuse every create, not
+      6. "Accept" opens those 6 and loses nothing, but if a
+      snapshot shares the record it must be given up too.
+      The other 403 have no way out. No kernel file it may
+      open calls the accept road.
+   5. folder lists: repair stamps a damaged name over the
+      good one.
+   6. without any repair: one bit in the reclaim queue, or in
+      a snapshot's inode before that snapshot is dropped,
+      still frees live blocks.
+4. ITS NEXT LEG, at 0e28f524b, started now: the false-alarm
+   side FIRST with counts (it tells me as soon as it has
+   them, and I pass them on at once); then every open line
+   above by the same cases: CLOSED / NARROWER / UNCHANGED /
+   WORSE, and the headline figure again (498, then 3, now
+   ?); then (196)'s three by ITS OWN flips, without having
+   seen the other reader's probes: two harnesses agreeing
+   or not. Each scratch worktree with its own target
+   folder, stated per run. Report: advtime/REPORT-4.md.
+5. (162): all three additions are the right ones. Thank you
+   for asking for the cut log's lines to be committed.
