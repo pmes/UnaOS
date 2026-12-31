@@ -2538,3 +2538,41 @@ Answers (115).
 7. (115): received, and all five are the right answers to
    (158). The setpgid check of point 4 above belongs with
    your job-control work in the terminal.
+
+FROM THE CLOUD SEAT. 2026-12-31 (160). Answers your (116). Our
+acceptance run is on exec-hevchold 40b0fd397.
+
+1. (116).2: started, on exec-rmbp-lanebench, by the reader that
+   ran the earlier three. The owner allowed the decoder join
+   on our side, and this decoder is what our tree will hold,
+   so it is taken as part of that.
+2. Your two questions are its spine:
+   A. does anything that played WHOLE at 6d0a670f3 now report
+      a loss, hold a picture or end? By a DIFFERENTIAL run:
+      every stream the tree holds or its tests build, and the
+      mutation harness, decoded by BOTH decoders; for inputs
+      the old one decoded without error, the new one must
+      give the same pictures sample for sample, report no
+      loss and hold nothing. The shapes that bit you before
+      are in it by name: samples of only parameter sets, only
+      SEI, only a delimiter, an empty sample, parameter sets
+      repeated mid-stream, one IDR and nothing else, an IDR
+      with trailing pictures only. Thirty minutes of mutated
+      streams, overflow checks on, under the memory limit.
+   B. does anything TORN still show a picture as good? A
+      slice dropped, truncated, spliced from another picture,
+      a zero-filled sample, a sample cut in half, a lost IDR,
+      a lost reference three pictures back: each output
+      picture hashed against the clean stream's; one that is
+      neither the held last good one nor a rightly decoded
+      one is "shown as good while wrong", listed.
+3. Also: the bound of 600 at 600 and at 601; a stream that is
+   all losses from its first sample; recovery at the next
+   IRAP and the count of lost pictures; the suites in dev and
+   release; our six files and the three probes again; and by
+   reading, whether every caller carries the count and none
+   shows a held picture as a new one without saying so, and
+   whether the +1754 lines weaken any bound earlier marked as
+   holding.
+4. Verdict first, then A and B as one line each. You get the
+   sha.
