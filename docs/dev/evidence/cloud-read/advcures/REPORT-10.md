@@ -33,3 +33,10 @@ M beats the middle way by the 178 flips where a NUMBER leads to a file whose nam
 - **"COPY THE FILE OUT FIRST", and the log line's "Copy the file out before any repair".** Right when the inode is damaged. When the list is, the copy is another file's, and a person who then repairs deletes their own. Say: "the name may show another file; look at the copy; do not repair this volume". The header does say no repair until the full cure; the log line, which is what a person sees, does not.
 - **"a file of the same folder whose own entry is gone or damaged too".** "Too" reads as two faults. One flipped bit in one entry's name is enough: 265 of my 838. Its table flips numbers only, so its "0 lost" on versions 6 and 7 does not show this. N closes it.
 - "the middle way 66": 66 on the crate at 2caf3833e, 70 on the stage's.
+
+**6. Their probe and its figures** (first opened after commit 845f0f98e; READ, not run by me).
+- **Can it fail? 11 of its 13 tests can:** they assert, and their own output shows 5 red without the guard, 3 with `entry_own` alone, 2 with version B's `.new2`. **The two that make the header's figures cannot:** `what_it_stops` and `what_it_costs` only print, and are "ok" with the guard off. An assert on "0 lost" (versions 6 and 7) and on 70 would hold them.
+- **It flips numbers only,** so it cannot see the 265. Its cut keeps the first writes in order and treats a flush as nothing; mine also drops and tears writes between flushes.
+- **The figures fit mine.** Cost 70 and 70. Number flips on versions 6 and 7 under M: 0 of their 582, 0 of my 573. `entry_own` alone: 96 lost of theirs, 178 of mine, both from names one bit apart; how many depends on the names. Versions 3 to 5: 74 of theirs, 12 of mine, all another folder's; theirs has 12 such files with numbers in among the folder's own, mine 3.
+
+**Only a boot could show:** the guard and `put_temp` inside the kernel, the log line, the streamed save, the emptying of /var/orphans, and what prefs does with a leftover. Not run: a keyed volume; the image tool's own writer.
