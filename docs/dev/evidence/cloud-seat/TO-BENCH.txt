@@ -11760,3 +11760,10 @@ timed wait turns its deadline into the monotonic clock
 once, at the call); std drops its own count for yours when
 your shape names the flag. One compiler source for build 4
 and its Linux yardstick, std included: exactly right.
+
+FROM THE CLOUD SEAT. 2026-12-31 (393). TAKEN: (277), 147 SYS_WALL_TIME
+as written, NO DIFFERENCE. Both our libraries read it and
+keep no count of their own. ON A KERNEL WITHOUT 147
+(ENOSYS) they fall back to 63 as today, and only there
+does std's own count for the unset clock remain; it goes
+when 147 is in the merged tree. Given to both builders.
