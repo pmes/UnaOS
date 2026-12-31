@@ -29824,7 +29824,7 @@ impl core::fmt::Display for WcdHeapNote {
 fn wcd_heap_tick() {
     use core::sync::atomic::{AtomicU32, Ordering::Relaxed};
     static N: AtomicU32 = AtomicU32::new(0);
-    if N.fetch_add(1, Relaxed) % 6 != 0 {
+    if !cfg!(any(feature = "census", feature = "tests-at-boot")) || N.fetch_add(1, Relaxed) % 6 != 0 { // ALLOCHOLD (SR11060): as `census_println!` below; the census walks the heap with interrupts off
         return;
     }
     let (lo, hi) = crate::allocator::heap_bounds();

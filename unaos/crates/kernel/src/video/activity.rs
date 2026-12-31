@@ -179,9 +179,8 @@ fn take_census(prev_pres: &mut [u32; NPRES], dt_ms: u64) -> Census {
         p.name[..b.n.min(16)].copy_from_slice(&b.b[..b.n.min(16)]);
         c.n_proc += 1;
     }
-    let h = crate::allocator::heap_census(4096);
-    c.heap_used = h.used;
-    c.heap_free = h.free;
+    c.heap_used = crate::allocator::heap_used(); // not the census: that walks the heap some sixteen times (SR11060)
+    c.heap_free = crate::allocator::heap_free();
     c.wins = wm::live_window_count();
     #[cfg(all(target_arch = "x86_64", feature = "wc"))]
     { c.workers = super::wcpar::workers(); }

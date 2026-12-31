@@ -1,0 +1,42 @@
+diff --git a/unaos/crates/kernel/src/video/activity.rs b/unaos/crates/kernel/src/video/activity.rs
+index ef93c205c..c0d38c3e3 100644
+--- a/unaos/crates/kernel/src/video/activity.rs
++++ b/unaos/crates/kernel/src/video/activity.rs
+@@ -161,9 +161,8 @@ fn take_census(prev_pres: &mut [u32; NPRES], dt_ms: u64) -> Census {
+             c.n_proc += 1;
+         }
+     }
+-    let h = crate::allocator::heap_census(4096);
+-    c.heap_used = h.used;
+-    c.heap_free = h.free;
++    c.heap_used = crate::allocator::heap_used(); // not the census: that walks the heap some sixteen times (SR11060)
++    c.heap_free = crate::allocator::heap_free();
+     c.wins = wm::live_window_count();
+     #[cfg(all(target_arch = "x86_64", feature = "wc"))]
+     { c.workers = super::wcpar::workers(); }
+diff --git a/unaos/crates/kernel/src/video/notify.rs b/unaos/crates/kernel/src/video/notify.rs
+index bd308b455..9fd4f39f9 100644
+--- a/unaos/crates/kernel/src/video/notify.rs
++++ b/unaos/crates/kernel/src/video/notify.rs
+@@ -377,7 +377,7 @@ impl Journal {
+     /// File `n` (its seq and time set here); returns the filed copy.
+     pub fn file(&mut self, mut n: Note, now: u64) -> Note {
+         if self.cap == 0 {
+-            self.cap = (crate::allocator::heap_census(4096).free / HEAP_SHARE / core::mem::size_of::<Note>()).max(16);
++            self.cap = (crate::allocator::heap_free() / HEAP_SHARE / core::mem::size_of::<Note>()).max(16);
+         }
+         self.seq = self.seq.wrapping_add(1).max(1);
+         n.seq = self.seq;
+diff --git a/unaos/crates/kernel/src/video/wm.rs b/unaos/crates/kernel/src/video/wm.rs
+index ac8a9e981..f50de015a 100644
+--- a/unaos/crates/kernel/src/video/wm.rs
++++ b/unaos/crates/kernel/src/video/wm.rs
+@@ -29822,7 +29822,7 @@ impl core::fmt::Display for WcdHeapNote {
+ fn wcd_heap_tick() {
+     use core::sync::atomic::{AtomicU32, Ordering::Relaxed};
+     static N: AtomicU32 = AtomicU32::new(0);
+-    if N.fetch_add(1, Relaxed) % 6 != 0 {
++    if !cfg!(any(feature = "census", feature = "tests-at-boot")) || N.fetch_add(1, Relaxed) % 6 != 0 { // ALLOCHOLD (SR11060): as `census_println!` below; the census walks the heap with interrupts off
+         return;
+     }
+     let (lo, hi) = crate::allocator::heap_bounds();
