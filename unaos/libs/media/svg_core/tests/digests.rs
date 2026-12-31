@@ -34,7 +34,7 @@ fn pinned_digests() {
     }
     let write = std::env::var("SVGCORE_DIGESTS_WRITE").is_ok();
     let (mut checked, mut missing, mut bad) = (0, 0, Vec::new());
-    let mut out = String::from("# relpath\tcrc32(rgba)\tchromium mean |err|\tchromium share within 8 levels   (chrome-headless-shell 159.0.8154.112)\n");
+    let mut out = pinned_text.lines().take(1).collect::<String>() + "\n"; // the scores are kept, and what scored them
     for l in vectors.lines().filter(|l| !l.starts_with('#')) {
         let f: Vec<&str> = l.split('\t').collect();
         if f[0] == "font" {

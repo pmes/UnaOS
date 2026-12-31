@@ -201,14 +201,16 @@ impl Face {
 /// hostile byte can only ever paint a blank — the same containment rule every old path had.
 const GLYPHS: usize = 0x5F;
 
+type Atlas<const H: usize> = [[&'static [u8]; H]; GLYPHS];
+
 /// One atlas: per glyph, `CELL_H` rows of `CELL_W` alpha bytes. Built at COMPILE TIME from the
 /// crate's rodata — the table is a wide pointer per glyph row; the pixel data itself lives once
 /// in the crate's statics.
-const fn table<const H: usize>(weight: FontWeight, size: RasterHeight) -> [[&'static [u8]; H]; GLYPHS] {
+const fn table<const H: usize>(weight: FontWeight, size: RasterHeight) -> Atlas<H> {
     // A raster this table can never hand out: `get_raster` is total over Basic Latin for the
     // weights this module enables, and the const evaluator proves it — a missing glyph is a
     // compile error, not a runtime blank.
-    let mut t: [[&'static [u8]; H]; GLYPHS] = [[&[]; H]; GLYPHS];
+    let mut t: Atlas<H> = [[&[]; H]; GLYPHS];
     let mut i = 0;
     while i < GLYPHS {
         let Some(r) = get_raster((0x20 + i as u8) as char, weight, size) else { panic!("glyph missing from atlas") };
@@ -222,10 +224,10 @@ const fn table<const H: usize>(weight: FontWeight, size: RasterHeight) -> [[&'st
     t
 }
 
-static REGULAR: [[&'static [u8]; CELL_H]; GLYPHS] = table(FontWeight::Regular, SIZE);
-static BOLD: [[&'static [u8]; CELL_H]; GLYPHS] = table(FontWeight::Bold, SIZE);
-static CHROME_REGULAR: [[&'static [u8]; CHROME_CELL_H]; GLYPHS] = table(FontWeight::Regular, CHROME_SIZE);
-static CHROME_BOLD: [[&'static [u8]; CHROME_CELL_H]; GLYPHS] = table(FontWeight::Bold, CHROME_SIZE);
+static REGULAR: Atlas<CELL_H> = table(FontWeight::Regular, SIZE);
+static BOLD: Atlas<CELL_H> = table(FontWeight::Bold, SIZE);
+static CHROME_REGULAR: Atlas<CHROME_CELL_H> = table(FontWeight::Regular, CHROME_SIZE);
+static CHROME_BOLD: Atlas<CHROME_CELL_H> = table(FontWeight::Bold, CHROME_SIZE);
 
 const _: () = {
     // Both weights must share the advance, or mixed-weight layout arithmetic would shear.
@@ -448,15 +450,13 @@ pub fn draw_text(
 /// whether the face is anti-aliased, and asserting it would make this gate go red on a font update
 /// for a reason that is not the one it is about.
 const _: () = {
-    const fn coverage<const H: usize>(size: RasterHeight) -> (bool, bool) {
-        let t = table::<H>(FontWeight::Regular, size);
+    const fn coverage<const H: usize>(t: Atlas<H>) -> (bool, bool) {
         let (mut has_zero, mut has_mid) = (false, false);
         let mut i = 0;
         while i < GLYPHS {
-            let rows = t[i];
             let mut y = 0;
-            while y < rows.len() {
-                let row = rows[y];
+            while y < H {
+                let row = t[i][y];
                 let mut x = 0;
                 while x < row.len() {
                     let a = row[x];
@@ -474,11 +474,11 @@ const _: () = {
         (has_zero, has_mid)
     }
 
-    let (body_zero, body_mid) = coverage::<CELL_H>(SIZE);
+    let (body_zero, body_mid) = coverage(REGULAR);
     assert!(body_zero, "FONTAA control: the body atlas scan saw no empty pixel — it read nothing");
     assert!(body_mid, "FONTAA: the body atlas has no partial coverage — this is a 1-bit face");
 
-    let (chrome_zero, chrome_mid) = coverage::<CHROME_CELL_H>(CHROME_SIZE);
+    let (chrome_zero, chrome_mid) = coverage(CHROME_REGULAR);
     assert!(chrome_zero, "FONTAA control: the chrome atlas scan saw no empty pixel — it read nothing");
     assert!(chrome_mid, "FONTAA: the chrome atlas has no partial coverage — this is a 1-bit face");
 };
