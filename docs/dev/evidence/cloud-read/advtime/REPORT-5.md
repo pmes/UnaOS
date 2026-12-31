@@ -46,7 +46,7 @@ At 0e28f524b: dev to its end, 506 passed, 0 failed, 17 ignored; release stopped 
 
 ## Not run
 The suite, dev and release; the 16 ignored tests; w3 (not at 0e28f524b either); the rest of w5; `names` (every flipped bit of a folder's list, then one plain repair: does every file come back) and
-the corrected `queue3` with r6 (does a damaged waiting queue ever get clean): both failed to compile, `FsckReport::first` is private there, take `summary`-like text of your own; the hook check; FAT.
+the corrected `queue3` with r6 (does a damaged waiting queue ever get clean): both failed to compile, `FsckReport::first` is private there, use `why()`; the hook check; FAT.
 
 ## To take it up again
 Nothing was deleted. Scratch `/root/unaos-bench/scratch/cloud/wave36/advtime/`: `r5/tree` and `r4/tree` (detached git worktrees at 2f2d2b184 and 0e28f524b, still registered), `r5/p` + `p.sh` (probes, `tgt-r5`),
