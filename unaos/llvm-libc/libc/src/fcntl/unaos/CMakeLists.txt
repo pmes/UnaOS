@@ -21,10 +21,14 @@ add_entrypoint_object(
   DEPENDS
     libc.hdr.errno_macros
     libc.hdr.fcntl_macros
+    libc.hdr.stdint_proxy
+    libc.hdr.stdio_macros
+    libc.hdr.types.struct_flock
     libc.include.sys_syscall
     libc.src.__support.OSUtil.osutil
     libc.src.__support.OSUtil.unaos.syscall_wrappers.close
     libc.src.__support.OSUtil.unaos.syscall_wrappers.dup
+    libc.src.__support.OSUtil.unaos.syscall_wrappers.file_lock
     libc.src.__support.OSUtil.unaos.syscall_wrappers.stat
     libc.src.__support.common
     libc.src.__support.error_or

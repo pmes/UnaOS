@@ -115,6 +115,14 @@ int main(int argc, char **argv) {
   check("the folder is renamed, its handle still means it",
         rename(path, moved) == 0 && size_in(folder, "in/two") == 5 &&
             make(folder, "three", "third"));
+  const int again = openat(folder, ".", O_RDONLY | O_DIRECTORY);
+  check("openat of the folder itself: a second handle",
+        again >= 0 && again != folder && size_in(again, "three") == 5);
+  close(again);
+  const int file_fd = openat(folder, "three", O_RDONLY);
+  check("fstatat of \".\" from a file: ENOTDIR",
+        fails(fstatat(file_fd, ".", &st, 0), ENOTDIR));
+  close(file_fd);
 
   struct timespec times[2] = {{0, UTIME_OMIT}, {1000000000, 0}};
   check("utimensat", utimensat(folder, "three", times, 0) == 0 &&

@@ -8,6 +8,8 @@
 
 #include "src/unistd/gethostname.h"
 #include "hdr/errno_macros.h"
+#include "hdr/types/size_t.h"
+#include "src/__support/OSUtil/unaos/syscall_wrappers/get_host_name.h"
 #include "src/__support/common.h"
 #include "src/__support/libc_errno.h"
 #include "src/__support/macros/config.h"
@@ -16,13 +18,12 @@
 namespace LIBC_NAMESPACE_DECL {
 
 LLVM_LIBC_FUNCTION(int, gethostname, (char *name, size_t size)) {
-  // The kernel has no name for the machine.
-  constexpr char HOST_NAME[] = "unaos";
-  if (size < sizeof(HOST_NAME)) {
+  const unaos_syscalls::HostName host_name;
+  if (size <= host_name.length) {
     libc_errno = ENAMETOOLONG;
     return -1;
   }
-  inline_memcpy(name, HOST_NAME, sizeof(HOST_NAME));
+  inline_memcpy(name, host_name.text, host_name.length + 1);
   return 0;
 }
 

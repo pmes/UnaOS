@@ -31,8 +31,6 @@ LIBC_INLINE ErrorOr<int> fstatat(int dfd, cpp::string_view path,
   auto view = full_path.resolve_at(dfd, path);
   if (!view)
     return Error(view.error());
-  if (view.value().empty())
-    return fstat(dfd, buf);
   if (!is_full(view.value()))
     return syscall_checked<int>(SYS_STAT_AT, dfd, view.value().data(),
                                 view.value().size(), buf);

@@ -6,6 +6,8 @@ add_entrypoint_object(
     ../uname.h
   DEPENDS
     libc.include.sys_utsname
+    libc.src.__support.CPP.algorithm
+    libc.src.__support.OSUtil.unaos.syscall_wrappers.get_host_name
     libc.src.__support.common
     libc.src.__support.macros.config
     libc.src.string.memory_utils.inline_memcpy

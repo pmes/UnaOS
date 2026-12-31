@@ -44,9 +44,6 @@ LIBC_INLINE ErrorOr<int> openat(int dfd, cpp::string_view path, int flags) {
     return Error(view.error());
   const char *name = view.value().data();
   const size_t length = view.value().size();
-  // The folder itself, opened again: no name says that to the kernel.
-  if (length == 0)
-    return Error(ENOTSUP);
   ErrorOr<int> fd =
       is_full(view.value())
           ? syscall_checked<int>(SYS_FILE_OPEN, name, length, kernel_flags)

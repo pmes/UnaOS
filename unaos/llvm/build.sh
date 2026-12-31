@@ -48,6 +48,7 @@ for arch in x86_64 aarch64; do
     clang=("$out/install/bin/clang" "--target=$triple" -O2 -Wall)
     "${clang[@]}" "$libc/check/hello.c" -o "$out/$arch/hello.ELF"
     "${clang[@]}" "$libc/check/files.c" -o "$out/$arch/files.ELF"
+    "${clang[@]}" "$libc/check/system.c" -o "$out/$arch/system.ELF"
     "${clang[@]}" "$libc/check/unwind.c" -o "$out/$arch/unwind.ELF"
     "${clang[@]}" -static-pie "$libc/check/hello.c" -o "$out/$arch/hello-pie.ELF"
     "${clang[@]}" -static-pie "$libc/check/unwind.c" -o "$out/$arch/unwind-pie.ELF"

@@ -7,21 +7,17 @@
 //===----------------------------------------------------------------------===//
 
 #include "src/unistd/getuid.h"
-#include "src/__support/OSUtil/syscall.h"
+#include "src/__support/OSUtil/unaos/syscall_wrappers/whoami.h"
 #include "src/__support/common.h"
 #include "src/__support/macros/config.h"
-
-#include <sys/syscall.h> // For syscall numbers.
 
 namespace LIBC_NAMESPACE_DECL {
 
 LLVM_LIBC_FUNCTION(uid_t, getuid, ()) {
-  // The record begins with the user's number and the group's number.
-  unsigned record[2];
-  long length = syscall_impl<long>(SYS_WHOAMI, record, sizeof(record));
+  unaos_syscalls::WhoAmI user;
+  auto result = user.read();
   // Without a login there is no user.
-  return length < static_cast<long>(sizeof(record)) ? static_cast<uid_t>(-1)
-                                                    : record[0];
+  return result ? result.value()->uid : static_cast<uid_t>(-1);
 }
 
 } // namespace LIBC_NAMESPACE_DECL

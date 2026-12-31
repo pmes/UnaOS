@@ -19,7 +19,15 @@
 #define SYS_SLEEP_MS 5
 #define SYS_GETRANDOM 56 /* (buf, len): at most UNAOS_GETRANDOM_MAX bytes */
 #define UNAOS_GETRANDOM_MAX 256
-#define SYS_WHOAMI 61
+#define SYS_WHOAMI 61 /* (buf, len) -> bytes: the struct, name, home */
+struct unaos_whoami {
+  unsigned uid;
+  unsigned gid;
+  unsigned short name_len;
+  unsigned short home_len;
+  unsigned reserved;
+};
+#define UNAOS_WHOAMI_MAX 526
 #define SYS_TIME 63 /* () -> seconds since 1970, EAGAIN if never set */
 #define SYS_KILL 72 /* (pid) */
 
@@ -88,6 +96,17 @@ struct unaos_thread_start {
 #define UNAOS_NUM_CLOCK 1 /* nanoseconds since boot */
 #define UNAOS_NUM_PID 2
 #define UNAOS_NUM_THREAD 3 /* the calling thread's own id */
+/* aarch64: which instructions the processor has, numbered as in Linux. Only
+ * -4095 to -1 is an error. */
+#define UNAOS_NUM_HWCAP 4
+#define UNAOS_NUM_HWCAP2 5
+
+#define SYS_CONSOLE_SIZE 88 /* (handle) -> columns, and rows << 32 */
+#define SYS_HOST_NAME 99    /* (buf, len) -> the whole length */
+#define UNAOS_HOST_NAME_MAX 253
+
+/* All words and variables of a new program, each with its zero byte. */
+#define UNAOS_SPAWN_WORDS_MAX (2 << 20)
 
 /* Memory. */
 #define SYS_MAP 95      /* (0, len, prot) -> zeroed pages */
@@ -141,6 +160,8 @@ struct unaos_stat {
 #define UNAOS_STAT_HAS_MODIFIED 2
 #define UNAOS_STAT_HAS_CREATED 4
 #define UNAOS_STAT_HAS_ACCESSED 8
+#define UNAOS_STAT_HAS_OWNER 16 /* the next one says something */
+#define UNAOS_STAT_OWNED 32     /* the caller's user owns it */
 #define SYS_FILE_SET_LEN 106 /* (handle, len) */
 #define SYS_FILE_SYNC 107  /* (handle) -> 0, or 1: sent, the disk cannot say */
 #define SYS_FILE_CLOSE 108 /* (handle) */
@@ -161,6 +182,12 @@ struct unaos_list_entry {
 #define SYS_PATH_REMOVE 114   /* (path, len) */
 #define SYS_CWD_GET 115       /* (buf, len) -> the whole length */
 #define SYS_CWD_SET 116       /* (path, len) */
+#define SYS_FILE_LOCK 118     /* (handle, UNAOS_LOCK_*): all of the file */
+#define UNAOS_LOCK_SHARED 1
+#define UNAOS_LOCK_EXCLUSIVE 2
+#define UNAOS_LOCK_TRY_SHARED 3
+#define UNAOS_LOCK_TRY_EXCLUSIVE 4
+#define UNAOS_LOCK_UNLOCK 5
 #define SYS_FILE_SET_TIMES 119 /* (handle, struct unaos_times *, size) */
 struct unaos_times {
   unsigned flags; /* which to set: UNAOS_STAT_HAS_MODIFIED, _ACCESSED */
@@ -177,7 +204,7 @@ struct unaos_times {
 
 /* Names in a folder: |folder| is a handle, and means the folder however it is
  * renamed. A name has one or more parts, no empty, `.` or `..` one, and no `/`
- * before it. */
+ * before it. A length of 0 is the folder itself, for the first two. */
 #define SYS_FILE_OPEN_AT 140   /* (folder, name, len, flags) -> handle */
 #define SYS_STAT_AT 141        /* (folder, name, len, struct unaos_stat *) */
 #define SYS_REMOVE_AT 142      /* (folder, name, len, what) */

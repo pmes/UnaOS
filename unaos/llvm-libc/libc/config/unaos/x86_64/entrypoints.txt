@@ -190,6 +190,10 @@ set(TARGET_LIBC_ENTRYPOINTS
 
     # sched.h entrypoints
     libc.src.sched.sched_yield
+    libc.src.pwd.getpwnam
+    libc.src.pwd.getpwnam_r
+    libc.src.pwd.getpwuid
+    libc.src.pwd.getpwuid_r
 
     # search.h entrypoints
     libc.src.search.hcreate
@@ -499,6 +503,9 @@ set(TARGET_LIBC_ENTRYPOINTS
 
     # sys/random.h entrypoints
     libc.src.sys.random.getrandom
+    libc.src.sys.auxv.getauxval
+    libc.src.sys.file.flock
+    libc.src.sys.ioctl.ioctl
 
     # sys/resource.h entrypoints
     libc.src.sys.resource.getrlimit
@@ -514,6 +521,7 @@ set(TARGET_LIBC_ENTRYPOINTS
     libc.src.sys.stat.lstat
     libc.src.sys.stat.mkdir
     libc.src.sys.stat.mkdirat
+    libc.src.sys.stat.umask
     libc.src.sys.stat.stat
     libc.src.sys.stat.utimensat
     libc.src.sys.statvfs.fstatvfs

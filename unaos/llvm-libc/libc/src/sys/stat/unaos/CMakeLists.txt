@@ -7,6 +7,7 @@ add_header_library(
     libc.hdr.sys_stat_macros
     libc.hdr.types.struct_stat
     libc.include.sys_syscall
+    libc.src.__support.OSUtil.unaos.syscall_wrappers.whoami
     libc.src.__support.common
 )
 
@@ -175,6 +176,19 @@ add_entrypoint_object(
     libc.src.__support.macros.config
     libc.src.errno.errno
     libc.src.sys.stat.unaos.stat_utils
+)
+
+add_entrypoint_object(
+  umask
+  SRCS
+    umask.cpp
+  HDRS
+    ../umask.h
+  DEPENDS
+    libc.hdr.types.mode_t
+    libc.src.__support.common
+    libc.src.__support.macros.config
+    libc.src.errno.errno
 )
 
 add_entrypoint_object(

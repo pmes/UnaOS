@@ -5,7 +5,7 @@ builtins and `check/hello.c`; with `--cxx` the C++ libraries and `check/hello.cp
 tree. `mkpatch.sh --list` prints the numbers below. Our files are in `libc/` and `compiler-rt/` at the paths they have
 in LLVM's tree; the nearest system in it is Linux, and the shape is Linux's.
 
-## Every line of theirs that changed (+793 -75, 81 files)
+## Every line of theirs that changed (+861 -85, 88 files)
 
 Files under `libc/`:
 
@@ -15,17 +15,19 @@ Files under `libc/`:
 | `cmake/modules/LLVMLibCCompileOptionRules.cmake` | +2 | Our kernel headers are found, as Linux's are. |
 | `config/app.h`, `src/__support/OSUtil/{io,path,syscall}.h`, `src/__support/threads/futex_utils.h`, `src/stdlib/abort_utils.h` | +12 | One branch each, to our file. |
 | `hdr/errno_macros.h`, `include/errno.h.def`, `include/sys/syscall.h.def` | +11 -1 | The same, for the public headers. |
-| `include/llvm-libc-macros/*.h` (14) | +29 -3 | The same, for each header with a system's own numbers. |
+| `include/llvm-libc-macros/*.h` (15) | +31 -3 | The same, for each header with a system's own numbers. |
 | `include/llvm-libc-types/*.h` (6) | +6 -6 | These types are as on Linux. |
 | `src/__support/StringUtil/*` (3) | +4 -3 | Our errno and signal numbers are Linux's, so their texts are. |
 | `src/__support/macros/properties/os.h` | +4 | `LIBC_TARGET_OS_IS_UNAOS` for C++. |
 | `src/__support/threads/{callonce,mutex}.h` | +2 -2 | They stand on the futex, which we have. |
 | `src/time/time_utils.h` | +4 -4 | `struct tm` has Linux's two extra fields. |
-| `src/CMakeLists.txt` | +1 -1 | The folders that are built only with a system. |
+| `src/CMakeLists.txt` | +2 -1 | The folders that are built only with a system. |
 | `src/__support/HashTable/{CMakeLists.txt,randomness.h}`, `src/stdlib/{CMakeLists.txt,mkstemp.cpp}` | +31 -8 | They named Linux's `getrandom` and `open`; now the target's. |
 | `src/__support/threads/linux/callonce.h`, `src/pthread/CMakeLists.txt` | +4 -4 | The same, for the futex and the barrier. |
 | `src/pthread/pthread_attr_setguardsize.cpp` | +4 | The page size is in our `unaos/param.h`, not `linux/param.h`. |
-| `src/link/{CMakeLists.txt,dl_iterate_phdr.cpp}` | +11 -1 | There is no auxiliary vector, and no vDSO to report from it. |
+| `src/link/{CMakeLists.txt,dl_iterate_phdr.cpp}` | +22 -10 | There is no auxiliary vector, and no vDSO to report from it. And `dlpi_addr` in a static PIE, which was 0: an unwinder found nothing. |
+| `src/dlfcn/CMakeLists.txt` | +23 -10 | `dladdr`, which was a stub on every system: ours tells the program's own path. |
+| `include/{CMakeLists.txt,llvm-libc-macros/CMakeLists.txt,llvm-libc-types/CMakeLists.txt}`, `src/sys/CMakeLists.txt` | +29 | `pwd.h` and `sys/file.h`, which LLVM does not have. |
 | `src/err/{CMakeLists.txt,report.cpp}` | +6 | The program's name comes from the start code. |
 | `src/__support/threads/identifier.h` | +6 -1 | The kernel's thread number; and the next row. |
 | `src/__support/threads/thread.h` | +17 | **Threads that this library did not start**: `get_self_attributes()`, and our page size. |
@@ -34,7 +36,7 @@ Files under `libc/`:
 | `src/wchar/{swprintf.cpp,CMakeLists.txt}`, `test/src/wchar/swprintf_test.cpp` | +450 -12 | **`swprintf`**, below. |
 | `src/unistd/CMakeLists.txt`, `include/unistd.yaml` | +13 | `getegid`, which no system had. |
 | `include/llvm-libc-macros/stdio-macros.h`, `include/stdio.yaml` | +4 | `FILENAME_MAX`. |
-| `include/{stdio,sys/stat}.yaml`, `src/{stdio,sys/stat}/CMakeLists.txt` | +42 | `renameat`, `fstatat` and `futimens`, which no system had. |
+| `include/{fcntl,stdio,sys/stat}.yaml`, `src/{stdio,sys/stat}/CMakeLists.txt` | +55 | `renameat`, `fstatat`, `futimens` and `umask`, which no system had. `fcntl.h` did not give `struct flock`. |
 | `include/sys/statvfs.yaml` | +5 | `ST_RDONLY` and `ST_NOSUID`. |
 | `src/stdlib/exit.cpp` | +6 | **`exit` writes out the streams**, below. |
 
@@ -71,7 +73,13 @@ Each can go to LLVM alone, before UnaOS.
 - `openat`, `fstatat`, `unlinkat`, `mkdirat` and `renameat` give an open folder's handle to calls 140 to 144, which look
   the name up from the folder itself. An absolute path and `AT_FDCWD` go to the calls that take a path. What cannot be
   said fails and is not made up from the folder's path, which another program may change at any time: `..` above the
-  folder, the folder itself opened again by `.`, and a rename between a path and a name in a folder are `ENOTSUP`.
+  folder, and a rename between a path and a name in a folder, are `ENOTSUP`. `.` is the empty name of calls 140 and
+  141: `openat(folder, ".")` is a second handle on the same folder, wherever it is by then.
+- `flock` and `fcntl`'s locks are call 118: the whole file, held by the open file and not by the process. That is what
+  `F_OFD_SETLK` means. `F_SETLK` with the whole file is given the same lock: it is stricter than POSIX, where a second
+  open file of the same process would not have to wait. A lock on a part of a file is `ENOTSUP`, and so is `F_GETLK`.
+- `umask` is 0 and stays 0. `st_uid` is the caller's when the kernel says that the file is its own, and else -2, for
+  somebody whom it does not name. `getpwuid` and `getpwnam` know the user who is logged in and nobody else.
 - `chmod` and its kind: a file has no permission bits. The mode that `stat` reports can be set, any other is `ENOSYS`.
   libc++'s `copy_file` gives a file the mode of the other.
 - `O_NONBLOCK` is on a handle (call 120). `F_GETFL` tells no more than it: the kernel does not say how a file was opened.

@@ -1,0 +1,83 @@
+add_header_library(
+  passwd_utils
+  HDRS
+    passwd_utils.h
+  DEPENDS
+    libc.hdr.errno_macros
+    libc.include.pwd
+    libc.include.sys_syscall
+    libc.src.__support.OSUtil.unaos.syscall_wrappers.whoami
+    libc.src.__support.common
+    libc.src.__support.macros.config
+    libc.src.string.memory_utils.inline_memcpy
+)
+
+add_entrypoint_object(
+  getpwnam
+  SRCS
+    getpwnam.cpp
+  HDRS
+    ../getpwnam.h
+  DEPENDS
+    .passwd_utils
+    libc.hdr.errno_macros
+    libc.include.pwd
+    libc.include.sys_syscall
+    libc.src.__support.CPP.string_view
+    libc.src.__support.OSUtil.osutil
+    libc.src.__support.common
+    libc.src.__support.macros.config
+    libc.src.errno.errno
+)
+
+add_entrypoint_object(
+  getpwnam_r
+  SRCS
+    getpwnam_r.cpp
+  HDRS
+    ../getpwnam_r.h
+  DEPENDS
+    .passwd_utils
+    libc.hdr.errno_macros
+    libc.include.pwd
+    libc.include.sys_syscall
+    libc.src.__support.CPP.string_view
+    libc.src.__support.OSUtil.osutil
+    libc.src.__support.common
+    libc.src.__support.macros.config
+    libc.src.errno.errno
+)
+
+add_entrypoint_object(
+  getpwuid
+  SRCS
+    getpwuid.cpp
+  HDRS
+    ../getpwuid.h
+  DEPENDS
+    .passwd_utils
+    libc.hdr.errno_macros
+    libc.include.pwd
+    libc.include.sys_syscall
+    libc.src.__support.OSUtil.osutil
+    libc.src.__support.common
+    libc.src.__support.macros.config
+    libc.src.errno.errno
+)
+
+add_entrypoint_object(
+  getpwuid_r
+  SRCS
+    getpwuid_r.cpp
+  HDRS
+    ../getpwuid_r.h
+  DEPENDS
+    .passwd_utils
+    libc.hdr.errno_macros
+    libc.include.pwd
+    libc.include.sys_syscall
+    libc.src.__support.OSUtil.osutil
+    libc.src.__support.common
+    libc.src.__support.macros.config
+    libc.src.errno.errno
+)

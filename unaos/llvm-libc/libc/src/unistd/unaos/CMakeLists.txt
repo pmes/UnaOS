@@ -253,10 +253,10 @@ add_entrypoint_object(
   HDRS
     ../getegid.h
   DEPENDS
-    libc.include.sys_syscall
-    libc.src.__support.OSUtil.osutil
+    libc.src.__support.OSUtil.unaos.syscall_wrappers.whoami
     libc.src.__support.common
     libc.src.__support.macros.config
+    libc.src.errno.errno
 )
 
 add_entrypoint_object(
@@ -280,10 +280,10 @@ add_entrypoint_object(
   HDRS
     ../geteuid.h
   DEPENDS
-    libc.include.sys_syscall
-    libc.src.__support.OSUtil.osutil
+    libc.src.__support.OSUtil.unaos.syscall_wrappers.whoami
     libc.src.__support.common
     libc.src.__support.macros.config
+    libc.src.errno.errno
 )
 
 add_entrypoint_object(
@@ -293,10 +293,10 @@ add_entrypoint_object(
   HDRS
     ../getgid.h
   DEPENDS
-    libc.include.sys_syscall
-    libc.src.__support.OSUtil.osutil
+    libc.src.__support.OSUtil.unaos.syscall_wrappers.whoami
     libc.src.__support.common
     libc.src.__support.macros.config
+    libc.src.errno.errno
 )
 
 add_entrypoint_object(
@@ -307,6 +307,8 @@ add_entrypoint_object(
     ../gethostname.h
   DEPENDS
     libc.hdr.errno_macros
+    libc.hdr.types.size_t
+    libc.src.__support.OSUtil.unaos.syscall_wrappers.get_host_name
     libc.src.__support.common
     libc.src.__support.macros.config
     libc.src.errno.errno
@@ -357,10 +359,10 @@ add_entrypoint_object(
   HDRS
     ../getuid.h
   DEPENDS
-    libc.include.sys_syscall
-    libc.src.__support.OSUtil.osutil
+    libc.src.__support.OSUtil.unaos.syscall_wrappers.whoami
     libc.src.__support.common
     libc.src.__support.macros.config
+    libc.src.errno.errno
 )
 
 add_entrypoint_object(

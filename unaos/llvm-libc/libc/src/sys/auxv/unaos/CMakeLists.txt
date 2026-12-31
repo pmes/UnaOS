@@ -1,0 +1,15 @@
+add_entrypoint_object(
+  getauxval
+  SRCS
+    getauxval.cpp
+  HDRS
+    ../getauxval.h
+  DEPENDS
+    libc.hdr.errno_macros
+    libc.include.llvm-libc-macros.sys_auxv_macros
+    libc.include.sys_syscall
+    libc.src.__support.OSUtil.osutil
+    libc.src.__support.common
+    libc.src.__support.macros.config
+    libc.src.errno.errno
+)

@@ -23,6 +23,18 @@ add_header_library(
     libc.src.__support.macros.config
 )
 
+add_header_library(
+  file_lock
+  HDRS
+    file_lock.h
+  DEPENDS
+    libc.include.sys_syscall
+    libc.src.__support.OSUtil.osutil
+    libc.src.__support.common
+    libc.src.__support.error_or
+    libc.src.__support.macros.config
+)
+
 add_object_library(
   full_path
   SRCS
@@ -40,6 +52,19 @@ add_object_library(
     libc.src.__support.OSUtil.osutil
     libc.src.__support.OSUtil.path
     libc.src.__support.error_or
+    libc.src.__support.macros.config
+    libc.src.string.memory_utils.inline_memcpy
+)
+
+add_header_library(
+  get_host_name
+  HDRS
+    get_host_name.h
+  DEPENDS
+    libc.hdr.types.size_t
+    libc.include.sys_syscall
+    libc.src.__support.OSUtil.osutil
+    libc.src.__support.common
     libc.src.__support.macros.config
     libc.src.string.memory_utils.inline_memcpy
 )
@@ -213,6 +238,19 @@ add_header_library(
   DEPENDS
     libc.hdr.types.size_t
     libc.hdr.types.ssize_t
+    libc.include.sys_syscall
+    libc.src.__support.OSUtil.osutil
+    libc.src.__support.common
+    libc.src.__support.error_or
+    libc.src.__support.macros.config
+)
+
+add_header_library(
+  whoami
+  HDRS
+    whoami.h
+  DEPENDS
+    libc.hdr.types.size_t
     libc.include.sys_syscall
     libc.src.__support.OSUtil.osutil
     libc.src.__support.common

@@ -7,6 +7,8 @@
 //===----------------------------------------------------------------------===//
 
 #include "src/sys/utsname/uname.h"
+#include "src/__support/CPP/algorithm.h" // min
+#include "src/__support/OSUtil/unaos/syscall_wrappers/get_host_name.h"
 #include "src/__support/common.h"
 #include "src/__support/macros/config.h"
 #include "src/string/memory_utils/inline_memcpy.h"
@@ -16,11 +18,14 @@
 namespace LIBC_NAMESPACE_DECL {
 
 LLVM_LIBC_FUNCTION(int, uname, (struct utsname * name)) {
-  // The kernel has no name for the machine and does not tell its version.
+  // The kernel does not tell its version.
   *name = {};
   constexpr char UNAOS[] = "unaos";
   inline_memcpy(name->sysname, UNAOS, sizeof(UNAOS));
-  inline_memcpy(name->nodename, UNAOS, sizeof(UNAOS));
+  const unaos_syscalls::HostName host_name;
+  // As much of it as there is room for, with the null character.
+  inline_memcpy(name->nodename, host_name.text,
+                cpp::min(host_name.length, sizeof(name->nodename) - 1));
 #ifdef LIBC_TARGET_ARCH_IS_X86_64
   constexpr char MACHINE[] = "x86_64";
 #elif defined(LIBC_TARGET_ARCH_IS_AARCH64)

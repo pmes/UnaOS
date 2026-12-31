@@ -1,0 +1,15 @@
+add_entrypoint_object(
+  flock
+  SRCS
+    flock.cpp
+  HDRS
+    ../flock.h
+  DEPENDS
+    libc.hdr.errno_macros
+    libc.include.llvm-libc-macros.sys_file_macros
+    libc.include.sys_syscall
+    libc.src.__support.OSUtil.unaos.syscall_wrappers.file_lock
+    libc.src.__support.common
+    libc.src.__support.macros.config
+    libc.src.errno.errno
+)

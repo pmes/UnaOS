@@ -1,0 +1,21 @@
+add_entrypoint_object(
+  dladdr
+  SRCS
+    dladdr.cpp
+  HDRS
+    ../dladdr.h
+  DEPENDS
+    libc.hdr.limits_macros
+    libc.hdr.stdint_proxy
+    libc.include.dlfcn
+    libc.include.elf
+    libc.include.link
+    libc.include.sys_syscall
+    libc.src.__support.CPP.optional
+    libc.src.__support.CPP.span
+    libc.src.__support.OSUtil.osutil
+    libc.src.__support.common
+    libc.src.__support.macros.config
+    libc.src.__support.threads.callonce
+    libc.src.errno.errno
+)

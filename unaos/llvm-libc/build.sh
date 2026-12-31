@@ -11,7 +11,7 @@
 #   --arch          x86_64 without it
 #   <llvm-project>  src/llvm-project of the Rust project's pinned source; read only
 #   <out-dir>/sysroot/include/<arch>-unknown-unaos, <out-dir>/sysroot/lib/<arch>-unknown-unaos/{crt1.o,libc.a,libm.a,libclang_rt.builtins.a}
-#   <out-dir>/{hello,files,unwind}.ELF, <out-dir>/{hello,unwind}-pie.ELF (the same as static PIEs), <out-dir>/hello-cxx.ELF
+#   <out-dir>/{hello,files,system,unwind}.ELF, <out-dir>/{hello,unwind}-pie.ELF (the same as static PIEs), <out-dir>/hello-cxx.ELF
 #
 # CC=, CXX=: another clang than the one in PATH.
 # LLD=<file>: another linker than the nightly's rust-lld. Not LLD 18: it breaks static programs above 2 GiB.
@@ -112,12 +112,12 @@ if [ -n "$cxx" ]; then
     run ninja ninja -C "$out/build" -j "${JOBS:-2}" install-cxxabi install-cxx
 fi
 
-for name in hello files unwind; do
+for name in hello files system unwind; do
     # shellcheck disable=SC2086
     "$cc" --target=$triple $flags -O2 -Wall -nostdlibinc -isystem "$include" -c "$here/check/$name.c" -o "$out/$name.o"
 done
 link="-flavor gnu -static --eh-frame-hdr $link -z max-page-size=0x1000 -z stack-size=0x100000 --strip-all"
-for name in hello files unwind; do
+for name in hello files system unwind; do
     # shellcheck disable=SC2086
     "$lld" $link $fixed "$lib/crt1.o" "$out/$name.o" -L"$lib" -lc -lm -lclang_rt.builtins -o "$out/$name.ELF"
     echo "$out/$name.ELF"

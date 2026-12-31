@@ -21,6 +21,10 @@ namespace LIBC_NAMESPACE_DECL {
 
 LLVM_LIBC_FUNCTION(long, sysconf, (int name)) {
   switch (name) {
+  case _SC_ARG_MAX:
+    return UNAOS_SPAWN_WORDS_MAX;
+  case _SC_GETPW_R_SIZE_MAX:
+    return UNAOS_WHOAMI_MAX;
   case _SC_PAGESIZE:
     return EXEC_PAGESIZE;
   case _SC_NPROCESSORS_CONF:
