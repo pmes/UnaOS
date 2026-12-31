@@ -756,12 +756,13 @@ fn ensure_fpu() {
     }
 }
 
-/// STORMFAULT (B351): register `tests elfbss` (a 64 KiB-bss elf-model program exits 0; named refusals) once on x86.
+/// STORMFAULT (B351): register `tests elfbss` (a 64 KiB-bss elf-model program exits 0; named refusals) once on x86;
+/// NATIVEPIE (SR11077): `tests nativepie` (a position-independent program is relocated or refused by name) on both.
 fn ensure_elfbss() {
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(any(target_arch = "x86_64", feature = "aarch64_el0"))]
     {
         static DONE: AtomicBool = AtomicBool::new(false);
-        if !DONE.swap(true, Ordering::AcqRel) { register("elfbss", crate::arch::elf::elfbss_selftest); }
+        if !DONE.swap(true, Ordering::AcqRel) { #[cfg(target_arch = "x86_64")] register("elfbss", crate::elfwit::elfbss_selftest); register("nativepie", crate::elfwit::nativepie_selftest); }
     }
 }
 
