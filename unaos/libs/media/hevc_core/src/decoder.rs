@@ -72,11 +72,15 @@ impl CurPic {
     /// PPS id is compared before the header is read). The POC is its lsb here: the rest of it derives from the first slice alone. Segments
     /// come in growing tile scan, and one that begins behind the latest on a block not yet written writes over none.
     ///
-    /// What stays possible: halves of two pictures in one packet, the lost slices being just the end of one and the beginning of the next, where
-    /// nothing written differs. An IDR picture's slices carry no POC and no reference picture set, so two IDR pictures of one type, PPS,
-    /// pic_output_flag and no_output_of_prior_pics_flag are joined if the addresses grow; so is a dependent slice segment, which carries
-    /// only its type, PPS, no_output_of_prior_pics_flag and address. No other field tells pictures apart; the packet's end or a delimiter does,
-    /// and a decoded picture hash shows it.
+    /// A picture that is not whole ends, lost, where the next one's first segment comes (`decode_slice`) and at the end of its sample
+    /// ([`Decoder::decode_sample`]; after [`Decoder::decode_annexb`] the caller's [`Decoder::end_access_unit`]). In the files our demuxers read, MP4,
+    /// Matroska and HEIF, no picture goes on in the next sample: an MP4 sample is an access unit (ISO/IEC 14496-15), a Matroska block or each frame of
+    /// its lace is one too (RFC 9559), a HEIF item is one picture (SR10878).
+    ///
+    /// What stays possible: ONE sample that holds, against those rules, the beginning of one picture and the end of another whose first segment is
+    /// not there. An IDR picture's slices carry no POC and no reference picture set, so two IDR pictures of one type, PPS, pic_output_flag and
+    /// no_output_of_prior_pics_flag are joined if the addresses grow; so is a dependent slice segment, which carries only its type, PPS,
+    /// no_output_of_prior_pics_flag and address. No other field tells pictures apart; a delimiter does, and a decoded picture hash shows it.
     fn takes(&self, nal: &NalHeader, sh: &SliceHeader) -> Result<()> {
         if *nal != self.nal {
             return Err(Error::Invalid("slice segments of one picture differ in NAL unit type or TemporalId"));
