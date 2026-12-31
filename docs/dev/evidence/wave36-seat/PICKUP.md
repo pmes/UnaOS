@@ -64,5 +64,7 @@ is made from our tree before the join. Each comes with the bench's side when the
   6d0a670f3, which exec-rmbp-decjoin holds). Cure: bench's exec-hevchold (SR10879), which also holds the last good picture through a loss.
 - **hevc_core's three seam files** (Cargo.toml, lib.rs, nal.rs) go back to the bench's when their h264_core comes whole (our SR2240); the
   kernel's video player stating its room is the owner's to allow (a guarded file).
+- **A core that never takes its timer tick** while a Linux call waits by yielding with interrupts masked, so nothing asleep on that core
+  wakes (the scheduler's run loop, if ours is as the bench's was). Cure: bench's exec-selfhost 42973db1a.
 - **Our older Linux layer** as a whole: everything the lane and the readers found is cured, or being cured, on the bench's side only.
 The tree that holds everything of ours is `exec-rmbp-decjoin`; `exec-rmbp-unite` is the same without the card steps and the decoder join.
