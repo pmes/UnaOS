@@ -175,9 +175,9 @@ pub fn again(w: &mut Wait, asp: Option<&AddrSpace>) -> bool {
     }
     match choose() {
         Did::Wait => {}
-        Did::Chose(all, who) => {
+        Did::Chose(all, who, part) => {
             say_record();
-            (0..64).filter(|k| who >> k & 1 != 0).filter_map(|k| all.get(k)).for_each(|i| go(i, false));
+            (0..64).filter(|k| who >> k & 1 != 0).filter_map(|k| all.get(k)).for_each(|i| go(i, false, part));
             if me.is_ending() {
                 return false;
             }
@@ -206,8 +206,8 @@ pub fn again(w: &mut Wait, asp: Option<&AddrSpace>) -> bool {
 enum Did {
     /// Memory is on its way.
     Wait,
-    /// These are marked, a bit for each record.
-    Chose(proc::Procs, u64),
+    /// These are marked, a bit for each record; are they a first part or the rest.
+    Chose(proc::Procs, u64, &'static str),
     /// There is nobody, or it helps no more: then whoever asks ends. `true`: the disk does not take the changes.
     Nobody(bool),
 }
@@ -241,17 +241,17 @@ fn choose() -> Did {
             });
         }
         rest.n = 0;
-        let mut part = 0;
+        let (mut part, mut again) = (0, false);
         if on != 0 {
             let after;
             (part, after) = if crate::frames::pool_total() != 0 { super::choice::pick(&all, on, c.who) } else { (by_share(&all, on), 0) };
             // Always chosen anew, among all. The rest goes too when everyone chosen is of it; when somebody else holds the memory it is
             // spared (SR11034).
-            let its_own = part != 0 && part & !next == 0;
-            if its_own {
+            again = part != 0 && part & !next == 0;
+            if again {
                 part = next;
             }
-            for i in (0..64).filter(|k| !its_own && after >> k & 1 != 0).filter_map(|k| all.get(k)) {
+            for i in (0..64).filter(|k| !again && after >> k & 1 != 0).filter_map(|k| all.get(k)) {
                 let n = rest.n;
                 rest.who[n] = i.born;
                 rest.n += 1;
@@ -268,7 +268,7 @@ fn choose() -> Did {
         proc::mark_all(&all, part, chosen, |i| { mark(i, now); });
         let seen = proc::snapshot();
         let who = (0..64).filter(|k| seen.get(*k).is_some_and(|i| chosen(i))).fold(0, |m, k| m | 1 << k);
-        Did::Chose(seen, who)
+        Did::Chose(seen, who, if again { "rest" } else { "first" })
     })
 }
 
@@ -289,15 +289,15 @@ fn mark(i: &Arc<ProcInfo>, now: u64) -> bool {
 /// `me` ends by itself. `disk`: memory that should have come back did not.
 fn end_me(me: &Arc<ProcInfo>, disk: bool) {
     if mark(me, crate::arch::ms().max(1)) {
-        go(me, disk);
+        go(me, disk, "asker");
     }
 }
 
 /// `i` is marked: say why in the terminal it runs in, and ask its tasks to end.
-fn go(i: &Arc<ProcInfo>, disk: bool) {
+fn go(i: &Arc<ProcInfo>, disk: bool, part: &str) {
     let mib = i.books.size() >> 20; // with what others hold too
     ENDED.fetch_add(1, Ordering::Relaxed);
-    serial_println!("[linuxabi] memory full: pid={} ended, held_mib={} pool_pages={} free_mib={} disk={}", i.pid, mib, vm::POOL_PAGES_USED.load(Ordering::Relaxed), crate::frames::free_bytes() >> 20, disk as u8);
+    serial_println!("[linuxabi] memory full: pid={} ended, held_mib={} pool_pages={} free_mib={} disk={} part={} name={}", i.pid, mib, vm::POOL_PAGES_USED.load(Ordering::Relaxed), crate::frames::free_bytes() >> 20, disk as u8, part, super::memcard::name(i));
     super::memcard::ended(i, disk);
     i.end(None);
 }

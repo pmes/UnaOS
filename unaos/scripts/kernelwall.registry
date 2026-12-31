@@ -1379,7 +1379,7 @@ file arch/x86_64/linuxabi/linuxmem.rs KERNEL size=4340 mods=0 mentions=0 tokens=
 file arch/x86_64/linuxabi/memcard.rs KERNEL size=4506 mods=0 mentions=0 tokens=0 ledger=SR10946 -- what a person is told before a Linux program ends for want of memory
 file arch/x86_64/linuxabi/meta.rs KERNEL size=6898 mods=0 mentions=0 tokens=0 ledger=SR10796 -- the Linux personality's file times, links and volume figures
 file arch/x86_64/linuxabi/names.rs KERNEL size=1834 mods=0 mentions=0 tokens=0 ledger=SR10893 -- the Linux personality's kept answers about names
-file arch/x86_64/linuxabi/oom.rs KERNEL size=5875 mods=0 mentions=0 tokens=0 ledger=SR10947 -- which Linux program ends when memory is full
+file arch/x86_64/linuxabi/oom.rs KERNEL size=5997 mods=0 mentions=0 tokens=0 ledger=SR10947 -- which Linux program ends when memory is full
 file arch/x86_64/linuxabi/pages.rs KERNEL size=5440 mods=0 mentions=0 tokens=0 ledger=SR10948 -- the Linux personality's kept file pages
 file arch/x86_64/linuxabi/reclock.rs KERNEL size=2511 mods=0 mentions=0 tokens=0 ledger=SR10949 -- the Linux personality's fcntl record locks
 file arch/x86_64/linuxabi/selfbuild7.rs KERNEL size=7311 mods=0 mentions=0 tokens=0 ledger=SR10794 -- the Linux personality's own self-test: rustc and cargo of the pin
