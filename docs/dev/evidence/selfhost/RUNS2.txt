@@ -417,3 +417,18 @@ Slow commits in this boot by 19:37: 269 of over 20 ms, 12,427 blocks in 10,077 m
 [spans] kept disk max_us=1509 n=294 mean_us=260 at=crates/kernel/src/fs/unafs.rs:346
 :: WRITEYIELD: mib=64 ms=1987 away_ms=67 bound=50 idle_away_ms=10 call_ms=71 whole_ms=98 whole_call_ms=58 -> FAIL ::
 rX, 110d2c10f, before the scheduler's window: LOCKKEYS closed=0 -> FAIL, and linuxhistory and writeyield refused: another Linux program is running
+
+rZ, clean checkout of 76c1a78c3 (QEMU, 6 GB), LANE rc=1
+:: SLEEPWAKE: cores=2 asked_ms=20 shut_ms=19 open_ms=20 bound=60 -> FAIL :: reason=fault-not-made   (one core of two showed no fault: the test asked for all)
+:: LOCKKEYS: ... again=1 closed=1 next_took=0 pages_out=0 -> PASS ::    :: LINUXHIST: ... -> PASS ::
+:: INPUTSTALL: key_queue_max_ms=3 comp_max_ms=2662 hid_gap_max_ms=98 strand_pct=0 bound=50 -> FAIL ::
+:: WRITEYIELD: mib=64 ms=2151 away_ms=30 bound=50 idle_away_ms=23 call_ms=85 whole_ms=77 whole_call_ms=57 -> PASS ::
+:: WRITEYIELD: mib=64 ms=2648 away_ms=46 bound=50 idle_away_ms=10 call_ms=190 whole_ms=50 whole_call_ms=36 -> PASS ::
+:: WRITEYIELD: mib=64 ms=2141 away_ms=22 bound=50 idle_away_ms=16 call_ms=66 whole_ms=74 whole_call_ms=56 -> PASS ::
+deepest kernel stack 21,168 of 32,768
+
+rJ, clean checkout of 34118a81e = exec-join-stage 63da1e2a0 + join patches 1 and 2 + my lane, LANE rc=1
+:: SLEEPWAKE: cores=2 asked_ms=20 shut_ms=617 open_ms=19 bound=60 -> PASS ::
+:: LOCKKEYS: typed=3 full_took=0 locked_took=0 first_try=1 read=3 signin_took=0 signed_in=1 ctrl_c=1 closed=1 next_took=0 pages_out=0 -> PASS ::
+:: TESTS: ran=1 pass=7 fail=4 failed=[lockkeys] ::   the four are LINUXABI lines of programs the test ended itself
+no INPUTSTALL line (the guest ended first); [lag] stall comp up to 2,209 ms: a key with no shell window, and a Backspace on an empty line, draw nothing and their timing never ended
