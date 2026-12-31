@@ -180,3 +180,24 @@ pub fn parse_hvcc(d: &[u8]) -> Result<HvcConfig> {
     }
     Ok(c)
 }
+
+// ---- DECJOIN (LEDGER SR2233): a second home. The bench's h264_core has this function (its src/nal.rs, 6d0a670f3), and hevc_core there re-exports it.
+// This tree's h264_core has not: it goes, for the line above, when that crate comes. ----
+/// [`length_prefixed_units`] handed to `f` one at a time (CODECSIZE, SR10631), up to the first bad length.
+pub fn each_length_prefixed<'a>(data: &'a [u8], len_size: usize, mut f: impl FnMut(&'a [u8])) -> Result<()> {
+    if !(1..=4).contains(&len_size) || len_size == 3 {
+        return Err(Error::Invalid("NAL length size not 1, 2 or 4"));
+    }
+    let mut p = 0;
+    while p < data.len() {
+        let size = data.get(p..p + len_size).ok_or(Error::Truncated)?;
+        let n = size.iter().fold(0usize, |n, &b| (n << 8) | b as usize);
+        p += len_size;
+        let unit = data.get(p..p + n).ok_or(Error::Truncated)?;
+        if n > 0 {
+            f(unit);
+        }
+        p += n;
+    }
+    Ok(())
+}

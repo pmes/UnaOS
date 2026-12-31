@@ -18,10 +18,10 @@ use hevc_core::ps::{Geometry, Ordering, Pps, Sps};
 use hevc_core::sao::sao_picture;
 use hevc_core::tables::*;
 use hevc_core::transform::{inverse_transform, scale};
-use hevc_core::{Decoder, Error, Frame};
+use hevc_core::{Decoder, Frame};
 
 fn decode(stream: &[u8]) -> Vec<Frame> {
-    let mut d = Decoder::new(hevc_core::Budget::for_host());
+    let mut d = Decoder::new(hevc_core::Budget::for_host_of(64 << 20));
     d.decode_annexb(stream).expect("decode");
     d.flush();
     d.take_frames()
@@ -252,7 +252,7 @@ fn inter_slices_high_bit_depth_and_422_are_refused_by_name() {
     s.extend(nal(1, &b.out));
     // HEVCINTER (SR216) decodes P slices: this one's RPS names POC 0, which was never decoded (8.3.2); HEVCINTERCIP
     // (SR688) generates it (8.3.3.2) instead of the missing-picture Invalid, whatever the slice data then does.
-    let mut d = Decoder::new(hevc_core::Budget::for_host());
+    let mut d = Decoder::new(hevc_core::Budget::for_host_of(64 << 20));
     let _ = d.decode_annexb(&s);
     assert_eq!(d.take_generated_refs(), vec![0]);
 
@@ -263,9 +263,23 @@ fn inter_slices_high_bit_depth_and_422_are_refused_by_name() {
         let mut s = headers(&cfg, &PpsCfg { init_qp: 26, ..Default::default() });
         let hdr = idr_slice_header(false, false, false, false);
         let mut e = CabacEnc::new(hdr, 0, 26);
-        all_dc_ctu(&mut e, false);
+        // all_dc_ctu's six units, without chroma syntax where there is none: with it the monochrome slice was no stream, and nobody saw (SR10786)
+        for _ in 0..6 {
+            e.split_cu(0, false);
+            e.dc_cu_fmt(1, cfg.chroma_format_idc);
+        }
         s.extend(nal(19, &e.finish().out));
-        assert!(!matches!(Decoder::new(hevc_core::Budget::for_host()).decode_annexb(&s), Err(Error::Unsupported(_))), "{what} is no longer refused by name");
+        // decoded, not merely "not refused by name": a refusal for room has another name (SR10786)
+        let mut d = Decoder::new(hevc_core::Budget::for_host_of(64 << 20));
+        assert_eq!(d.decode_annexb(&s), Ok(()), "{what}");
+        d.flush();
+        let f = d.take_frames();
+        assert_eq!(f.iter().map(|f| (f.width, f.height, f.bit_depth as u32)).collect::<Vec<_>>(), [(64, 48, cfg.bit_depth)], "{what}");
+        let grey = 1u16 << (cfg.bit_depth - 1);
+        match &f[0].planes16 {
+            Some(p) => assert!(p[0].len() == 64 * 48 && p[0].iter().all(|&v| v == grey), "{what}"),
+            None => assert!(f[0].planes[0].len() == 64 * 48 && f[0].planes[0].iter().all(|&v| v as u16 == grey), "{what}"),
+        }
     }
 }
 
@@ -429,7 +443,7 @@ fn picture_hash_sei_checks_the_decoded_picture() {
         rbsp.extend(payload);
         rbsp.push(0x80);
         s.extend(nal(40, &rbsp));
-        let mut d = Decoder::new(hevc_core::Budget::for_host());
+        let mut d = Decoder::new(hevc_core::Budget::for_host_of(64 << 20));
         d.decode_annexb(&s).expect("decode");
         d.flush();
         assert_eq!(d.take_frames().len(), 1);
@@ -464,7 +478,7 @@ fn picture_md5_sei_checks_the_decoded_picture() {
         rbsp.push(0x80);
         let mut s = all_dc_stream(false, None);
         s.extend(nal(40, &rbsp));
-        let mut d = Decoder::new(hevc_core::Budget::for_host());
+        let mut d = Decoder::new(hevc_core::Budget::for_host_of(64 << 20));
         d.decode_annexb(&s).expect("decode");
         d.flush();
         assert_eq!(d.take_frames().len(), 1);
@@ -527,7 +541,7 @@ fn constrained_intra_pred_substitutes_inter_neighbours() {
 #[test]
 fn generated_reference_is_grey_intra_and_never_output() {
     let (sps, _, geo, _) = unit(16, 16, 4);
-    let mut dpb = hevc_core::dpb::Dpb::new(hevc_core::Budget::for_host());
+    let mut dpb = hevc_core::dpb::Dpb::new(hevc_core::Budget::for_host_of(64 << 20));
     let i = dpb.generate_missing(5, true, &sps, &geo);
     let sps10 = Sps { bit_depth_luma: 10, bit_depth_chroma: 10, ..sps.clone() };
     let j = dpb.generate_missing(-3, false, &sps10, &geo);
@@ -540,7 +554,7 @@ fn generated_reference_is_grey_intra_and_never_output() {
         assert!(d.pic.planes.iter().all(|p| p.data.iter().all(|&v| v == grey)), "POC {poc} grey {grey}");
         assert!(d.pic.is_intra_at(0, 0) && d.pic.is_intra_at(15, 15));
     }
-    let mut out = std::collections::VecDeque::new();
+    let mut out = hevc_core::out::Out::default();
     dpb.bump_all(&mut out);
     assert!(out.is_empty(), "a generated picture is never output");
 }

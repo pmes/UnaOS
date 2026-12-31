@@ -20,6 +20,8 @@
 use alloc::vec;
 use alloc::vec::Vec;
 
+use crate::budget::Meter;
+use crate::limits;
 use crate::cabac::{init_type, Contexts, Engine};
 use crate::inter::{amvp, int_mv, merge_motion, predict_pu, wrap_mv, InterCtx, Part, Pb, PRED_BI, PRED_L0, PRED_L1};
 use crate::intra::{chroma_mode, chroma_mode_422, luma_mode, predict_rext, IntraRext, DC};
@@ -28,7 +30,7 @@ use crate::palette::PalettePredictor;
 use crate::ps::{Geometry, Pps, ScalingList, Sps, SCAN_ORDER};
 use crate::slice::{SliceHeader, SliceType};
 use crate::tables::*;
-use crate::transform::{add_residual, inverse_transform_range, inverse_ycgco_r, scale_range, transform_skip_range};
+use crate::transform::{add_residual, inverse_transform_range, inverse_ycgco, inverse_ycgco_r, scale_range, transform_skip_range};
 use crate::{Error, Result};
 
 mod palette_cu;
@@ -49,6 +51,7 @@ pub struct Storage {
 }
 
 pub struct SliceDecoder<'a> {
+    meter: &'a Meter,
     sps: &'a Sps,
     pps: &'a Pps,
     geo: &'a Geometry,
@@ -97,13 +100,15 @@ pub struct SliceDecoder<'a> {
     /// until the inverse colour transform.
     act: bool,
     act_res: [Vec<i32>; 3],
-    /// HEVC-BUDGET (SR2080): the CTBs this segment may still decode, and those it has.
+    /// SR2080: the coding tree blocks this segment may still decode for the film's work, and those it has.
     pub(crate) ctbs_left: u64,
     pub(crate) ctbs_done: u64,
 }
 
 impl<'a> SliceDecoder<'a> {
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
+        meter: &'a Meter,
         sps: &'a Sps,
         pps: &'a Pps,
         geo: &'a Geometry,
@@ -117,6 +122,7 @@ impl<'a> SliceDecoder<'a> {
     ) -> SliceDecoder<'a> {
         let slice_qp = sh.slice_qp(pps);
         SliceDecoder {
+            meter,
             sps,
             pps,
             geo,
@@ -222,11 +228,13 @@ impl<'a> SliceDecoder<'a> {
         }
         // qPY_PREV: SliceQpY at the first quantization group of a slice, a tile, or a wavefront row.
         self.reset_qp_prev = !self.sh.dependent_slice_segment_flag || self.first_in_tile(ts) || (wpp && self.row_start(ts, rs));
+        let tree = limits::samples(1 << (2 * g.log2_ctb), self.pic.chroma) as usize;
         loop {
             if self.ctbs_left == self.ctbs_done {
-                return Err(crate::budget::Over::Work.into());
+                return Err(Error::Refused(crate::Refused::Work));
             }
             self.ctbs_done += 1;
+            self.meter.charge(tree, limits::SAMPLE)?;
             self.coding_tree_unit()?;
             let end = self.eng.terminate() == 1;
             if wpp && (rs % w == 1 || (w > 1 && rs > 1 && g.tile_id[ts as usize] != g.tile_id[g.rs_to_ts[rs as usize - 2] as usize])) {
@@ -640,11 +648,11 @@ impl<'a> SliceDecoder<'a> {
         let cat = self.sps.chroma_array_type();
         let chroma_here = cat != 0 && (log2 > 2 || cat == 3);
         let (ccb, ccr) = if chroma_here { (cb, cr) } else if cat != 0 { (parent_cb, parent_cr) } else { (0, 0) };
-        // HEVCREXTSCC (SR357) 7.3.8.10: tu_residual_act_flag in an inter coding unit or a 2Nx2N intra one with
-        // intra_chroma_pred_mode 4.
+        // HEVCREXTSCC (SR357) 7.3.8.10: tu_residual_act_flag in an inter coding unit or an intra one whose every
+        // intra_chroma_pred_mode is 4: one, or four of NxN (SCCIBC SR10774).
         self.act = (cbf_luma || ccb != 0 || ccr != 0)
             && self.pps.scc.residual_adaptive_colour_transform_enabled_flag
-            && (!self.cu_intra || (self.nxn_cmodes.is_none() && self.chroma_dm[0]))
+            && (!self.cu_intra || self.chroma_dm[..if self.nxn_cmodes.is_some() { 4 } else { 1 }].iter().all(|&dm| dm))
             && self.eng.decision(TU_ACT) == 1;
         if self.act {
             let n = 1usize << (2 * log2);
@@ -1096,12 +1104,15 @@ impl<'a> SliceDecoder<'a> {
         };
         let max_merge = self.sh.max_num_merge_cand;
         let merge = skip || self.eng.decision(MERGE_FLAG) == 1;
-        let motion = if merge {
+        let mut motion = if merge {
             let idx = if max_merge > 1 { self.tr_ctx(MERGE_IDX, 1, max_merge - 1) } else { 0 };
             let mut mm = merge_motion(self.pic, self.geo, &ctx, self.sh, self.pps, pb, idx as usize);
             // HEVCREXTSCC (SR357, SPEC-CHECK): integer vectors under use_integer_mv_flag.
-            if self.sh.use_integer_mv_flag {
-                mm.mv = mm.mv.map(int_mv);
+            // SCCIBC (SR10774): and to the current picture, whatever that flag says.
+            for x in 0..2 {
+                if self.sh.use_integer_mv_flag || ctx.is_cur(x, mm.ref_idx[x]) {
+                    mm.mv[x] = int_mv(mm.mv[x]);
+                }
             }
             mm
         } else {
@@ -1126,12 +1137,21 @@ impl<'a> SliceDecoder<'a> {
                 if m.uses(x) {
                     let mvp = amvp(self.pic, self.geo, &ctx, self.sh, pb, x, m.ref_idx[x] as usize)[flag[x] as usize];
                     // HEVCREXTSCC (SR357): under use_integer_mv_flag MvdLX is in integer samples and the predictor floored.
-                    let (mvp, s) = if self.sh.use_integer_mv_flag { (int_mv(mvp), 2) } else { (mvp, 0) };
+                    // SCCIBC (SR10774): and to the current picture, whatever that flag says.
+                    let (mvp, s) = if self.sh.use_integer_mv_flag || ctx.is_cur(x, m.ref_idx[x]) { (int_mv(mvp), 2) } else { (mvp, 0) };
                     m.mv[x] = [wrap_mv(mvp[0] + (mvd[x][0] << s)), wrap_mv(mvp[1] + (mvd[x][1] << s))];
                 }
             }
             m
         };
+        // SCCIBC (SR10774, SR10780): where the current picture is held in two versions, an 8x8 block of two different vectors, neither of whole
+        // samples, keeps the first alone, merged or coded.
+        let whole = |v: [i32; 2]| (v[0] | v[1]) & 3 == 0;
+        let [a, b] = motion.mv;
+        if motion.pred == 3 && (pb.w, pb.h) == (8, 8) && self.pps.two_versions(self.sps) && !whole(a) && !whole(b) && (a != b || motion.ref_poc[0] != motion.ref_poc[1]) {
+            motion.pred = 1;
+            ctx.complete(&mut motion);
+        }
         if !self.ibc_region_ok(&ctx, pb, &motion) {
             return Err(Error::Unsupported("intra block copy outside the decoded region (HEVCREXT-SCC)"));
         }
@@ -1350,23 +1370,27 @@ impl<'a> SliceDecoder<'a> {
 
     /// The scaling qP of component `c` (8.6.1 Qp'Y / Qp'Cb / Qp'Cr; HEVCREXTTOOLS SR345: + CuQpOffsetCb / Cr), lifted from
     /// residual so the palette escape shares it. HEVCREXTSCC (SR357, SPEC-CHECK): in a transform unit with
-    /// tu_residual_act_flag, + PpsActQpOffset + SliceActQpOffset of the component, clamped at 0.
+    /// tu_residual_act_flag, + PpsActQpOffset + SliceActQpOffset of the component, clamped at 0: for chroma in the place of the PPS's and the
+    /// slice's ordinary offsets (HEVCJOIN SR10780: two readers' memory of 8.6.1; no conformance stream sets both, so none tells).
     fn qp_prime(&self, c: usize) -> i32 {
         let bd = if c == 0 { self.sps.bit_depth_luma } else { self.sps.bit_depth_chroma };
         let off = 6 * (bd as i32 - 8);
         let qp = if c == 0 {
             self.qp_y + off
         } else {
-            let (po, so, co) = if c == 1 {
+            let (mut po, mut so, co) = if c == 1 {
                 (self.pps.cb_qp_offset, self.sh.cb_qp_offset, self.cu_qp_offset.0)
             } else {
                 (self.pps.cr_qp_offset, self.sh.cr_qp_offset, self.cu_qp_offset.1)
             };
+            if self.act {
+                (po, so) = (self.pps.scc.act_qp_offset[c], self.sh.slice_act_qp_offset[c]);
+            }
             let qpi = (self.qp_y + po + so + co).clamp(-off, 57);
             // 8.6.1: Table 8-10 at ChromaArrayType 1, else Min(qPi, 51) (HEVCREXT SR334).
             (if self.sps.chroma_array_type() == 1 { qpc_420(qpi) } else { qpi.min(51) }) + off
         };
-        if self.act { (qp + self.pps.scc.act_qp_offset[c] + self.sh.slice_act_qp_offset[c]).max(0) } else { qp }
+        if self.act && c == 0 { (qp + self.pps.scc.act_qp_offset[0] + self.sh.slice_act_qp_offset[0]).max(0) } else { qp }
     }
 
     /// Add a block's residual to its prediction, or (HEVCREXTSCC) hold it for the transform unit's inverse colour
@@ -1379,12 +1403,12 @@ impl<'a> SliceDecoder<'a> {
         }
     }
 
-    /// HEVCREXTSCC 8.6.8: the transform unit's three residuals through the inverse YCgCo-R, then added (ChromaArrayType 3:
+    /// HEVCREXTSCC 8.6.8: the transform unit's three residuals through the inverse YCgCo-R (lossless) or YCgCo (lossy), then added (ChromaArrayType 3:
     /// every component at (x0, y0), nTbS 1 << log2).
     fn act_finish(&mut self, x0: usize, y0: usize, log2: u32) {
         self.act = false;
         let [mut ry, mut rcb, mut rcr] = core::mem::take(&mut self.act_res);
-        inverse_ycgco_r(&mut ry, &mut rcb, &mut rcr);
+        (if self.cu_bypass { inverse_ycgco_r } else { inverse_ycgco })(&mut ry, &mut rcb, &mut rcr);
         let (bdy, bdc) = (self.sps.bit_depth_luma, self.sps.bit_depth_chroma);
         add_residual(&mut self.pic.planes[0], x0, y0, log2, &ry, bdy);
         add_residual(&mut self.pic.planes[1], x0, y0, log2, &rcb, bdc);
@@ -1408,6 +1432,11 @@ impl<'a> SliceDecoder<'a> {
             let (xr, yr) = (pb.x + (mv[0] >> 2), pb.y + (mv[1] >> 2));
             let (xe, ye) = (xr + pb.w - 1 + ox, yr + pb.h - 1 + oy);
             if !self.avail(pb.x, pb.y, xr - ox, yr - oy) || !self.avail(pb.x, pb.y, xe, ye) {
+                return false;
+            }
+            // HEVCJOIN (SR10776): and it lies wholly left of the coding unit or wholly above it: availability goes by blocks of 4x4, and takes the
+            // unit's own first one, or its first prediction block, for decoded.
+            if xe >= pb.xc && ye >= pb.yc {
                 return false;
             }
             let l = self.sps.log2_ctb;

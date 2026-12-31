@@ -1,0 +1,72 @@
+diff --git a/unaos/libs/media/hevc_core/Cargo.toml b/unaos/libs/media/hevc_core/Cargo.toml
+index 9ffc697156..6f729dea64 100644
+--- a/unaos/libs/media/hevc_core/Cargo.toml
++++ b/unaos/libs/media/hevc_core/Cargo.toml
+@@ -16,6 +16,8 @@ description = "HEVCPARSE (SR199): a from-specification H.265 / HEVC bitstream pa
+ # raise: 156 since the join (SR10770): the 32-bit transform gives its block out as a list, no larger than the block
+ [dependencies]
+ h264_core = { path = "../h264_core" }
++# DECJOIN (LEDGER SR2233): in the bench's tree it comes by h264_core.
++budget_core = { path = "../../sys/budget_core" }
+ # HEVCLEVELLINE (LEDGER SR368, HEVCSEI-MD5): the second runtime dep — crypto_core's MD5 (no_std, zero dependencies) checks
+ # the picture MD5 SEI (`sei::plane_md5`); the conformance walker's output md5 (HEVCCONF-MD5 SR365) uses the same digest.
+ crypto_core = { path = "../../sys/crypto_core" }
+diff --git a/unaos/libs/media/hevc_core/src/lib.rs b/unaos/libs/media/hevc_core/src/lib.rs
+index b4298329a7..fafa4f3c9c 100644
+--- a/unaos/libs/media/hevc_core/src/lib.rs
++++ b/unaos/libs/media/hevc_core/src/lib.rs
+@@ -111,7 +111,7 @@ pub mod tables;
+ pub mod transform;
+ 
+ pub use decoder::Decoder;
+-pub use h264_core::budget::{self, Budget, Refused};
++pub use budget_core::{self as budget, Budget, Refused}; // DECJOIN (SR2233): by h264_core in the bench's tree
+ pub use h264_core::{ChromaFormat, Frame};
+ pub use limits::picture_work;
+ 
+@@ -165,7 +165,6 @@ impl From<h264_core::Error> for Error {
+             h264_core::Error::Truncated => Error::Truncated,
+             h264_core::Error::Invalid(s) => Error::Invalid(s),
+             h264_core::Error::Unsupported(s) => Error::Unsupported(s),
+-            h264_core::Error::Refused(r) => Error::Refused(r),
+         }
+     }
+ }
+diff --git a/unaos/libs/media/hevc_core/src/nal.rs b/unaos/libs/media/hevc_core/src/nal.rs
+index 0ce4137b19..46f14f76ec 100644
+--- a/unaos/libs/media/hevc_core/src/nal.rs
++++ b/unaos/libs/media/hevc_core/src/nal.rs
+@@ -10,7 +10,7 @@ use alloc::vec::Vec;
+ 
+ use crate::{Error, Result};
+ 
+-pub use h264_core::nal::{annexb_units, each_length_prefixed, length_prefixed_units, unescape};
++pub use h264_core::nal::{annexb_units, length_prefixed_units, unescape};
+ 
+ /// nal_unit_type values (Table 7-1).
+ pub const TRAIL_N: u8 = 0;
+@@ -180,3 +180,24 @@ pub fn parse_hvcc(d: &[u8]) -> Result<HvcConfig> {
+     }
+     Ok(c)
+ }
++
++// ---- DECJOIN (LEDGER SR2233): a second home. The bench's h264_core has this function (its src/nal.rs, 6d0a670f3), and hevc_core there re-exports it.
++// This tree's h264_core has not: it goes, for the line above, when that crate comes. ----
++/// [`length_prefixed_units`] handed to `f` one at a time (CODECSIZE, SR10631), up to the first bad length.
++pub fn each_length_prefixed<'a>(data: &'a [u8], len_size: usize, mut f: impl FnMut(&'a [u8])) -> Result<()> {
++    if !(1..=4).contains(&len_size) || len_size == 3 {
++        return Err(Error::Invalid("NAL length size not 1, 2 or 4"));
++    }
++    let mut p = 0;
++    while p < data.len() {
++        let size = data.get(p..p + len_size).ok_or(Error::Truncated)?;
++        let n = size.iter().fold(0usize, |n, &b| (n << 8) | b as usize);
++        p += len_size;
++        let unit = data.get(p..p + n).ok_or(Error::Truncated)?;
++        if n > 0 {
++            f(unit);
++        }
++        p += n;
++    }
++    Ok(())
++}

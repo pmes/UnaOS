@@ -5,6 +5,10 @@
 //! shared copy with h264_core's tests/structure.rs).
 #![allow(dead_code)]
 
+// hevc_core's own unit tests take this file too, and that crate has no std (SR10783)
+extern crate alloc;
+#[allow(unused_imports)]
+use alloc::{vec, vec::Vec};
 use h264_core::tables::{RANGE_TAB_LPS, TRANS_IDX_LPS, TRANS_IDX_MPS};
 use hevc_core::cabac::initial_contexts;
 use hevc_core::tables::*;
@@ -671,6 +675,11 @@ pub struct PpsCfg {
     pub sign_hiding: bool,
     pub deblocking_disabled: bool,
     pub cb_qp_offset: i32,
+    /// HEVCJOIN (SR10782): deblocking_filter_override_enabled_flag, with `deblocking_disabled`; pps_cr_qp_offset;
+    /// pps_slice_chroma_qp_offsets_present_flag.
+    pub deblocking_override: bool,
+    pub cr_qp_offset: i32,
+    pub slice_chroma_qp: bool,
 }
 
 pub fn pps_rbsp(c: &PpsCfg) -> Vec<u8> {
@@ -731,8 +740,8 @@ pub fn pps_rbsp_scc(c: &PpsCfg, x: &PpsInter, r: &PpsRext, scc: Option<&PpsScc>)
     b.flag(r.transform_skip); // transform_skip_enabled_flag
     b.bit(0); // cu_qp_delta_enabled_flag
     b.se(c.cb_qp_offset);
-    b.se(0);
-    b.bit(0);
+    b.se(c.cr_qp_offset);
+    b.flag(c.slice_chroma_qp); // pps_slice_chroma_qp_offsets_present_flag
     b.flag(x.weighted_pred);
     b.flag(x.weighted_bipred);
     b.flag(r.transquant_bypass); // transquant_bypass_enabled_flag
@@ -741,7 +750,7 @@ pub fn pps_rbsp_scc(c: &PpsCfg, x: &PpsInter, r: &PpsRext, scc: Option<&PpsScc>)
     b.bit(1); // pps_loop_filter_across_slices_enabled_flag
     if c.deblocking_disabled {
         b.bit(1); // deblocking_filter_control_present_flag
-        b.bit(0); // override enabled
+        b.flag(c.deblocking_override); // override enabled
         b.bit(1); // pps_deblocking_filter_disabled_flag
     } else {
         b.bit(0);
@@ -868,6 +877,11 @@ pub struct SliceCfg {
     /// HEVCCONCEALWEIGHTEDSLICES (SR1067): a segment after the first: (slice_segment_address, its Ceil(Log2(PicSizeInCtbsY)) bits,
     /// dependent_slice_segment_flag when the PPS enables dependent segments); None: the first segment.
     pub segment: Option<(u32, u32, Option<bool>)>,
+    /// HEVCJOIN (SR10782): the SPS has SAO on (slice_sao_luma_flag and _chroma_flag 0 are written); the PPS allows a deblocking override (the flag 0
+    /// is written); slice_cb_qp_offset and slice_cr_qp_offset, when the PPS says they are there.
+    pub sps_sao: bool,
+    pub deblocking_override: bool,
+    pub chroma_qp_offset: Option<[i32; 2]>,
 }
 
 pub fn slice_header(c: &SliceCfg) -> BitWriter {
@@ -906,6 +920,9 @@ pub fn slice_header_scc(c: &SliceCfg, s: &SliceScc) -> BitWriter {
         if c.sps_tmvp {
             b.flag(c.tmvp);
         }
+    }
+    if c.sps_sao {
+        b.u(0, 2);
     }
     if c.slice_type != 2 {
         let total = c.neg.iter().chain(c.pos.iter()).filter(|e| e.1).count() as u32;
@@ -972,10 +989,16 @@ pub fn slice_header_scc(c: &SliceCfg, s: &SliceScc) -> BitWriter {
         }
     }
     b.se(0); // slice_qp_delta
+    for v in c.chroma_qp_offset.into_iter().flatten() {
+        b.se(v);
+    }
     if let Some(o) = s.act_qp_offset {
         for v in o {
             b.se(v);
         }
+    }
+    if c.deblocking_override {
+        b.bit(0); // deblocking_filter_override_flag
     }
     if !c.deblocking_disabled {
         b.bit(1); // slice_loop_filter_across_slices_enabled_flag
@@ -1132,12 +1155,11 @@ impl CabacEnc {
                     self.tb(v, cmax);
                 }
             }
-            self.bypass(final_copy as u32);
+            self.decision(PALETTE_COPY_ABOVE, final_copy as u32); // SCCIBC (SR10774): in context
             self.decision(PALETTE_TRANSPOSE, cu.transpose as u32);
         }
         let (mut pos, mut prev_copy, mut remaining) = (0usize, false, idc.len());
         for r in cu.runs {
-            let ic = at(pos);
             if max_idx > 0 && pos >= n && !prev_copy {
                 if remaining > 0 && pos < total - 1 {
                     self.decision(PALETTE_COPY_ABOVE, r.copy as u32);
@@ -1154,7 +1176,7 @@ impl CabacEnc {
                 if remaining > 0 || r.copy != final_copy {
                     let m = (total - pos - 1 - remaining - final_copy as usize) as u32;
                     if m > 0 {
-                        self.palette_run(r.len as u32 - 1, m, r.copy, if r.copy { 0 } else { cu.map[ic] as u32 });
+                        self.palette_run(r.len as u32 - 1, m, r.copy, if r.copy { 0 } else { idc[idc.len() - remaining - 1] }); // SCCIBC: the index as coded
                     } else {
                         assert_eq!(r.len, 1);
                     }

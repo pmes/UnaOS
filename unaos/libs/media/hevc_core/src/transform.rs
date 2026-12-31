@@ -224,6 +224,16 @@ pub fn inverse_ycgco_r(ry: &mut [i32], rcb: &mut [i32], rcr: &mut [i32]) {
     }
 }
 
+/// SCCIBC (SR10774) 8.6.8 for a coding unit that is not cu_transquant_bypass: the YCgCo transform without lifting.
+pub fn inverse_ycgco(ry: &mut [i32], rcb: &mut [i32], rcr: &mut [i32]) {
+    for ((y, cb), cr) in ry.iter_mut().zip(rcb.iter_mut()).zip(rcr.iter_mut()) {
+        let tmp = *y - *cb;
+        *y += *cb;
+        *cb = tmp - *cr;
+        *cr += tmp;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

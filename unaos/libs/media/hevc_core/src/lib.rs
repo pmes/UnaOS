@@ -13,7 +13,6 @@
 //! | [`ps`]          | 7.3.3 profile_tier_level, 7.3.2.1-3 VPS / SPS / PPS, 7.3.4 scaling lists, 7.3.7 st_ref_pic_set, E.2 VUI / HRD, 6.5 scans and tiles |
 //! | [`slice`]       | 7.3.6 slice segment header, pred_weight_table, lists modification, entry points |
 //! | [`tables`]      | the constant tables (9.3.2.2 init values, 8.4.4.2.6, 8.6.2, 8.6.4.2, 8-10, 8-12) |
-//! | [`budget`]      | what a stream may ask: a picture's size, the bytes held, the work of a call (SR2080) |
 //! | [`cabac`]       | 9.3 CABAC over h264_core's engine: initialisation, WPP storage, binarizations   |
 //! | [`ctu`]         | 7.3.8 slice segment data: SAO syntax, coding quadtree, coding unit, transform tree, residual coding; 8.6.1 QP |
 //! | [`intra`]       | 8.4.2 / 8.4.3 intra modes, 8.4.4.2 reference samples, filtering, planar / DC / angular |
@@ -80,10 +79,17 @@
 
 extern crate alloc;
 
-#[cfg(feature = "std")]
+#[cfg(any(feature = "std", test))]
 extern crate std;
 
-pub mod budget;
+/// The writer of streams the tests under tests/ use, for a test that has to see inside.
+#[cfg(test)]
+extern crate self as hevc_core;
+#[cfg(test)]
+#[allow(dead_code)]
+#[path = "../tests/common/mod.rs"]
+mod kit;
+
 pub mod cabac;
 pub mod ctu;
 pub mod deblock;
@@ -92,7 +98,9 @@ pub mod dpb;
 pub mod inter;
 pub mod intra;
 pub mod level;
+pub mod limits;
 pub mod nal;
+pub mod out;
 pub mod palette;
 pub mod picture;
 pub mod ps;
@@ -102,9 +110,10 @@ pub mod slice;
 pub mod tables;
 pub mod transform;
 
-pub use budget::Budget;
 pub use decoder::Decoder;
-pub use h264_core::Frame;
+pub use budget_core::{self as budget, Budget, Refused}; // DECJOIN (SR2233): by h264_core in the bench's tree
+pub use h264_core::{ChromaFormat, Frame};
+pub use limits::picture_work;
 
 /// Every way a parse or decode can fail.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -116,6 +125,24 @@ pub enum Error {
     /// A valid stream this decoder refuses by name (high bit depth, 4:2:2 / 4:4:4, range extensions, constrained intra
     /// prediction in inter slices).
     Unsupported(&'static str),
+    /// CODECSIZE (SR10637): perhaps a good stream, but past the caller's [`Budget`], out of memory, or stopped.
+    Refused(Refused),
+}
+
+impl From<Refused> for Error {
+    fn from(r: Refused) -> Error {
+        Error::Refused(r)
+    }
+}
+
+impl Error {
+    /// Whether the picture was refused for what it would take, not for what it says, and by which limit.
+    pub fn refusal(&self) -> Option<Refused> {
+        match self {
+            Error::Refused(r) => Some(*r),
+            _ => None,
+        }
+    }
 }
 
 impl core::fmt::Display for Error {
@@ -124,6 +151,7 @@ impl core::fmt::Display for Error {
             Error::Truncated => f.write_str("hevc: truncated"),
             Error::Invalid(s) => write!(f, "hevc: invalid ({s})"),
             Error::Unsupported(s) => write!(f, "hevc: unsupported ({s})"),
+            Error::Refused(r) => write!(f, "hevc: {}", r.words()),
         }
     }
 }
