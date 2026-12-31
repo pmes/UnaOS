@@ -3796,9 +3796,10 @@ build_user_hello_x86() {
     echo -e "${COLOR_YELLOW}⚡ Building x86 ring-3 user blob (crates/user-blob-x86 → target/hello.bin)...${COLOR_RESET}"
     mkdir -p "${WORKSPACE_DIR}/target"
     cd "$WORKSPACE_DIR/crates/user-blob-x86"
-    RUSTFLAGS="-C link-arg=-T${WORKSPACE_DIR}/crates/user-blob-x86/user-blob-x86.ld" \
+    RUSTFLAGS="-C link-arg=-T${WORKSPACE_DIR}/crates/user-blob-x86/user-blob-x86.ld -C link-arg=--emit-relocs" \
       cargo build --release -Z json-target-spec
     cd "$WORKSPACE_DIR"
+    native_gate --flat "${WORKSPACE_DIR}/crates/user-blob-x86/target/x86_64-unknown-none/release/user-blob-x86"   # SR11077: copied to a page as it is, so no address may be in it
     "$TOOLBIN/llvm-objcopy" -O binary --only-section=.text \
       "${WORKSPACE_DIR}/crates/user-blob-x86/target/x86_64-unknown-none/release/user-blob-x86" \
       "${WORKSPACE_DIR}/target/hello.bin"
@@ -3830,6 +3831,13 @@ USER_XWIN_VA_X86=$((0x10000200000))
 #   fixed model: the in-window span (max end - min vaddr) must be <= 16384 — the bound the loader enforces
 #   elf model:   span + stack (PT_GNU_STACK p_memsz, default 64 KiB) + one guard page <= USER_WINDOW_BYTES
 # and the file itself must be <= USER_WINDOW_BYTES (the readers' cap). Prints the model and the numbers.
+# NATIVEPIE (SR11077): the link gate. What a launch would refuse, a build does not stage: the kernel's own relocation reader
+# (elf_core::native) reads the program here. `--at <window> <program>...`, or `--flat <linked with --emit-relocs>...`.
+native_gate() {
+    ( cd "${WORKSPACE_DIR}/.." && cargo run --release -q -p elf_core --example native_gate -- "$@" ) \
+      || { echo -e "${COLOR_RED}ERROR: a native program carries addresses its loader cannot put right (NATIVEGATE above)${COLOR_RESET}"; exit 1; }
+}
+
 user_elf_window_check() {
     local f="$1" lbl="$2" sz out
     sz="$(wc -c < "$f" | tr -d ' ')"
@@ -3837,73 +3845,63 @@ user_elf_window_check() {
     out="$(python3 - "$f" "$USER_WINDOW_BYTES" "$USER_XWIN_VA_X86" <<'PY'
 import struct, sys
 b = open(sys.argv[1], 'rb').read(); cap = int(sys.argv[2]); xva = int(sys.argv[3])
-phoff, = struct.unpack_from('<Q', b, 32); phent, phnum = struct.unpack_from('<HH', b, 54)
+etype, = struct.unpack_from('<H', b, 16); phoff, = struct.unpack_from('<Q', b, 32); phent, phnum = struct.unpack_from('<HH', b, 54)
 loads, stack = [], 0
 for i in range(phnum):
     t, fl, off, va, pa, fs, ms, al = struct.unpack_from('<IIQQQQQQ', b, phoff + i * phent)
     if t == 1: loads.append((va, ms))
     if t == 0x6474E551: stack = ms
 lo = min(v for v, _ in loads); hi = max(v + m for v, m in loads)
-if lo >= xva:
+if etype == 3 or lo >= xva:   # NATIVEPIE: a position-independent program is linked at 0 and put at the window's start
+    base = 0 if etype == 3 else xva
     st = ((stack + 0xFFF) & ~0xFFF) if stack else 65536
-    need = (hi - xva) + st + 4096
+    need = (hi - base) + st + 4096
     print("model=elf span=%d stack=%d need=%d cap=%d" % (hi - lo, st, need, cap)); sys.exit(0 if need <= cap and st <= (1 << 20) else 1)
-print("model=fixed span=%d cap=16384" % (hi - lo)); sys.exit(0 if hi - lo <= 16384 else 1)
+print("fixed at %#x, not at the ELF window" % lo); sys.exit(1)
 PY
 )" || { echo -e "${COLOR_RED}ERROR: ${lbl} does not fit its ring-3 window: ${out}${COLOR_RESET}"; exit 1; }
     echo -e "   ${lbl}: ${sz} B file, ${out}"
+    native_gate --at "$USER_XWIN_VA_X86" "$f"
     bash "${WORKSPACE_DIR}/scripts/elf-entry-check.sh" "$f" || { echo -e "${COLOR_RED}ERROR: ${lbl} cannot run at its entry (LUMENCRASH gate, scripts/elf-entry-check.sh)${COLOR_RESET}"; exit 1; }   # LUMENCRASH M4 (B326): a GOT load through a discarded .got, a dangling RIP-relative target, or a ring-0 instruction at entry is refused here, not as a #GP on metal
 }
 
-# WINX-5: build the x86_64 static ELF64 EL0 PERSISTENCE program (crates/user-stat → target/STAT-X86.ELF).
-# The x86 twin of the aarch64 STAT.ELF build in build_user_aarch64(): same crate, same app logic, same
-# linker-script SHAPE (crates/user-stat/user-stat-x86.ld — two PT_LOAD segments via a PHDRS clause);
-# only the per-arch syscall stubs and the target differ. `-z max-page-size=0x1000` packs the segments on
-# 4 KiB boundaries so the image fits the kernel's 16 KiB slot window.
-#
-# The crate's .cargo/config.toml defaults to the aarch64 target, so `--target` is passed EXPLICITLY here
-# to override it; the two builds therefore land in separate target subdirectories and never clobber each
-# other's artifacts. The output keeps a distinct name (STAT-X86.ELF) for the same reason — both arches'
-# images live in the one shared target/ directory, and the staging steps pick the right one.
-build_user_stat_x86() {
+# NATIVEPIE (SR11077): the native programs that are not linked at the ELF window's address: position-independent, linked at 0
+# by lld's own layout (no link script), their relocations kept for the loader, which puts them at the window's start and
+# applies them. The note of `.note.unaos.app` gets its PT_NOTE and the stack its PT_GNU_STACK from the linker.
+USER_PIE_FLAGS="-C relocation-model=pic -C link-arg=-pie -C link-arg=--no-dynamic-linker -C link-arg=-z -C link-arg=max-page-size=0x1000 -C link-arg=-z -C link-arg=stack-size=0x10000"
+# build_user_pie <x86_64|aarch64> <crate> <file in target/> <what it is, for the log> [cargo features]
+build_user_pie() {
+    local arch="$1" crate="$2" out="$3" what="$4" feats="${5:-}"
     local TOOLBIN; TOOLBIN="$(rustc --print sysroot)/lib/rustlib/$(rustc -vV | awk '/host/{print $2}')/bin"
-    echo -e "${COLOR_YELLOW}⚡ Building x86 EL0 persistence static-ELF program (crates/user-stat → target/STAT-X86.ELF)...${COLOR_RESET}"
+    local dir="${WORKSPACE_DIR}/crates/${crate}" f="${WORKSPACE_DIR}/target/${out}" spec mach window
+    case "$arch" in
+        x86_64)  spec=x86_64-unknown-none; mach=3e00; window="$USER_XWIN_VA_X86" ;;
+        aarch64) spec=aarch64-base;        mach=b700; window="$USER_XWIN_VA_ARM" ;;
+        *) echo -e "${COLOR_RED}ERROR: build_user_pie: no such machine: ${arch}${COLOR_RESET}"; exit 1 ;;
+    esac
+    # A directory per machine and feature set: the flags and features are part of cargo's fingerprint, so a shared one
+    # would link every image anew at each call, and a failed build could leave the previous image to be staged.
+    local tdir="${dir}/target/pie-${arch}${feats:+-$feats}"
+    echo -e "${COLOR_YELLOW}⚡ Building ${arch} ring-3 ${what} (crates/${crate}${feats:+ [$feats]} → target/${out}, position-independent)...${COLOR_RESET}"
     mkdir -p "${WORKSPACE_DIR}/target"
-    cd "$WORKSPACE_DIR/crates/user-stat"
-    RUSTFLAGS="-C link-arg=-T${WORKSPACE_DIR}/crates/user-stat/user-stat-x86.ld -C link-arg=-z -C link-arg=max-page-size=0x1000" \
-      cargo build --release -Z json-target-spec --target "${WORKSPACE_DIR}/x86_64-unknown-none.json"
+    cd "$dir"
+    RUSTFLAGS="$USER_PIE_FLAGS" cargo build --release -Z json-target-spec --target "${WORKSPACE_DIR}/${spec}.json" --target-dir "$tdir" --bin "$crate" ${feats:+--features "$feats"}
     cd "$WORKSPACE_DIR"
-    emit_user_syms "${WORKSPACE_DIR}/crates/user-stat/target/x86_64-unknown-none/release/user-stat" STAT  # PROFILE2 M3: target/APPS/<NAME>.syms, BEFORE the strip
-    "$TOOLBIN/llvm-objcopy" --strip-all \
-      "${WORKSPACE_DIR}/crates/user-stat/target/x86_64-unknown-none/release/user-stat" \
-      "${WORKSPACE_DIR}/target/STAT-X86.ELF"
-    # The same three checks the aarch64 STAT build makes, plus the e_machine one that matters here: the
-    # loader rejects a wrong-arch image, and staging an aarch64 STAT.ELF on x86 media would be a
-    # confusing bench failure rather than an obvious build failure.
-    [ -s "${WORKSPACE_DIR}/target/STAT-X86.ELF" ] || { echo -e "${COLOR_RED}ERROR: STAT-X86.ELF missing/empty — x86 STAT build failed${COLOR_RESET}"; exit 1; }
-    local smag; smag="$(head -c 4 "${WORKSPACE_DIR}/target/STAT-X86.ELF" | od -An -tx1 | tr -d ' \n')"
-    [ "$smag" = "7f454c46" ] || { echo -e "${COLOR_RED}ERROR: STAT-X86.ELF does not start with the ELF magic; first 4 bytes = ${smag}${COLOR_RESET}"; exit 1; }
-    local smach; smach="$(od -An -tx1 -j18 -N2 "${WORKSPACE_DIR}/target/STAT-X86.ELF" | tr -d ' \n')"
-    [ "$smach" = "3e00" ] || { echo -e "${COLOR_RED}ERROR: STAT-X86.ELF e_machine is ${smach}, want 3e00 (EM_X86_64=62 LE)${COLOR_RESET}"; exit 1; }
-    local ssz; ssz="$(wc -c < "${WORKSPACE_DIR}/target/STAT-X86.ELF" | tr -d ' ')"
-    user_elf_window_check "${WORKSPACE_DIR}/target/STAT-X86.ELF" "STAT-X86.ELF"   # RING3WIN: was `[ size -le 16384 ]`; now the layout-aware gate against USER_WINDOW_BYTES
-    echo -e "${COLOR_GREEN}✅ x86 static-ELF EL0 persistence program: STAT-X86.ELF (${ssz} B)${COLOR_RESET}"
+    local bin="${tdir}/${spec}/release/${crate}"
+    [ "$arch" = x86_64 ] && emit_user_syms "$bin" "${out%-X86.ELF}"   # PROFILE2 M3: target/APPS/<NAME>.syms, BEFORE the strip
+    "$TOOLBIN/llvm-objcopy" --strip-all "$bin" "$f"
+    [ -s "$f" ] || { echo -e "${COLOR_RED}ERROR: ${out} missing/empty${COLOR_RESET}"; exit 1; }
+    [ "$(head -c 4 "$f" | od -An -tx1 | tr -d ' \n')" = "7f454c46" ] || { echo -e "${COLOR_RED}ERROR: ${out} does not start with the ELF magic${COLOR_RESET}"; exit 1; }
+    # Both machines' images share target/: one staged on the other's media would be a refusal at launch, not here.
+    local m; m="$(od -An -tx1 -j18 -N2 "$f" | tr -d ' \n')"
+    [ "$m" = "$mach" ] || { echo -e "${COLOR_RED}ERROR: ${out} e_machine is ${m}, want ${mach} (${arch})${COLOR_RESET}"; exit 1; }
+    if [ "$arch" = x86_64 ]; then user_elf_window_check "$f" "$out"; else native_gate --at "$window" "$f"; fi
+    echo -e "${COLOR_GREEN}✅ ${arch} ring-3 ${what}: ${out} ($(wc -c < "$f" | tr -d ' ') B)${COLOR_RESET}"
 }
 
-# WINX-7: build the x86_64 static ELF64 EL0 MINI-VUG program (crates/user-vug → target/VUG-X86.ELF).
-# The x86 twin of the aarch64 VUG.ELF build in build_user_aarch64(), and the exact shape of
-# build_user_stat_x86 above: same crate, same app logic, same linker-script SHAPE
-# (crates/user-vug/user-vug-x86.ld — two PT_LOAD segments via a PHDRS clause); only the per-arch
-# syscall stubs and the target differ.
-#
-# Unlike STAT, this program exercises the WINX-7 verbs — SYS_THREAD_SPAWN/JOIN/EXIT, SYS_FUTEX and
-# SYS_INPUT_POLL — so a build of it that links is also the first end-to-end statement that those
-# stubs and those numbers agree with the kernel's.
-#
-# The crate's .cargo/config.toml defaults to the aarch64 target, so `--target` is passed EXPLICITLY
-# here to override it; the two builds land in separate target subdirectories and never clobber each
-# other. The output keeps a distinct name (VUG-X86.ELF) because both arches' images share one
-# target/ directory and the staging steps pick the right one.
+# WINX-5: the persistence program (crates/user-stat → target/STAT-X86.ELF; -X86 because both machines' images share target/).
+build_user_stat_x86() { build_user_pie x86_64 user-stat STAT-X86.ELF "persistence program"; }
+
 # VUGSCENE: one image of crates/user-vug, named by $1 (the target/ basename) and built with the cargo
 # features in $2. Three images come out of the same source — see the LOD_PIN note in crates/user-vug:
 #
@@ -3915,52 +3913,19 @@ build_user_stat_x86() {
 #                                `m` cycles its three screens, the classic wireframe (Mode::Wire), the
 #                                painter's-algorithm faceted crystal (Mode::Solid) and the BeBox tribute.
 #                                For a very slow machine, and for history. It replaces the shard
-#                                raytracer rather than joining it — both do not fit one 0x2000 .text.
+#                                raytracer rather than joining it.
 #
 # `bg`/`run` take a path and no argv on either arch (shell.rs: `match args.first()`), so a build feature is
 # the only channel a pin can travel down. The three land on the media as VUG.ELF / VUGC.ELF / VUGX.ELF —
 # all 8.3-clean, all in the FAT root beside STAT.ELF and PULSE.ELF.
 #
-# `--target-dir` keeps the three cargo builds apart: the feature set is part of the fingerprint, so a shared
-# directory would rebuild (and relink) the whole crate on every call, and a stale artifact could be picked
-# up by the objcopy of the NEXT image if a build ever failed after the first.
-build_one_vug_x86() {
-    local out="$1" feats="$2"
-    local TOOLBIN; TOOLBIN="$(rustc --print sysroot)/lib/rustlib/$(rustc -vV | awk '/host/{print $2}')/bin"
-    echo -e "${COLOR_YELLOW}⚡ Building x86 EL0 mini-vug static-ELF program (crates/user-vug${feats:+ [$feats]} → target/${out})...${COLOR_RESET}"
-    mkdir -p "${WORKSPACE_DIR}/target"
-    cd "$WORKSPACE_DIR/crates/user-vug"
-    local tdir="${WORKSPACE_DIR}/crates/user-vug/target/x86${feats:+-$feats}"
-    RUSTFLAGS="-C link-arg=-T${WORKSPACE_DIR}/crates/user-vug/user-vug-x86.ld -C link-arg=-z -C link-arg=max-page-size=0x1000" \
-      cargo build --release -Z json-target-spec --target "${WORKSPACE_DIR}/x86_64-unknown-none.json" \
-      --target-dir "$tdir" ${feats:+--features "$feats"}
-    cd "$WORKSPACE_DIR"
-    emit_user_syms "${tdir}/x86_64-unknown-none/release/user-vug" "${out%-X86.ELF}"  # PROFILE2 M3: target/APPS/<NAME>.syms, BEFORE the strip
-    "$TOOLBIN/llvm-objcopy" --strip-all \
-      "${tdir}/x86_64-unknown-none/release/user-vug" \
-      "${WORKSPACE_DIR}/target/${out}"
-    # The same four checks the x86 STAT build makes. The e_machine one is the load-bearing addition
-    # over the aarch64 build: the loader rejects a wrong-arch image, and staging an aarch64 VUG.ELF on
-    # x86 media would be a confusing bench failure rather than an obvious build failure.
-    [ -s "${WORKSPACE_DIR}/target/${out}" ] || { echo -e "${COLOR_RED}ERROR: ${out} missing/empty — x86 VUG build failed${COLOR_RESET}"; exit 1; }
-    local vmag; vmag="$(head -c 4 "${WORKSPACE_DIR}/target/${out}" | od -An -tx1 | tr -d ' \n')"
-    [ "$vmag" = "7f454c46" ] || { echo -e "${COLOR_RED}ERROR: ${out} does not start with the ELF magic; first 4 bytes = ${vmag}${COLOR_RESET}"; exit 1; }
-    local vmach; vmach="$(od -An -tx1 -j18 -N2 "${WORKSPACE_DIR}/target/${out}" | tr -d ' \n')"
-    [ "$vmach" = "3e00" ] || { echo -e "${COLOR_RED}ERROR: ${out} e_machine is ${vmach}, want 3e00 (EM_X86_64=62 LE)${COLOR_RESET}"; exit 1; }
-    local vsz; vsz="$(wc -c < "${WORKSPACE_DIR}/target/${out}" | tr -d ' ')"
-    user_elf_window_check "${WORKSPACE_DIR}/target/${out}" "${out}"   # RING3WIN: was `[ size -le 16384 ]`; now the layout-aware gate against USER_WINDOW_BYTES
-    echo -e "${COLOR_GREEN}✅ x86 static-ELF EL0 mini-vug program: ${out} (${vsz} B)${COLOR_RESET}"
-}
+build_one_vug_x86() { build_user_pie x86_64 user-vug "$1" "mini-vug" "$2"; }
 
 build_user_vug_x86() {
     build_one_vug_x86 VUG-X86.ELF  ""
     build_one_vug_x86 VUGC-X86.ELF "pinlo"
     build_one_vug_x86 VUGX-X86.ELF "pinhi"
-    # KVUG: the fourth image — the in-kernel vug carried into EL0. See the KVUG note in the aarch64 VUG
-    # build (build_user_aarch64) for the ruling, and for why it must be its own image: the `.text` page
-    # cliff at 0x2000 leaves the shipped x86 build 169 bytes of headroom and the kernel renderer costs
-    # 2143, so `kvug` compiles out the shard raytracer it replaces. Measured 0x1fc5 with `kvug`, against
-    # an unchanged 0x1f57 without it.
+    # KVUG: the fourth image — the in-kernel vug carried into EL0 (the owner's ruling is in crates/user-vug/Cargo.toml).
     build_one_vug_x86 VUGK-X86.ELF "kvug"
     build_user_linux_hello_x86   # LINUXABI: target/HELLO.LNX (+ PIPE/LS, LINUXABI3 SSE.LNX) — staged into APPS/ by the builder
 }
@@ -4397,65 +4362,15 @@ build_selfbuild6_x86() {
     fi
 }
 
-# PULSE-1: build the x86_64 static ELF64 EL0 CPU-PULSE MONITOR (crates/user-pulse → target/PULSE-X86.ELF).
-# The exact shape of build_user_stat_x86 / build_user_vug_x86 above: same linker-script SHAPE
-# (crates/user-pulse/user-pulse-x86.ld — two PT_LOAD segments via a PHDRS clause), same four assertions,
-# same explicit `--target` to override the crate's aarch64 default so the two arches' builds land in
-# separate target subdirectories and never clobber each other.
-#
+# PULSE-1: the cpu-pulse monitor (crates/user-pulse → target/PULSE-X86.ELF).
 # What this program exercises that its two siblings do not: SYS_CPUPULSE(49). A build of it that links, runs
 # and draws is the end-to-end statement that the ring-3 stub in crates/user-pulse and the kernel handler in
 # arch/x86_64/syscall.rs agree about that number AND about the 272-byte payload layout.
-build_user_pulse_x86() {
-    local TOOLBIN; TOOLBIN="$(rustc --print sysroot)/lib/rustlib/$(rustc -vV | awk '/host/{print $2}')/bin"
-    echo -e "${COLOR_YELLOW}⚡ Building x86 EL0 cpu-pulse static-ELF program (crates/user-pulse → target/PULSE-X86.ELF)...${COLOR_RESET}"
-    mkdir -p "${WORKSPACE_DIR}/target"
-    cd "$WORKSPACE_DIR/crates/user-pulse"
-    RUSTFLAGS="-C link-arg=-T${WORKSPACE_DIR}/crates/user-pulse/user-pulse-x86.ld -C link-arg=-z -C link-arg=max-page-size=0x1000" \
-      cargo build --release -Z json-target-spec --target "${WORKSPACE_DIR}/x86_64-unknown-none.json"
-    cd "$WORKSPACE_DIR"
-    emit_user_syms "${WORKSPACE_DIR}/crates/user-pulse/target/x86_64-unknown-none/release/user-pulse" PULSE  # PROFILE2 M3: target/APPS/<NAME>.syms, BEFORE the strip
-    "$TOOLBIN/llvm-objcopy" --strip-all \
-      "${WORKSPACE_DIR}/crates/user-pulse/target/x86_64-unknown-none/release/user-pulse" \
-      "${WORKSPACE_DIR}/target/PULSE-X86.ELF"
-    [ -s "${WORKSPACE_DIR}/target/PULSE-X86.ELF" ] || { echo -e "${COLOR_RED}ERROR: PULSE-X86.ELF missing/empty — x86 PULSE build failed${COLOR_RESET}"; exit 1; }
-    local pmag; pmag="$(head -c 4 "${WORKSPACE_DIR}/target/PULSE-X86.ELF" | od -An -tx1 | tr -d ' \n')"
-    [ "$pmag" = "7f454c46" ] || { echo -e "${COLOR_RED}ERROR: PULSE-X86.ELF does not start with the ELF magic; first 4 bytes = ${pmag}${COLOR_RESET}"; exit 1; }
-    local pmach; pmach="$(od -An -tx1 -j18 -N2 "${WORKSPACE_DIR}/target/PULSE-X86.ELF" | tr -d ' \n')"
-    [ "$pmach" = "3e00" ] || { echo -e "${COLOR_RED}ERROR: PULSE-X86.ELF e_machine is ${pmach}, want 3e00 (EM_X86_64=62 LE)${COLOR_RESET}"; exit 1; }
-    local psz; psz="$(wc -c < "${WORKSPACE_DIR}/target/PULSE-X86.ELF" | tr -d ' ')"
-    user_elf_window_check "${WORKSPACE_DIR}/target/PULSE-X86.ELF" "PULSE-X86.ELF"   # RING3WIN: was `[ size -le 16384 ]`; now the layout-aware gate against USER_WINDOW_BYTES
-    echo -e "${COLOR_GREEN}✅ x86 static-ELF EL0 cpu-pulse program: PULSE-X86.ELF (${psz} B)${COLOR_RESET}"
-}
+build_user_pulse_x86() { build_user_pie x86_64 user-pulse PULSE-X86.ELF "cpu-pulse monitor"; }
 
-# BANDY3 M3: build the x86_64 static ELF64 ring-3 FULFILLER (crates/user-prefs → target/PREFS-X86.ELF), staged
-# as APPS/PREFS.ELF by the builder. The exact shape of build_user_pulse_x86 above (same linker-script SHAPE, same
-# four assertions, same explicit --target). PREFS.ELF registers Principia's PrefGet/PrefList bus verbs and
-# answers the requests the kernel relays to it (UNAOS_BUSREG=1; knob off it prints its refusal and exits).
-# LUMENBIN: this function was spelled `build_user_pulse_x86` — a second definition that SHADOWED the PULSE
-# builder above (bash keeps the last one) and left `build_user_prefs_x86` undefined, so every caller below
-# died on exit 127 under `set -e` and no x86 ESP could be built. Renamed to the name its callers use.
-build_user_prefs_x86() {
-    local TOOLBIN; TOOLBIN="$(rustc --print sysroot)/lib/rustlib/$(rustc -vV | awk '/host/{print $2}')/bin"
-    echo -e "${COLOR_YELLOW}⚡ Building x86 EL0 Principia prefs fulfiller static-ELF program (crates/user-prefs → target/PREFS-X86.ELF)...${COLOR_RESET}"
-    mkdir -p "${WORKSPACE_DIR}/target"
-    cd "$WORKSPACE_DIR/crates/user-prefs"
-    RUSTFLAGS="-C link-arg=-T${WORKSPACE_DIR}/crates/user-prefs/user-prefs-x86.ld -C link-arg=-z -C link-arg=max-page-size=0x1000" \
-      cargo build --release -Z json-target-spec --target "${WORKSPACE_DIR}/x86_64-unknown-none.json"
-    cd "$WORKSPACE_DIR"
-    emit_user_syms "${WORKSPACE_DIR}/crates/user-prefs/target/x86_64-unknown-none/release/user-prefs" PREFS  # PROFILE2 M3: target/APPS/<NAME>.syms, BEFORE the strip
-    "$TOOLBIN/llvm-objcopy" --strip-all \
-      "${WORKSPACE_DIR}/crates/user-prefs/target/x86_64-unknown-none/release/user-prefs" \
-      "${WORKSPACE_DIR}/target/PREFS-X86.ELF"
-    [ -s "${WORKSPACE_DIR}/target/PREFS-X86.ELF" ] || { echo -e "${COLOR_RED}ERROR: PREFS-X86.ELF missing/empty — x86 PREFS build failed${COLOR_RESET}"; exit 1; }
-    local fmag; fmag="$(head -c 4 "${WORKSPACE_DIR}/target/PREFS-X86.ELF" | od -An -tx1 | tr -d ' \n')"
-    [ "$fmag" = "7f454c46" ] || { echo -e "${COLOR_RED}ERROR: PREFS-X86.ELF does not start with the ELF magic; first 4 bytes = ${fmag}${COLOR_RESET}"; exit 1; }
-    local pmach; pmach="$(od -An -tx1 -j18 -N2 "${WORKSPACE_DIR}/target/PREFS-X86.ELF" | tr -d ' \n')"
-    [ "$pmach" = "3e00" ] || { echo -e "${COLOR_RED}ERROR: PREFS-X86.ELF e_machine is ${pmach}, want 3e00 (EM_X86_64=62 LE)${COLOR_RESET}"; exit 1; }
-    local psz; psz="$(wc -c < "${WORKSPACE_DIR}/target/PREFS-X86.ELF" | tr -d ' ')"
-    user_elf_window_check "${WORKSPACE_DIR}/target/PREFS-X86.ELF" "PREFS-X86.ELF"   # RING3WIN: was `[ size -le 16384 ]`; now the layout-aware gate against USER_WINDOW_BYTES
-    echo -e "${COLOR_GREEN}✅ x86 static-ELF EL0 Principia prefs fulfiller program: PREFS-X86.ELF (${psz} B)${COLOR_RESET}"
-}
+# BANDY3 M3: the ring-3 settings fulfiller (crates/user-prefs → target/PREFS-X86.ELF), staged as APPS/PREFS.ELF by the
+# builder. It registers Principia's PrefGet/PrefList bus verbs and answers them; started by `bg /apps/PREFS.ELF`.
+build_user_prefs_x86() { build_user_pie x86_64 user-prefs PREFS-X86.ELF "Principia prefs fulfiller"; }
 
 # LUMENAPP (B323, R82): build LUMEN.ELF — Lumen as ONE program that talks to the provider itself (crates/
 # user-lumen linking vein_core + vein_ring3: DNS, TCP, TLS 1.3 = tls_core verified against system/trust/roots.pem
@@ -4689,6 +4604,7 @@ print("model=elf entry=%#x lo=%#x span=%d stack=%d need=%d file=%d file_cap=%d" 
 sys.exit(0 if lo == xva and entry == xva and need <= win and st <= (1 << 20) and len(b) <= fcap else 1)
 PY
 )" || { echo -e "${COLOR_RED}ERROR: HOLOCRON.ELF does not fit the aarch64 ELF window: ${out}${COLOR_RESET}"; exit 1; }
+    native_gate --at "$USER_XWIN_VA_ARM" "$f"
     echo -e "   HOLOCRON.ELF: ${out}"
     echo -e "${COLOR_GREEN}✅ aarch64 ring-3 secrets handler: HOLOCRON.ELF${COLOR_RESET}"
 }
@@ -4760,6 +4676,7 @@ print("model=elf entry=%#x lo=%#x span=%d stack=%d need=%d file=%d file_cap=%d" 
 sys.exit(0 if lo == xva and entry == xva and need <= win and st <= (1 << 20) and len(b) <= fcap else 1)
 PY
 )" || { echo -e "${COLOR_RED}ERROR: ELESSAR.ELF does not fit the aarch64 ELF window: ${out}${COLOR_RESET}"; exit 1; }
+    native_gate --at "$USER_XWIN_VA_ARM" "$f"
     echo -e "   ELESSAR.ELF: ${out}"
     echo -e "${COLOR_GREEN}✅ aarch64 ring-3 desktop program: ELESSAR.ELF${COLOR_RESET}"
 }
@@ -4814,6 +4731,7 @@ print("model=elf entry=%#x lo=%#x span=%d stack=%d need=%d file=%d file_cap=%d" 
 sys.exit(0 if lo == xva and entry == xva and need <= win and st <= (1 << 20) and len(b) <= fcap else 1)
 PY
 )" || { echo -e "${COLOR_RED}ERROR: ${name}.ELF does not fit the aarch64 ELF window: ${out}${COLOR_RESET}"; exit 1; }
+    native_gate --at "$USER_XWIN_VA_ARM" "$f"
     echo -e "   ${name}.ELF: ${out}"
     una_res_stamp "${WORKSPACE_DIR}/crates/${crate}" "$f"  # APPRES (B398): icon, name, signature, version — after the fit check, as the x86 fns order it
     echo -e "${COLOR_GREEN}✅ aarch64 ring-3 ${what}: ${name}.ELF${COLOR_RESET}"
@@ -6696,7 +6614,7 @@ test_x86_64() {
 #   user-blob-x86  x86_64 only. That twin — a naked x86 asm stream. Neither crate can build for the
 #                  other's arch and neither is meant to; forcing it would be an invented target.
 #   user-elf       aarch64 only. ELF-1 ships as ELFHELLO.ELF on the Pi media and has no x86 sibling —
-#                  there is no user-elf-x86.ld and no x86 build recipe anywhere in this script. Adding
+#                  there is no x86 build recipe anywhere in this script. Adding
 #                  one here would be inventing a product, not gating an existing one.
 #   user-pulse     BOTH. Arch-neutral above two syscall stubs; built as PULSE.ELF (aarch64) and
 #   user-stat      PULSE-X86.ELF (x86) — see build_user_pulse_x86 / build_user_aarch64. Same for the
@@ -6733,12 +6651,12 @@ test_x86_64() {
 # -Z json-target-spec is passed here (the .json target specs need it); NIGHTLY_FLAGS is a KERNEL
 # feature/flag set and deliberately does not apply.
 USER_CHECK_MATRIX=(
-  "user-blob-x86 x86_64  -                                        -C link-arg=-T${WORKSPACE_DIR}/crates/user-blob-x86/user-blob-x86.ld"
-  "user-stat     x86_64  ${WORKSPACE_DIR}/x86_64-unknown-none.json -C link-arg=-T${WORKSPACE_DIR}/crates/user-stat/user-stat-x86.ld -C link-arg=-z -C link-arg=max-page-size=0x1000"
-  "user-vug      x86_64  ${WORKSPACE_DIR}/x86_64-unknown-none.json -C link-arg=-T${WORKSPACE_DIR}/crates/user-vug/user-vug-x86.ld -C link-arg=-z -C link-arg=max-page-size=0x1000"
+  "user-blob-x86 x86_64  -                                        -C link-arg=-T${WORKSPACE_DIR}/crates/user-blob-x86/user-blob-x86.ld -C link-arg=--emit-relocs"
+  "user-stat     x86_64  ${WORKSPACE_DIR}/x86_64-unknown-none.json ${USER_PIE_FLAGS}"
+  "user-vug      x86_64  ${WORKSPACE_DIR}/x86_64-unknown-none.json ${USER_PIE_FLAGS}"
   "user-vug+cad  x86_64  ${WORKSPACE_DIR}/x86_64-unknown-none.json -C link-arg=-T${WORKSPACE_DIR}/crates/user-vug/user-vugcad-x86.ld -C link-arg=-z -C link-arg=max-page-size=0x1000 -C link-arg=-z -C link-arg=stack-size=0x40000 -C link-arg=--defsym=__una_stack_bytes=0x40000"
-  "user-pulse    x86_64  ${WORKSPACE_DIR}/x86_64-unknown-none.json -C link-arg=-T${WORKSPACE_DIR}/crates/user-pulse/user-pulse-x86.ld -C link-arg=-z -C link-arg=max-page-size=0x1000"
-  "user-prefs    x86_64  ${WORKSPACE_DIR}/x86_64-unknown-none.json -C link-arg=-T${WORKSPACE_DIR}/crates/user-prefs/user-prefs-x86.ld -C link-arg=-z -C link-arg=max-page-size=0x1000"
+  "user-pulse    x86_64  ${WORKSPACE_DIR}/x86_64-unknown-none.json ${USER_PIE_FLAGS}"
+  "user-prefs    x86_64  ${WORKSPACE_DIR}/x86_64-unknown-none.json ${USER_PIE_FLAGS}"
   "user-big      x86_64  ${WORKSPACE_DIR}/x86_64-unknown-none.json -C link-arg=-T${WORKSPACE_DIR}/crates/user-big/user-big-x86.ld -C link-arg=-z -C link-arg=max-page-size=0x1000"
   "user-lumen    x86_64  ${WORKSPACE_DIR}/x86_64-unknown-none.json -C link-arg=-T${WORKSPACE_DIR}/crates/user-lumen/user-lumen-x86.ld -C link-arg=-z -C link-arg=max-page-size=0x1000 -C link-arg=-z -C link-arg=stack-size=0x40000"
   "user-midden   x86_64  ${WORKSPACE_DIR}/x86_64-unknown-none.json -C link-arg=-T${WORKSPACE_DIR}/crates/user-midden/user-midden-x86.ld -C link-arg=-z -C link-arg=max-page-size=0x1000 -C link-arg=-z -C link-arg=stack-size=0x40000"
@@ -6753,12 +6671,13 @@ USER_CHECK_MATRIX=(
   "user-waitpid  x86_64  ${WORKSPACE_DIR}/x86_64-unknown-none.json -C link-arg=-T${WORKSPACE_DIR}/crates/user-waitpid/user-waitpid-x86.ld -C link-arg=-z -C link-arg=max-page-size=0x1000 -C link-arg=-z -C link-arg=stack-size=0x40000"
   "user-elessar  x86_64  ${WORKSPACE_DIR}/x86_64-unknown-none.json -C link-arg=-T${WORKSPACE_DIR}/crates/user-elessar/user-elessar-x86.ld -C link-arg=-z -C link-arg=max-page-size=0x1000 -C link-arg=-z -C link-arg=stack-size=0x40000"
   "user-abiprobe x86_64  ${WORKSPACE_DIR}/x86_64-unknown-none.json -C link-arg=-T${WORKSPACE_DIR}/crates/user-abiprobe/user-abiprobe-x86.ld -C link-arg=-z -C link-arg=max-page-size=0x1000 -C link-arg=-z -C link-arg=stack-size=0x40000"
-  "user-blob     aarch64 -                                        -C link-arg=-T${WORKSPACE_DIR}/crates/user-blob/user-blob.ld"
-  "user-elf      aarch64 -                                        -C link-arg=-T${WORKSPACE_DIR}/crates/user-elf/user-elf.ld -C link-arg=-z -C link-arg=max-page-size=0x1000"
-  "user-stat     aarch64 -                                        -C link-arg=-T${WORKSPACE_DIR}/crates/user-stat/user-stat.ld -C link-arg=-z -C link-arg=max-page-size=0x1000"
-  "user-vug      aarch64 -                                        -C link-arg=-T${WORKSPACE_DIR}/crates/user-vug/user-vug.ld -C link-arg=-z -C link-arg=max-page-size=0x1000"
+  "user-blob     aarch64 -                                        -C link-arg=-T${WORKSPACE_DIR}/crates/user-blob/user-blob.ld -C link-arg=--emit-relocs"
+  "user-elf      aarch64 - ${USER_PIE_FLAGS}"
+  "user-stat     aarch64 - ${USER_PIE_FLAGS}"
+  "user-vug      aarch64 - ${USER_PIE_FLAGS}"
   "user-vug+cad  aarch64 -                                        -C link-arg=-T${WORKSPACE_DIR}/crates/user-vug/user-vugcad.ld -C link-arg=-z -C link-arg=max-page-size=0x1000 -C link-arg=-z -C link-arg=stack-size=0x40000 -C link-arg=--defsym=__una_stack_bytes=0x40000"
-  "user-pulse    aarch64 -                                        -C link-arg=-T${WORKSPACE_DIR}/crates/user-pulse/user-pulse.ld -C link-arg=-z -C link-arg=max-page-size=0x1000"
+  "user-pulse    aarch64 - ${USER_PIE_FLAGS}"
+  "user-prefs    aarch64 - ${USER_PIE_FLAGS}"
   "user-lumen    aarch64 -                                        -C link-arg=-T${WORKSPACE_DIR}/crates/user-lumen/user-lumen.ld -C link-arg=-z -C link-arg=max-page-size=0x1000 -C link-arg=-z -C link-arg=stack-size=0x40000"
   "user-holocron aarch64 -                                        -C link-arg=-T${WORKSPACE_DIR}/crates/user-holocron/user-holocron.ld -C link-arg=-z -C link-arg=max-page-size=0x1000 -C link-arg=-z -C link-arg=stack-size=0x40000"
   "user-elessar  aarch64 -                                        -C link-arg=-T${WORKSPACE_DIR}/crates/user-elessar/user-elessar.ld -C link-arg=-z -C link-arg=max-page-size=0x1000 -C link-arg=-z -C link-arg=stack-size=0x40000"
@@ -12309,52 +12228,13 @@ k8_lock_acquire() {
 }
 
 # VUGSTAGE (PARITY §6.6b): one aarch64 image of crates/user-vug, named by $1 (the target/ basename) and
-# built with the cargo features in $2 — the exact twin of build_one_vug_x86 (~line 1068), which has emitted
-# three images since VUGSCENE while this arch emitted one. Same crate, same app logic, same linker-script
-# SHAPE; only the per-arch syscall stubs and the target differ.
+# built with the cargo features in $2, as build_one_vug_x86.
 #
 # UVUG-1's original prose, kept because it is still what the program DOES: it maps an off-screen surface
 # (SYS_FB_MAP), spawns 2 EL0 worker threads (SYS_THREAD_SPAWN) that render halves of the scene under a FUTEX
 # frame barrier, presents each frame (SYS_FB_PRESENT), then joins both (SYS_THREAD_JOIN) and prints its
-# `:: UVUG: … ::` witness before exiting 0. Kept AS AN ELF (strip-all preserves the ELF header + program
-# headers + the two PT_LOAD segments) for the kernel's aarch64 loader to validate and map with per-segment
-# permissions. Linker script user-vug.ld (PHDRS: a R+X text segment + a R+W data segment);
-# `-z max-page-size=0x1000` packs the segments on 4 KiB boundaries so the image fits the 16 KiB slot window.
-#
-# `--target-dir` keeps the three cargo builds apart, for the reason build_one_vug_x86 states: the feature set
-# is part of the fingerprint, so a shared directory would rebuild (and relink) the whole crate on every call,
-# and a stale artifact could be picked up by the objcopy of the NEXT image if a build ever failed after the
-# first. The bare-aarch64 target comes from the crate's own .cargo/config.toml (build.target =
-# aarch64-base.json), so — unlike the x86 twin, which must override it — no `--target` is passed here; the
-# artifact lands under `<target-dir>/aarch64-base/release/`.
-build_one_vug_aarch64() {
-    local out="$1" feats="$2"
-    local TOOLBIN; TOOLBIN="$(rustc --print sysroot)/lib/rustlib/$(rustc -vV | awk '/host/{print $2}')/bin"
-    echo -e "${COLOR_YELLOW}⚡ Building EL0 mini-vug static-ELF program (crates/user-vug${feats:+ [$feats]} → target/${out})...${COLOR_RESET}"
-    mkdir -p "${WORKSPACE_DIR}/target"
-    cd "$WORKSPACE_DIR/crates/user-vug"
-    local tdir="${WORKSPACE_DIR}/crates/user-vug/target/arm${feats:+-$feats}"
-    RUSTFLAGS="-C link-arg=-T${WORKSPACE_DIR}/crates/user-vug/user-vug.ld -C link-arg=-z -C link-arg=max-page-size=0x1000" \
-      cargo build --release -Z json-target-spec --target-dir "$tdir" ${feats:+--features "$feats"}
-    cd "$WORKSPACE_DIR"
-    "$TOOLBIN/llvm-objcopy" --strip-all \
-      "${tdir}/aarch64-base/release/user-vug" \
-      "${WORKSPACE_DIR}/target/${out}"
-    # It must exist, begin with the ELF magic (\x7fELF), and fit the slot window (USER_REGION_SIZE = 16 KiB;
-    # a larger image is BadSize at load). A wrong magic or oversize image is a build failure caught here.
-    [ -s "${WORKSPACE_DIR}/target/${out}" ] || { echo -e "${COLOR_RED}ERROR: ${out} missing/empty — UVUG build failed${COLOR_RESET}"; exit 1; }
-    local umag; umag="$(head -c 4 "${WORKSPACE_DIR}/target/${out}" | od -An -tx1 | tr -d ' \n')"
-    [ "$umag" = "7f454c46" ] || { echo -e "${COLOR_RED}ERROR: ${out} does not start with the ELF magic; first 4 bytes = ${umag}${COLOR_RESET}"; exit 1; }
-    # The e_machine check the x86 twin carries, in its aarch64 form: EM_AARCH64 = 183 = 0x00b7, little-endian
-    # b7 00 at offset 18. Staging an x86 image on Pi media would otherwise be a confusing bench failure
-    # (loader refusal at spawn) rather than an obvious build failure here — and with two arches' images
-    # sharing one target/ directory, a mixed-up basename is exactly the mistake that can happen.
-    local umach; umach="$(od -An -tx1 -j18 -N2 "${WORKSPACE_DIR}/target/${out}" | tr -d ' \n')"
-    [ "$umach" = "b700" ] || { echo -e "${COLOR_RED}ERROR: ${out} e_machine is ${umach}, want b700 (EM_AARCH64=183 LE)${COLOR_RESET}"; exit 1; }
-    local usz; usz="$(wc -c < "${WORKSPACE_DIR}/target/${out}" | tr -d ' ')"
-    [ "$usz" -le 16384 ] || { echo -e "${COLOR_RED}ERROR: ${out} ${usz} bytes > USER_REGION_SIZE (16384)${COLOR_RESET}"; exit 1; }
-    echo -e "${COLOR_GREEN}✅ static-ELF EL0 mini-vug program: ${out} (${usz} B)${COLOR_RESET}"
-}
+# `:: UVUG: … ::` witness before exiting 0.
+build_one_vug_aarch64() { build_user_pie aarch64 user-vug "$1" "mini-vug" "$2"; }
 
 # VUGSTAGE: the aarch64 pin table, identical to build_user_vug_x86's — three images out of one source, per
 # the LOD_PIN note in crates/user-vug/Cargo.toml:
@@ -12430,9 +12310,10 @@ build_user_blob() {
     echo -e "${COLOR_YELLOW}⚡ Building EL0 user blob (crates/user-blob → target/user_blob.bin)...${COLOR_RESET}"
     mkdir -p "${WORKSPACE_DIR}/target"
     cd "$WORKSPACE_DIR/crates/user-blob"
-    RUSTFLAGS="-C link-arg=-T${WORKSPACE_DIR}/crates/user-blob/user-blob.ld" \
+    RUSTFLAGS="-C link-arg=-T${WORKSPACE_DIR}/crates/user-blob/user-blob.ld -C link-arg=--emit-relocs" \
       cargo build --release -Z json-target-spec
     cd "$WORKSPACE_DIR"
+    native_gate --flat "${CARGO_TARGET_DIR:-${WORKSPACE_DIR}/crates/user-blob/target}"/aarch64-base/release/{user,owner,imp,midden}-blob   # SR11077: copied to a page as they are, so no address may be in them
     # BLOBATOMIC (2026-08-21, peer-ruled): objcopy to a temp name and validate BEFORE the artifact
     # lands, then mv (atomic on one filesystem) — an interrupted build can no longer leave a
     # truncated-but-nonempty user_blob.bin that `ensure_user_blob`'s -s test would accept forever.
@@ -12470,118 +12351,20 @@ build_user_blob() {
 #
 # Requires `TOOLBIN` to be set by the caller (both callers compute it the same way).
 build_user_el0_elf_images() {
-    # ELF-1: build the minimal static ELF64 EL0 program (crates/user-elf) and — UNLIKE the flat blobs above
-    # — KEEP it as an ELF (strip-all removes section headers/symbols but preserves the ELF header + program
-    # headers + the two PT_LOAD segments). Its own workspace + linker script (user-elf.ld's PHDRS clause
-    # declares a R+X text segment and a R+W data segment); `-z max-page-size=0x1000` packs the segments on
-    # 4 KiB boundaries so the whole image fits the kernel's 16 KiB slot-window read cap. The kernel's aarch64
-    # loader (load_program_into_slot -> validate_elf) reads this back off the SD as ELFHELLO.ELF, validates
-    # the ident/type/machine, walks the PT_LOAD headers, and maps each segment with per-segment permissions.
-    echo -e "${COLOR_YELLOW}⚡ Building EL0 static-ELF program (crates/user-elf → target/ELFHELLO.ELF)...${COLOR_RESET}"
-    cd "$WORKSPACE_DIR/crates/user-elf"
-    RUSTFLAGS="-C link-arg=-T${WORKSPACE_DIR}/crates/user-elf/user-elf.ld -C link-arg=-z -C link-arg=max-page-size=0x1000" \
-      cargo build --release -Z json-target-spec
-    cd "$WORKSPACE_DIR"
-    mkdir -p "${WORKSPACE_DIR}/target"   # a fresh worktree has no target/ yet — two executors hit this 2026-08-25
-    "$TOOLBIN/llvm-objcopy" --strip-all \
-      "${WORKSPACE_DIR}/crates/user-elf/target/aarch64-base/release/user-elf" \
-      "${WORKSPACE_DIR}/target/ELFHELLO.ELF"
-    # It must exist, begin with the ELF magic (\x7fELF), and fit the slot window (USER_REGION_SIZE = 16 KiB;
-    # a larger image is BadSize at load). A wrong magic or oversize image is a build failure caught here.
-    [ -s "${WORKSPACE_DIR}/target/ELFHELLO.ELF" ] || { echo -e "${COLOR_RED}ERROR: ELFHELLO.ELF missing/empty — ELF build failed${COLOR_RESET}"; exit 1; }
-    emag="$(head -c 4 "${WORKSPACE_DIR}/target/ELFHELLO.ELF" | od -An -tx1 | tr -d ' \n')"
-    [ "$emag" = "7f454c46" ] || { echo -e "${COLOR_RED}ERROR: ELFHELLO.ELF does not start with the ELF magic; first 4 bytes = ${emag}${COLOR_RESET}"; exit 1; }
-    esz="$(wc -c < "${WORKSPACE_DIR}/target/ELFHELLO.ELF" | tr -d ' ')"
-    [ "$esz" -le 16384 ] || { echo -e "${COLOR_RED}ERROR: ELFHELLO.ELF ${esz} bytes > USER_REGION_SIZE (16384)${COLOR_RESET}"; exit 1; }
-    echo -e "${COLOR_GREEN}✅ static-ELF EL0 program: ELFHELLO.ELF (${esz} B)${COLOR_RESET}"
-
-    # UVUG-1 / VUGSTAGE: build the THREE static-ELF64 EL0 mini-vug images (crates/user-vug). See
-    # build_one_vug_aarch64 above for the per-image shape and build_user_vug_aarch64 for the pin table.
+    # ELF-1: the smallest program (crates/user-elf → ELFHELLO.ELF): a line, a token and an exit.
+    build_user_pie aarch64 user-elf ELFHELLO.ELF "first ELF program"
+    # UVUG-1 / VUGSTAGE: the three mini-vug images (the pin table above).
     build_user_vug_aarch64
-
-    # KVUG: the SAME source, linked a second time with the `kvug` cargo feature, as target/VUGK.ELF — the
-    # aarch64 twin of build_one_vug_x86's VUGK-X86.ELF. Peter's ruling: the in-kernel vug
-    # (crates/kernel/src/vug.rs) lives on this branch only and its CONTENT belongs in VUG.ELF — "for those
-    # with super extremely slow machines / for history". VUGK.ELF is that content: `m` cycles the kernel's
-    # three screens — the classic wireframe (`Mode::Wire`), the painter's-algorithm faceted crystal
-    # (`Mode::Solid`), and the BeBox tribute (`run_bebox_mode`).
-    #
-    # WHY A FOURTH IMAGE RATHER THAN A FOURTH MODE OF VUG.ELF. `.text` is capped at 0x2000 by a page cliff
-    # (the SIZE note in crates/user-vug/src/main.rs): one byte past it and `.bss` moves a page, the file
-    # jumps 4096 bytes in one step, and the 16 KiB check below rejects it — AND `.bss` would land on
-    # base+0x3000, which is worker A's stack. The kernel renderer costs 2143 bytes and the shipped images
-    # have 461 (aarch64) / 169 (x86) free, so `kvug` also compiles OUT the shard raytracer it replaces.
-    # That is what makes VUGK.ELF fit, and it is the right product besides: the shard is the expensive
-    # renderer, the kernel's is the cheap one, and "slow machine" is the whole brief.
-    #
-    # The default images are untouched by construction — every hunk of this arc is `#[cfg(feature =
-    # "kvug")]` — and `.text` was measured byte-identical (0x1e33 aarch64 / 0x1f57 x86) after the port.
-    echo -e "${COLOR_YELLOW}⚡ Building EL0 KERNEL-VUG static-ELF program (crates/user-vug [kvug] → target/VUGK.ELF)...${COLOR_RESET}"
-    cd "$WORKSPACE_DIR/crates/user-vug"
-    RUSTFLAGS="-C link-arg=-T${WORKSPACE_DIR}/crates/user-vug/user-vug.ld -C link-arg=-z -C link-arg=max-page-size=0x1000" \
-      cargo build --release -Z json-target-spec --features kvug \
-      --target-dir "${WORKSPACE_DIR}/crates/user-vug/target/a64-kvug"
-    cd "$WORKSPACE_DIR"
-    "$TOOLBIN/llvm-objcopy" --strip-all \
-      "${WORKSPACE_DIR}/crates/user-vug/target/a64-kvug/aarch64-base/release/user-vug" \
-      "${WORKSPACE_DIR}/target/VUGK.ELF"
-    # The same three checks VUG.ELF takes, on the image the loader will actually read.
-    [ -s "${WORKSPACE_DIR}/target/VUGK.ELF" ] || { echo -e "${COLOR_RED}ERROR: VUGK.ELF missing/empty — KVUG build failed${COLOR_RESET}"; exit 1; }
-    kmag="$(head -c 4 "${WORKSPACE_DIR}/target/VUGK.ELF" | od -An -tx1 | tr -d ' \n')"
-    [ "$kmag" = "7f454c46" ] || { echo -e "${COLOR_RED}ERROR: VUGK.ELF does not start with the ELF magic; first 4 bytes = ${kmag}${COLOR_RESET}"; exit 1; }
-    ksz="$(wc -c < "${WORKSPACE_DIR}/target/VUGK.ELF" | tr -d ' ')"
-    [ "$ksz" -le 16384 ] || { echo -e "${COLOR_RED}ERROR: VUGK.ELF ${ksz} bytes > USER_REGION_SIZE (16384)${COLOR_RESET}"; exit 1; }
-    echo -e "${COLOR_GREEN}✅ static-ELF EL0 kernel-vug program: VUGK.ELF (${ksz} B)${COLOR_RESET}"
-
-    # BGRUN-2: build the static ELF64 EL0 PERSISTENCE program (crates/user-stat) exactly like UVUG/ELFHELLO
-    # — keep it AS AN ELF (strip-all preserves the ELF header + program headers + the two PT_LOAD segments).
-    # It creates one 128x128 compositor window (SYS_WIN_CREATE), repaints its own pid + a frame counter + a
-    # sweep block, and NEVER exits on its own — `kill <pid>` is the whole remedy. That is what makes the
-    # WC-TAB window ring operator-verifiable: a backgrounded UVUG is unfocused, stays on its deterministic
-    # auto path and is gone in 300 frames, so two windows never coexisted long enough to TAB between them.
-    # Same linker script shape as UVUG (crates/user-stat/user-stat.ld — two PT_LOAD segments via a PHDRS
-    # clause); `-z max-page-size=0x1000` packs the segments on 4 KiB boundaries so the image fits the
-    # kernel's 16 KiB slot window.
-    echo -e "${COLOR_YELLOW}⚡ Building EL0 persistence static-ELF program (crates/user-stat → target/STAT.ELF)...${COLOR_RESET}"
-    cd "$WORKSPACE_DIR/crates/user-stat"
-    RUSTFLAGS="-C link-arg=-T${WORKSPACE_DIR}/crates/user-stat/user-stat.ld -C link-arg=-z -C link-arg=max-page-size=0x1000" \
-      cargo build --release -Z json-target-spec
-    cd "$WORKSPACE_DIR"
-    "$TOOLBIN/llvm-objcopy" --strip-all \
-      "${WORKSPACE_DIR}/crates/user-stat/target/aarch64-base/release/user-stat" \
-      "${WORKSPACE_DIR}/target/STAT.ELF"
-    # Same three checks as VUG: it must exist, begin with the ELF magic (\x7fELF), and fit the slot window
-    # (USER_REGION_SIZE = 16 KiB; a larger image is BadSize at load).
-    [ -s "${WORKSPACE_DIR}/target/STAT.ELF" ] || { echo -e "${COLOR_RED}ERROR: STAT.ELF missing/empty — STAT build failed${COLOR_RESET}"; exit 1; }
-    smag="$(head -c 4 "${WORKSPACE_DIR}/target/STAT.ELF" | od -An -tx1 | tr -d ' \n')"
-    [ "$smag" = "7f454c46" ] || { echo -e "${COLOR_RED}ERROR: STAT.ELF does not start with the ELF magic; first 4 bytes = ${smag}${COLOR_RESET}"; exit 1; }
-    ssz="$(wc -c < "${WORKSPACE_DIR}/target/STAT.ELF" | tr -d ' ')"
-    [ "$ssz" -le 16384 ] || { echo -e "${COLOR_RED}ERROR: STAT.ELF ${ssz} bytes > USER_REGION_SIZE (16384)${COLOR_RESET}"; exit 1; }
-    echo -e "${COLOR_GREEN}✅ static-ELF EL0 persistence program: STAT.ELF (${ssz} B)${COLOR_RESET}"
-
-    # PULSE-1: build the static ELF64 EL0 CPU-PULSE MONITOR (crates/user-pulse) exactly like STAT/UVUG. It
-    # creates one 128x128 compositor window and draws one segmented pulse bar per core — the kernel `pulse`
-    # verb's instrument as a ring-3 window — reading the per-core counters through SYS_CPUPULSE(49) and doing
-    # its own windowed delta math. Same linker script shape (crates/user-pulse/user-pulse.ld — two PT_LOAD
-    # segments via a PHDRS clause) and the same three assertions as STAT.
-    #
-    # It is built on aarch64 as well as x86 even though the x86 desktop is where it ships first: the crate is
-    # arch-neutral above its two syscall stubs, and a build that links here is the standing proof that the
-    # aarch64 half of the shared syscall number stays in agreement with the x86 half.
-    echo -e "${COLOR_YELLOW}⚡ Building EL0 cpu-pulse static-ELF program (crates/user-pulse → target/PULSE.ELF)...${COLOR_RESET}"
-    cd "$WORKSPACE_DIR/crates/user-pulse"
-    RUSTFLAGS="-C link-arg=-T${WORKSPACE_DIR}/crates/user-pulse/user-pulse.ld -C link-arg=-z -C link-arg=max-page-size=0x1000" \
-      cargo build --release -Z json-target-spec
-    cd "$WORKSPACE_DIR"
-    "$TOOLBIN/llvm-objcopy" --strip-all \
-      "${WORKSPACE_DIR}/crates/user-pulse/target/aarch64-base/release/user-pulse" \
-      "${WORKSPACE_DIR}/target/PULSE.ELF"
-    [ -s "${WORKSPACE_DIR}/target/PULSE.ELF" ] || { echo -e "${COLOR_RED}ERROR: PULSE.ELF missing/empty — PULSE build failed${COLOR_RESET}"; exit 1; }
-    pmag="$(head -c 4 "${WORKSPACE_DIR}/target/PULSE.ELF" | od -An -tx1 | tr -d ' \n')"
-    [ "$pmag" = "7f454c46" ] || { echo -e "${COLOR_RED}ERROR: PULSE.ELF does not start with the ELF magic; first 4 bytes = ${pmag}${COLOR_RESET}"; exit 1; }
-    psz="$(wc -c < "${WORKSPACE_DIR}/target/PULSE.ELF" | tr -d ' ')"
-    [ "$psz" -le 16384 ] || { echo -e "${COLOR_RED}ERROR: PULSE.ELF ${psz} bytes > USER_REGION_SIZE (16384)${COLOR_RESET}"; exit 1; }
-    echo -e "${COLOR_GREEN}✅ static-ELF EL0 cpu-pulse program: PULSE.ELF (${psz} B)${COLOR_RESET}"
+    # KVUG: the same source with the in-kernel vug's three screens (the classic wireframe, the faceted crystal, the BeBox
+    # tribute) in place of the shard raytracer: for a very slow machine, and for history.
+    build_one_vug_aarch64 VUGK.ELF "kvug"
+    # BGRUN-2: the program that never exits on its own (`kill <pid>` ends it), so two windows can be on the glass at once.
+    build_user_pie aarch64 user-stat STAT.ELF "persistence program"
+    # PULSE-1: the per-core monitor, through SYS_CPUPULSE.
+    build_user_pie aarch64 user-pulse PULSE.ELF "cpu-pulse monitor"
+    # NATIVEPIE (SR11077): the settings fulfiller, built and gated here so its aarch64 half cannot rot; no aarch64 medium
+    # carries it yet (the kernel answers the settings verbs itself there).
+    build_user_pie aarch64 user-prefs PREFS.ELF "Principia prefs fulfiller"
 }
 
 kernel8() {

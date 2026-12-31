@@ -11157,15 +11157,13 @@ fn current_ttbr0() -> u64 {
 /// caller's core, 1 = a sibling online core (genuine cross-core parallelism). Returns the thread handle, or a
 /// negative errno (`-EFAULT` bad entry/sp, `-EINVAL` from the shared ASID-0 context, `-EAGAIN` table full).
 fn sys_thread_spawn(entry: u64, sp: u64, arg: u64, place: u64) -> i64 {
-    let (base, size) = super::uslots::user_region();
-    let win_end = base + size as u64;
-    // entry: 4-aligned and inside the window (exec enforcement is left to the page permissions).
-    if entry & 3 != 0 || entry < base || entry >= win_end {
+    // entry: 4-aligned and in the program's memory, the classic window or the ELF window (exec enforcement is left to the
+    // page permissions).
+    if entry & 3 != 0 || !user_range_ok(entry, 4, false) {
         return EFAULT;
     }
-    // sp: 16-aligned, at/below the window top, with at least 16 writable bytes below it (excludes the RO code
-    // page, so a stack aimed at page 0 is refused).
-    if sp & 0xF != 0 || sp > win_end || sp < 16 || !user_range_ok(sp - 16, 16, true) {
+    // sp: 16-aligned, with at least 16 writable bytes below it (so a stack aimed at a code page is refused).
+    if sp & 0xF != 0 || sp < 16 || !user_range_ok(sp - 16, 16, true) {
         return EFAULT;
     }
     let caller = super::percpu::this_cpu().cpu_index as usize;
@@ -27376,36 +27374,18 @@ pub fn owner_of_launch(handle: u64) -> u64 {
     crate::video::wm::owner_of_launch(handle)
 }
 
-/// ARMTESTS: the loader's validation of `img` WITHOUT claiming a slot. An image whose lowest PT_LOAD sits at or above
-/// `una_abi::USER_XWIN_VA_ARM` is the ELF-window model, which `xwin::place_elf_model` validates AS it places (it
-/// allocates, so a fixture cannot call it before the spawn): such an image is checked here by `validate_elf` over
-/// the window's bytes (ident, ET_EXEC, EM_AARCH64, segment ranges, W^X, the entry in an executable segment) and its
-/// stack request by `place`'s rule (PT_GNU_STACK p_memsz page-rounded, else the default, at most the cap); the
-/// spawn remains the placing check and a fixture reports its refusal by name. A fixed-model image is checked over
-/// the classic slot window, the bound `map_image_into_slot` applies.
+/// ARMTESTS: the loader's validation of `img` WITHOUT claiming a slot: the one the launch itself makes, in the ELF
+/// window (`xwin::plan`) or in the classic slot window (`validate_elf` under the bound `map_image_into_slot` applies).
 pub fn launch_plan(img: &[u8]) -> Result<LaunchPlan, &'static str> {
-    const PT_GNU_STACK: u32 = 0x6474_E551;
+    if super::xwin::elf_model(img) {
+        let p = super::xwin::plan(img)?;
+        return Ok(LaunchPlan { model_elf: true, entry: una_abi::USER_EXT_BASE_ARM + p.entry, nsegs: p.nsegs, stack: p.stack });
+    }
     if !is_elf_image(img) {
         return Err("not an ELF image");
     }
-    let wide = validate_elf(img, super::xwin::XWIN_BYTES)?;
-    if wide.min_vaddr < una_abi::USER_XWIN_VA_ARM {
-        let p = validate_elf(img, user_window_size())?;
-        return Ok(LaunchPlan { model_elf: false, entry: p.entry, nsegs: p.nsegs, stack: 0 });
-    }
-    let (phoff, phnum) = (rd_u64(img, 32).ok_or("bad e_phoff")? as usize, rd_u16(img, 56).ok_or("bad e_phnum")? as usize);
-    let mut req = 0usize;
-    for i in 0..phnum {
-        let ph = phoff + i * PHDR_SIZE;
-        if rd_u32(img, ph) == Some(PT_GNU_STACK) {
-            req = rd_u64(img, ph + 40).ok_or("bad p_memsz")? as usize;
-        }
-    }
-    let stack = if req == 0 { una_abi::USER_STACK_DEFAULT as usize } else { (req + 0xFFF) & !0xFFF };
-    if stack > una_abi::USER_STACK_MAX as usize {
-        return Err("declared stack exceeds the 1 MiB cap (-ENOMEM)");
-    }
-    Ok(LaunchPlan { model_elf: true, entry: wide.entry, nsegs: wide.nsegs, stack })
+    let p = validate_elf(img, user_window_size())?;
+    Ok(LaunchPlan { model_elf: false, entry: p.entry, nsegs: p.nsegs, stack: 0 })
 }
 
 /// ARMTESTS: push one pre-packed event into the ring of the program the launch `handle` names — APPMENU's by-owner
