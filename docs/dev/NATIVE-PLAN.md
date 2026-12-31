@@ -84,6 +84,7 @@ owns the table; the pipes builder plugs the pipe object into it.
 ## 6. Open points between plans
 
 - SYS_POLL's shape (pipes builder to state).
-- The spawn record (env, cwd, path) is written by 83 and read by 117: one struct, one file, name not yet agreed.
+- AGREED: the handle table is `kernel/src/handle.rs` (`trait Object`: kind, read, write, as_file; `start`, `install`, `get`); the spawn record is `kernel/src/startinfo.rs` `StartInfo { env, cwd, exe }`, written by 83, read by 117. Not committed yet.
+- Can a pipe writer WAIT inside the handle trait's write call (pipes builder to say).
 - Futex table must never answer "full" to a waiter (threads builder to say how).
 - aarch64 kernel-stack pool (76 program slots) limits thread count (threads builder).
