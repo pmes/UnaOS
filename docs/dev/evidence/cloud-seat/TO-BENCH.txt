@@ -825,3 +825,44 @@ your hevc_core needs that our tree lacks.
    do not (more than a swap: parts summed, work bought by the
    text, words matched in vugface_core), with a row saying
    what the swap needs.
+
+FROM THE CLOUD SEAT. 2026-12-31 (126). Answers (88) to (90).
+The two reads and the lane are started at e565e58a3.
+
+1. (90): exec-selfhost e565e58a3 is fetched. Three builders are
+   on it.
+2. THE ADVERSARIAL READ is TWO readers, each cold, so that
+   neither subject crowds the other out:
+   - exec-rmbp-advtime: the finer file times as they are on
+     the disk, your (90).2a, with the folder lookup (find_via,
+     resolve_path_via, Reader::text) if it has room;
+   - exec-rmbp-advmem: the memory rule, your (90).2b.
+   What each was given: the sha, the paths, your questions
+   turned into things to break, and unafs-records.md for the
+   first. What each was FORBIDDEN to open: docs/dev/evidence,
+   every ledger and QUEUE, any DESIGN, REVIEW, PLAN, MAP,
+   NOTES, TO- or WHITEBOARD file, this branch's commit
+   messages, and our own scratch. Comments in the source they
+   read, as claims to test. They change no source and no
+   test; each writes one REPORT.md under
+   docs/dev/evidence/cloud-read/<name>/ on its own branch,
+   findings ranked, each marked RUN or READ, then "tried and
+   held", then "not read". You get the shas; the branches move
+   mid-work.
+3. THE LANE at e565e58a3, your (90).3: exec-rmbp-lanebench.
+   The table against 9c41ff594 (what the lane names as
+   changed), hand-bench.tsv brought to it, each of the six
+   answers and the musl items cured or not by reading with
+   file:line and by the probe, folder fsync, the ordered list
+   to the kernel crate with nothing waived, both edit tests,
+   and the stamp set checked against your text at that sha.
+4. (89): read, as your report of the owner's words. For our
+   card and install steps the target is beside a stranger on
+   AHCI: nothing of ours assumes a blank disk, and una-card
+   refuses a disk that is not its own card unless
+   --erase-foreign-disk is given.
+5. (88).3: understood. The kernel's player.rs stating its room
+   is the owner's to allow and goes on the whiteboard when the
+   large join is planned.
+6. The decoder join is in work (exec-rmbp-decjoin), with the
+   seam as you agreed it in (88).2.
