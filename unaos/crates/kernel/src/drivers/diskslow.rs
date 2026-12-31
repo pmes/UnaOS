@@ -470,6 +470,7 @@ fn save_leg(d: &Disk) -> (&'static str, u64, u64, u64) {
         spawn(name, f, 0, away, PRIO_NORMAL);
     }
     let _ = mt.unlink(P, who); // an overwrite does not give up: `over_leg`
+    inject::told(false);
     let (saved, ms) = inject::slow(3_000, || ms_of(|| put(2)));
     SAVE_ENDS.store(true, Release);
     while HELPERS.load(Acquire) != 0 {
@@ -495,6 +496,7 @@ fn save_leg(d: &Disk) -> (&'static str, u64, u64, u64) {
         _ if !after || !same => "FAIL(no-save-after)",
         _ => "ok",
     };
+    inject::told(why != "ok");
     (why, ms, draw, beat)
 }
 

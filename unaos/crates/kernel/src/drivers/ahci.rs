@@ -1436,6 +1436,7 @@ pub mod dongle {
     pub(super) fn with_port<R>(port_ix: usize, lba: u64, bytes: usize, f: impl FnOnce(&AhciPort) -> Result<R, PortErr>) -> Result<R, PortErr> {
         let render = on_render();
         if diskcmd::save_over() {
+            diskcmd::inject::note("refused", lba, crate::arch::now_cycles());
             return Err(PortErr::Busy); // SAVEBOUND (SR10860): nothing is sent, and what was never sent is not an error of the disk (SR11149)
         }
         let t0 = crate::arch::now_cycles();
@@ -1448,6 +1449,7 @@ pub mod dongle {
                     return Err(PortErr::Busy);
                 }
                 diskcmd::queued(t0);
+                diskcmd::inject::note("busy", lba, t0);
                 if render {
                     RENDER_SPIN_US.store(cycles_to_us(spun), Relaxed);
                     let n = RENDER_REFUSED.fetch_add(1, Relaxed) + 1;
@@ -1477,6 +1479,7 @@ pub mod dongle {
                 }
                 let r = if h.is_left() { super::settle(&p) } else { Ok(()) }.and_then(|()| f(&p));
                 h.done(bytes);
+                diskcmd::inject::note(if bytes == 0 { "flush" } else { "command" }, lba, th);
                 let held = cycles_to_us(crate::arch::now_cycles().wrapping_sub(th));
                 drop(lent);
                 LAST_HOLD_US.store(held, Relaxed);

@@ -689,6 +689,43 @@ pub mod inject {
         r
     }
 
+    /// What the armed task did, for a leg that has to say where its time went: `(what, lba, begun at, ms, counted for the save)`.
+    #[cfg(feature = "witness")]
+    static TRACE: crate::sync::Mutex<([(&str, u64, u64, u64, u64); 48], usize)> = crate::sync::Mutex::new(([("", 0, 0, 0, 0); 48], 0));
+
+    /// The armed task did `what` since `t0` (TSC cycles).
+    #[cfg(feature = "witness")]
+    pub fn note(what: &'static str, lba: u64, t0: u64) {
+        if !mine() {
+            return;
+        }
+        let ms = super::ms_since(t0);
+        let spent = super::op().map_or(0, |o| o.spent.load(Relaxed));
+        crate::arch::without_interrupts(|| {
+            let mut t = TRACE.lock();
+            let n = t.1;
+            if n < t.0.len() {
+                t.0[n] = (what, lba, crate::arch::ms().saturating_sub(ms), ms, spent);
+            }
+            t.1 = n + 1;
+        });
+    }
+    #[cfg(not(feature = "witness"))]
+    pub fn note(_: &'static str, _: u64, _: u64) {}
+
+    /// Say it, line by line, and forget it. Waits under 20 ms are left out.
+    #[cfg(feature = "witness")]
+    pub fn told(say: bool) {
+        let (t, n) = crate::arch::without_interrupts(|| core::mem::replace(&mut *TRACE.lock(), ([("", 0, 0, 0, 0); 48], 0)));
+        let first = t[0].2;
+        for (what, lba, at, ms, spent) in t.into_iter().take(if say { n } else { 0 }).filter(|e| e.3 >= 20 || e.0 == "refused") {
+            serial_println!("[diskcmd] at_ms={} {} lba={} ms={} counted={}", at.saturating_sub(first), what, lba, ms, spent);
+        }
+        if say && n > t.len() {
+            serial_println!("[diskcmd] {} more", n - t.len());
+        }
+    }
+
     fn arm<R>(slow: u64, miss: u32, bound: u64, dead: bool, f: impl FnOnce() -> R) -> R {
         SLOW.store(slow, Relaxed);
         MISS.store(miss, Relaxed);
