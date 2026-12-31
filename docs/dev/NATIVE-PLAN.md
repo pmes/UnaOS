@@ -86,11 +86,11 @@ The road, from the bench planner's reading of the source
 | Step | Piece | Size | State |
 |---|---|---|---|
 | 0 | target lines for clang, LLVM, libc++ (+59 -8 in 12 of their files; exec-rmbp-llvmlibc 43f78500e5): WRITTEN, ON REMOTE, unbuilt. THE TREE'S OWN clang and lld built on Linux with the unaos target in it (libc++ in this tree needs clang 21 or later; no released clang knows unaos). An LLVM-sized build, for the bench machine | medium to large | BLOCKED: clang, cmake, ninja not on the bench machine (owner's yes) |
-| a | llvm-libc UnaOS part; a C hello linked for our target (cloud, exec-rmbp-llvmlibc), then booted (bench) | small to medium | A C HELLO IS LINKED for UnaOS from our crt1.o and libc.a (exec-rmbp-llvmlibc 3ec520d118; clang 18 with `-D__unaos__` standing in for the target name until our own clang exists). NOT BOOTED: needs calls 95-97 and the handle calls |
+| a | llvm-libc UnaOS part; a C hello linked for our target (cloud, exec-rmbp-llvmlibc), then booted (bench) | small to medium | A C HELLO IS LINKED for UnaOS from our crt1.o and libc.a (exec-rmbp-llvmlibc 3ec520d118; clang 18 with `-D__unaos__` standing in for the target name until our own clang exists). The program and its 17 expected lines are on the remote (ac44a7616c, hello.ELF). NOT BOOTED: needs calls 90, 95-97 and the handle calls merged in one kernel |
 | b1 | memory (LLVM's Scudo allocator on calls 95-97) | medium | WRITTEN, linked into the hello (reserves with no access, opens with protect); not booted |
 | b2 | files and stdio on the handle calls | large | PLANNED |
 | b3 | threads on calls 90-93 | medium to large | PLANNED |
-| t | THE TRIAL: one program, Rust main with two std threads calling a C function that uses a thread-local, malloc and a mutex from llvm-libc | small | WRITING (cloud) |
+| t | THE TRIAL: one program, Rust main with two std threads calling a C function that uses a thread-local, malloc and a mutex from llvm-libc | small | first word, not final: it LINKS and both std threads run through the C function right on the stand-in kernel; a thread the C library ITSELF starts still faults (cloud is on it) |
 | b4 | the rest of C | medium | PLANNED |
 | c | libunwind, libc++abi, libc++ (threads, exceptions, RTTI, locale turned on) | medium to large | PLANNED |
 | d | a C++ hello | small | PLANNED |
