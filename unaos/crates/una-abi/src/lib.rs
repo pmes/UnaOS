@@ -4338,7 +4338,7 @@ pub const CALLS: &[(u64, &str, &[&str])] = &[
     (SYS_FOLDER_SET, "SYS_FOLDER_SET", &["path", "path_len"]),
     (SYS_START_INFO, "SYS_START_INFO", &["which", "buf", "len"]),
     (SYS_FILE_LOCK, "SYS_FILE_LOCK", &["handle", "op"]),
-    (SYS_FILE_SET_TIMES, "SYS_FILE_SET_TIMES", &["handle", "times", "len"]),
+    (SYS_FILE_SET_TIMES, "SYS_FILE_SET_TIMES", &["handle", "times", "FILE_TIMES_LEN"]),
     (SYS_FILE_FLAGS, "SYS_FILE_FLAGS", &["handle", "mask", "value"]),
     (SYS_CONSOLE_SET_SIZE, "SYS_CONSOLE_SET_SIZE", &["pid", "size"]),
 ];
