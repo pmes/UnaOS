@@ -72,7 +72,26 @@ editor with its server and python with its solver and breaks no cell.
 
 * **Who grows.** An idle editor of 150 goes before one of 110 that is growing. No rule over the sizes of one moment can tell. The log has, at every
   ending, what each of the eight largest held about ten seconds before, when 128 MB were left, and then. The choice does not go by it.
-* **A swarm whose starter has gone** is many small programs under the first one; a build beside it is one branch, and larger than any of them.
+* **A swarm whose starter has gone. Still wrong** (LEDGER SR11043). It is many small programs under the first one, and a build beside it is one
+  branch, larger than any of them. An editor's helpers that the shell starts again are the same case. When a starter ends, what it started hangs one
+  higher, and nothing says any more that they are of one kind. The kernel would have to keep that: the id of the node they were started from, after
+  its last process has ended, for as long as one of them lives, and count those who have the same dead starter as one branch. That is one number for
+  each process and no new constant. It must not count those whom a living shell started, nor a program that a launcher started and left, one alone.
+  What it breaks is not known: a login that starts a person's programs and ends makes one swarm of them all. Not built, not tabled.
+* **At the line of 128 MB. Still wrong at a constant.** The first program is Python with eight workers of 200. When Python holds 126, one worker ends.
+  When it holds 130, the whole run ends. The rule asks only whether the first program is itself worth ending. To be smooth there it would have to
+  know what the end of one worker gives against what is lacking now. One worker gives 200 on both sides of the line, and the first program's own
+  size would then matter only when no branch and no copy gives enough. No new constant is proposed.
+* **The helper before the hog.** A hog of 1,500 has started a program of 200: the helper goes first, the hog when a page is lacking again. It is the
+  price of sparing an editor whose server is the hog.
+* **The price of choosing anew.** The harness writer had promised that the rest of a branch goes second. A hog of 300 with a tool of 130, beside an idle editor of 350:
+
+  | | first | second |
+  |---|---|---|
+  | the rest goes unasked (18a6f065e) | the tool | the hog |
+  | chosen anew (since 09ffbcf17) | the tool | **the idle editor** |
+
+  In its words: "This is the price of choosing anew. I think it is the better side of the trade, for a hog elsewhere is the likelier case."
 * **Groups used against the rule. Still wrong:**
 
   | case | ends | should end |
@@ -87,6 +106,21 @@ editor with its server and python with its solver and breaks no cell.
   it joined later. Neither is built.
 * **Sums when sets run out:** 4,096 choices of holders are kept. What a program holds alone is always known. Shared pages may find no set; then the
   sums say the most it can be, and the log says how many frames that concerns.
+
+## Two probes that are red, for the readers to rule on
+
+Both are about native programs' grants and not about who ends. Sizes in MB; the pool is 2,048, its reserve 512.
+
+**Probe 1: two native growths are counted once.** A Linux program holds 700, a small one has a page still to touch. The kernel takes memory until Linux
+programs have 122 left. Two native programs ask for 60 each; the first takes its 60, the second gives up. 61 are left, as there should be. Then
+the probe takes those until nothing is left, and the small program touches its page. It demands that the program of 700 is not asked to end.
+*Our argument:* the count is right, 61 of 61. The last step takes the room away by itself, and with none left somebody has to end for the page.
+The same probe with the page touched while the 61 are there is green.
+
+**Probe 2: the reserve holds while a grant is open.** Linux programs have 200 left. A native program asks for 60 and takes nothing yet. In the same task the
+kernel takes 60 without a grant. A Linux program then takes all it can. The probe demands that 570 are free afterwards: the reserve and the promised 60.
+*Our argument:* one task asks for 60 and takes 60, which is exactly what a window's surface does, so the kernel holds the promise for drawn. It
+could tell the two apart only if the grant were handed along with the taking. With the taking in another task the probe is green.
 
 ## Time
 

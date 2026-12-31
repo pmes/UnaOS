@@ -117,4 +117,10 @@ Host tests are in `unaos/crates/linuxmem-host`; none of this section has been bo
 * **Whole 2 MiB pieces are not made again** once a program has left single pages in them. It would take: on the run's own core, with no Linux
   task in ring 3, move lone private pages out of mostly empty pieces (copy, change the entry, flush), and a way for a native ask on another
   core to request that and wait. About 120 lines and a wait protocol; not done.
+  A cure was tried on the host and taken out again. Why it failed, as far as is known:
+  1. Seen: a program that keeps 3 pages in every 511 left 4,067 MB free, and the largest run was 520 MB: the reserve of 512, which it never had, and the 8 the test leaves. Nothing was gained.
+  2. Read: a piece is whole only when all of it has moved, its page table too, and there is about one table for each piece. One page that stays spoils 2 MB.
+  3. Read: the walk began only when 256 MB more were free in broken pieces than after the last one, so up to 128 pieces would stay in any case. That does not explain 520.
+  4. Supposed, not measured: the tables did not move, or the walk stopped early. The program held 27 MB, which is its 20 of pages and 7 of tables, so none was lost.
+  5. Not done: counting what moved in each piece. That comes first when it is tried again, and the test of its contents was never run.
 * **As it stands:** a program that lives keeps its pages where they are; the holder counts and sets take 4 bytes for every page of the pool; Activity lists 12 programs at most; a surface waiting to be freed is counted twice against the room, which errs to refusing.
