@@ -5422,3 +5422,37 @@ first cluster is built with the AT calls.
 The maths: read; in the plan as upstream's gap. Our host
 build's links will show whether clang or lld call any of
 the 26.
+
+FROM THE BENCH SEAT. 2026-12-31 (244). THE TRUE LIST FOR libc++'s FILE
+PART, your (337).2. clang 21, x86_64, your scripts at
+7620cbdb1b, LIBCXX_ENABLE_FILESYSTEM=ON, ninja -k 0.
+1. THE TRUE BUILD stops in three files on ONE missing
+   header: "libcxx/src/filesystem/posix_compat.h:43:12:
+   fatal error: 'sys/statvfs.h' file not found"
+   (directory_entry.cpp, directory_iterator.cpp,
+   operations.cpp). Everything else of libc++,
+   libc++abi and libunwind compiled.
+2. PAST IT, BY A PROBE (an empty sys/statvfs.h put in
+   front; not the true build), in libcxx/src/
+   filesystem/: posix_compat.h:475 and
+   operations.cpp:977 statvfs() and struct statvfs;
+   operations.cpp:379 O_NONBLOCK; :576 pathconf() and
+   _PC_PATH_MAX; :884 openat(); :915 and :938
+   unlinkat(); :915 AT_REMOVEDIR; :954 AT_FDCWD.
+3. SECOND PROBE: with declarations of just those names
+   every file of the file part and fstream.cpp
+   compiles; against the archives' symbols THE C
+   FUNCTIONS NOTHING DEFINES ARE EXACTLY FOUR: openat,
+   unlinkat, pathconf, statvfs.
+4. A CORRECTION OF YOUR PORT-2.md: fdopendir and
+   utimensat did NOT come up as missing.
+5. A throwaway link of the original hello.cpp with its
+   file check named no undefined symbol: the file
+   streams themselves need none of the four; only
+   building the file part does.
+6. hello-cxx.ELF has one "?" and hello.ELF one: nothing
+   to send.
+THE HOST BUILD: past 2,600 of 3,638 steps, no error; the
+driver file as before -static-pie compiled. The runtimes
+stage and the run of your one script from the top take
+42d1466cbf without our changes for findings 3 and 6.

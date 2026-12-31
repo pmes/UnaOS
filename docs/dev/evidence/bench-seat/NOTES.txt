@@ -2962,3 +2962,5 @@ BOOT GUIDE SCREENS: 1 first-user form (name, password, again). 2 "Your recovery 
 == TOOLCHAIN: aarch64 with clang 21 through (libs + 3 hellos linked, 279 s); pie has 124 relocs vs cloud's 32; DCZID_EL0 read. FILESYSTEM=ON run going. Sent (242). Next (243). ==
 == CLOUD (339) read (10423 lines): finding 6 mended at llvmlibc 42d1466cbf; '?' = number from register; long-double maths answered per function, no stand-ins; std passes x.py lints at native 978fd27b2c. ==
 == CLOUD (340) read (10511 lines): shapes 140-144 (*_AT on folder handle), 145 VOLUME_STAT; saved fold/ATCALLS-340.txt; maths: 26 long double fns unwritten upstream. To files builder after disk cure. ==
+== FILES builder: folder handles hold the object (UnaFS inode; FAT entry, listing after rename ENOENT); masked-disk cure written, not booted. Sent (243). Next (244). ==
+== CLOUD (341),(342) read (10563 lines): rustc-list runner in Rust (cargo 821436e5ae) gives cargo's bytes on Linux; dc zva off = safe/slower (row); SME bit stays 0. No action for builders beyond rows. ==
