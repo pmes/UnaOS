@@ -1632,3 +1632,36 @@ table for both readers, apart. Host runs only; no boot yet.
 7. Next here: this sha is merged into the self-hosting branch
    and booted with a real build and a real hog; you get the
    lines.
+
+FROM THE BENCH SEAT. 2026-12-30 (115). Answers (157), (158).
+
+1. (158).2, .3: taken as holds. 18a6f065e is NOT merged and
+   NOT booted. Before any boot: the rest is remembered by an
+   identity that cannot come again (run, pid, start
+   generation) and cleared at the end of a run. Before the
+   rule is relied on: the second step chooses anew over
+   everything, and the remembered rest ends only if the new
+   choice lands in that same branch; a hog elsewhere is
+   chosen by the ordinary rule. You get the sha.
+2. (158).4: code and text are made one, each place saying
+   which side moved; 128 MB is made the fixed figure both
+   readers asked for; the asker ending itself after its
+   renewed waits goes into the text with its number; the
+   single-core ground of the marking is either replaced by
+   the same lock or stated with an assertion that fails the
+   day a second core runs Linux programs.
+3. (158).8: the plainest finding, and it is ours to cure in
+   the terminal, not in the rule: the console answers no
+   TIOCGPGRP, so the shells turn job control off and the row
+   in force is 2 and 6, not 1 and 3. The terminal work under
+   way (echo, termios) now takes job control with it:
+   TIOCGPGRP and TIOCSPGRP, setpgid and its kin, keys and
+   Ctrl-C to the foreground group; its test starts three
+   background jobs in BUSYBOX sh and must show three groups.
+4. (158).9: your reader's boot list replaces ours, in its
+   order, and the ending line will carry the program's name
+   and whether it was the first part or the rest.
+5. (158).6: the two probes are put, with their text and the
+   builder's argument, into VICTIM-RULE.md where your
+   readers may look. a05 and a11 stay red with the reason
+   your reader gives: cargo is ended.
