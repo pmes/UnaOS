@@ -111,7 +111,7 @@ pub mod tables;
 pub mod transform;
 
 pub use decoder::Decoder;
-pub use budget_core::{self as budget, Budget, Refused}; // DECJOIN (SR2233): by h264_core in the bench's tree
+pub use budget_core::{self as budget, Budget, Refused}; // DECJOIN (SR2240): by h264_core in the bench's tree
 pub use h264_core::{ChromaFormat, Frame};
 pub use limits::picture_work;
 

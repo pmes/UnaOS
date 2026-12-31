@@ -12,6 +12,8 @@ pixel_core = { path = "../pixel_core" }
 # that gives pdf_core a dependency and moves unaos/crates/user-aether/Cargo.lock: owed, STRIP-CODECS-LEAF.
 pdf_core = { path = "../../web/pdf_core", default-features = false, optional = true }
 # STILL-BUDGET (DECJOIN SR2238): the house budget: what a TIFF may ask, stated by whoever opens it. No meter: its three numbers are known before the work.
+# Lines that make a buffer and do not say its bound yet, by the bench's GATE-BUFFERS (tests/buffers.rs of its budget_core), which is not in this tree:
+# budget_core: open 20
 budget_core = { path = "../../sys/budget_core", optional = true }
 
 [features]

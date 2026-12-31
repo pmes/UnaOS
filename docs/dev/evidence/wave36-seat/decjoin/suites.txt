@@ -1,0 +1,23 @@
+DECJOIN, 2026-12-31. Sealed to loopback, ulimit -v 6000000, dev profile, one cargo job at a time. `passed` is the green lines; a test that says NOT RUN is
+among them and is counted apart. "Before" is 671d52ace. "After" is the join; Matrix was run a second time on the last tree (still_core's move in it).
+
+crate (features)              before: passed failed ignored NOT RUN    after: passed failed ignored NOT RUN
+hevc_core                      -                                        236    0      0       20
+gneiss_pal (hevc, av1)         146    0      2       1                  171    0      1       1
+play-check                     11     0      0       2                  11     0      0       2
+stria, whole                   1900   1      12      12                 1901   1      12      12
+facet                          43     0      0       0                  44     0      0       0
+thumb_core                     79     0      4       8                  79     0      4       8
+still_core (tiff)              20     0      2       0                  20     0      2       0
+matrix                         186    0      21      5                  186    0      21      5
+aether, lib images::           -                                        5      0      0       0
+budget_core (std)              -                                        30     1      0       0
+
+Stria: test for test the same, and one more, a_packet_too_heavy_is_left_out_and_the_film_goes_on. The red is striaentryusage_bare_word_refused_with_usage,
+red before too (this container's fonts). `still_core` "before" is on the new decoder and the old Budget.
+budget_core's red: tests::buffers_beside_the_meter_say_their_bound (src/lib.rs:1139), "only 2 crates read".
+cargo check --locked --tests of all 43 workspace members that reach hevc_core, budget_core, still_core or gneiss_pal: exit 0.
+cargo metadata --locked --offline: 26 of 26 workspaces, the kernel's and every ring-3 program's among them.
+./arroyo gates: 26 run, 25 green; the red is deps, red before. blueprint findings=0. oneface new=0.
+The bench's h264_core (6d0a670f3) in our tree, in scratch: 79 green lines, 42 of them NOT RUN, 0 red. Its tests also want vp8_core/tests/mutate_kit.
+NOT RUN by this arc: any vector, the 30 minutes of mutated streams, a kernel build, a boot.
