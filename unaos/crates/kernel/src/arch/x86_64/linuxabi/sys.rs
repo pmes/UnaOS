@@ -249,48 +249,64 @@ fn ask_meta(path: &str, who: &str) -> super::names::Seen {
 /// (LISTBUSY, SR10808). An answer is kept as `stat`'s is (`names.rs`): it is the same question.
 ///
 /// While the kernel heap is low the listing is refused.
-fn show(dir: &str, who: &str, es: Vec<crate::fs::vfs::DirEnt>, v: &mut Vec<(String, bool)>) -> Result<(), i64> {
-    let _quiet = crate::fs::pathauth::QuietDoubts::hold();
-    let mut hidden = 0;
-    for e in es {
-        if v.len() % 256 == 0 && super::vm::heap_low() {
-            return Err(una_abi::ENOMEM);
-        }
-        if who != crate::fs::vfs::KERNEL_PRINCIPAL && e.name != "." && e.name != ".." {
-            match stat_meta(&alloc::format!("{}/{}", dir.trim_end_matches('/'), e.name), who) {
-                Ok(_) => {}
-                Err(n) if n == -EAGAIN || n == -EIO => return Err(n), // never a short listing
-                Err(_) => {
-                    hidden += 1;
-                    continue;
-                }
-            }
-            if let Some(i) = super::proc::cur_info() {
-                i.wait_t0.store(0, Ordering::Release); // an entry answered is a step: the next one's wait begins anew
+fn show(dir: &str, who: &str, name: String, is_dir: bool, v: &mut Vec<(String, bool)>, hidden: &mut u32) -> Result<(), i64> {
+    if v.len() % 256 == 0 && super::vm::heap_low() {
+        return Err(una_abi::ENOMEM);
+    }
+    if who != crate::fs::vfs::KERNEL_PRINCIPAL && name != "." && name != ".." {
+        match stat_meta(&alloc::format!("{}/{}", dir.trim_end_matches('/'), name), who) {
+            Ok(_) => {}
+            Err(n) if n == -EAGAIN || n == -EIO => return Err(n), // never a short listing
+            Err(_) => {
+                *hidden += 1;
+                return Ok(());
             }
         }
-        v.push((e.name, matches!(e.kind, crate::fs::vfs::NodeKind::Dir)));
+        if let Some(i) = super::proc::cur_info() {
+            i.wait_t0.store(0, Ordering::Release); // an entry answered is a step: the next one's wait begins anew
+        }
     }
-    if hidden != 0 {
-        serial_println!("[pathauth] list filtered path={} hidden={} principal={}", dir, hidden, who);
-    }
+    v.push((name, is_dir));
     Ok(())
 }
 
-/// The turn to build a folder's listing, given back when dropped: whoever has it is not ended while it waits for the disk.
-struct Listing;
-static LISTING: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
-
-impl Listing {
-    fn take() -> Option<Listing> {
-        (!LISTING.swap(true, Ordering::AcqRel)).then_some(Listing)
+/// The names of the folder `path` that `who` may see, into `v`. The volume gives a small folder in one piece, and any other in windows
+/// (SR11022): `folder.rs`. A folder whose volume does not say how long it is counts as large. `Err((n, e))`: the errno, and the volume's
+/// own answer when it was that.
+fn entries(path: &str, who: &str, v: &mut Vec<(String, bool)>) -> Result<(), (i64, Option<crate::fs::vfs::VfsError>)> {
+    use crate::fs::vfs::{NodeKind, VfsError, KERNEL_PRINCIPAL};
+    const SMALL: u64 = 64 << 10;
+    let _quiet = crate::fs::pathauth::QuietDoubts::hold();
+    let (had, mut hidden) = (v.len(), 0);
+    // PATHAUTH2 (SR10257): as the program's person, at every ask.
+    let open = |mt: &crate::fs::vfs::MountTable| match mt.open_read(path, who)? {
+        s if s.kind == NodeKind::Dir => Ok(s.size),
+        _ => Err(VfsError::NotADirectory),
+    };
+    let whole = vfs(|mt| if (1..=SMALL).contains(&open(mt)?) { mt.read_dir(path).map(Some) } else { Ok(None) }).map_err(|e| (0, Some(e)))?;
+    if let Some(es) = whole {
+        for e in es {
+            show(path, who, e.name, matches!(e.kind, NodeKind::Dir), v, &mut hidden).map_err(|n| (n, None))?;
+        }
+    } else {
+        let mut tries = 0;
+        while !super::folder::read(
+            una_abi::PATH_IO_MAX,
+            |at, most| vfs(|mt| open(mt).and_then(|_| mt.list_window_as(path, KERNEL_PRINCIPAL, at, most))).map_err(|e| if matches!(e, VfsError::Backend("nomem")) { (una_abi::ENOMEM, None) } else { (0, Some(e)) }),
+            |name, is_dir| show(path, who, String::from(name), is_dir, v, &mut hidden).map_err(|n| (n, None)),
+        )? {
+            v.truncate(had);
+            hidden = 0;
+            tries += 1;
+            if tries == 8 {
+                return Err((-EAGAIN, None)); // it changes all the time: never a short listing
+            }
+        }
     }
-}
-
-impl Drop for Listing {
-    fn drop(&mut self) {
-        LISTING.store(false, Ordering::Release);
+    if hidden != 0 {
+        serial_println!("[pathauth] list filtered path={} hidden={} principal={}", path, hidden, who);
     }
+    Ok(())
 }
 
 /// `tests listbusy`: the asks about names made so far.
@@ -304,14 +320,13 @@ pub fn list_dir(path: &str, who: &str) -> Result<Vec<(String, bool)>, i64> {
     let mut v: Vec<(String, bool)> = Vec::new();
     v.push((String::from("."), true));
     v.push((String::from(".."), true));
-    let folder = vfs(|mt| match mt.open_read(path, who)?.kind { // PATHAUTH2 (SR10257): as the program's person
-        NodeKind::Dir => mt.read_dir(path),
-        NodeKind::File => Err(crate::fs::vfs::VfsError::NotADirectory),
-    });
-    match folder {
-        Ok(es) => show(path, who, es, &mut v)?,
-        Err(e) if !crate::fs::vfs::is_disk(&e) && (path == "/" || mount_ancestor(&mt, path)) => {} // LNXZEROPAGE (SR10336): a folder the disk did not give is not an empty one, and never a short listing
-        Err(e) => return Err(seen_errno(e)),
+    let had = v.len();
+    match entries(path, who, &mut v) {
+        Ok(()) => {}
+        // LNXZEROPAGE (SR10336): a folder the disk did not give is not an empty one, and never a short listing
+        Err((_, Some(e))) if !crate::fs::vfs::is_disk(&e) && (path == "/" || mount_ancestor(&mt, path)) => v.truncate(had),
+        Err((_, Some(e))) => return Err(seen_errno(e)),
+        Err((n, None)) => return Err(n),
     }
     let pre = if path.ends_with('/') { String::from(path) } else { alloc::format!("{}/", path) };
     for x in mt.prefixes() {
@@ -394,14 +409,9 @@ fn do_open(p: &mut LinuxProc, dirfd: i64, path_va: u64, flags: u64, _mode: u64) 
                 return una_abi::ENOMEM;
             }
             // One list at a time: it is on the program's books only when it is there and its size is known (SR10974).
-            let since = crate::arch::ms();
-            let _turn = loop {
-                match Listing::take() {
-                    Some(t) => break t,
-                    None if crate::arch::ms() - since > crate::fs::diskwait::BOUND_MS => return -EAGAIN, // as for a disk that stays busy
-                    None if crate::fs::diskwait::pause() => return -EINTR,
-                    None => {}
-                }
+            let _turn = match super::folder::Turn::wait() {
+                Ok(t) => t,
+                Err(n) => return n,
             };
             let ents = match list_dir(&full, &who) {
                 Ok(e) => e,

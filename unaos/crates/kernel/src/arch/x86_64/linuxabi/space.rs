@@ -61,6 +61,8 @@ pub struct Books {
     /// The space's number in [`super::holders`], until its tables are gone.
     pub number: u8,
     kept: AtomicUsize,
+    /// `arch::ms` when the disk last took a changed page of a mapped file (SR11025).
+    pub wrote: AtomicU64,
 }
 
 /// The most [`Books::keep`] gives out to one program: 256 socket pairs, or folders with some hundred thousand names; and to all together, a

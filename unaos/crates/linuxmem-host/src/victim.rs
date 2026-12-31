@@ -21,9 +21,17 @@ static MADE: std::sync::Mutex<Vec<(u32, u32, bool)>> = std::sync::Mutex::new(vec
 fn unit(i: &I) -> usize { UNITS.lock().unwrap().0.iter().find(|u| u.0 == i.pid).unwrap().1 }
 
 fn fill_own(i: &I, mib: u64) { let v = map(i, mib.max(1) * MB, true) as u64; (0..mib * 256).for_each(|k| assert!(touch(i, v + k * PAGE))) }
+/// Who gives each program it starts a process group of its own: a shell that somebody types in, a terminal server, a notebook server. All
+/// others leave their children in their group, as make, cargo, an editor and `( )` do. An assumption of the cases, not read from programs.
+const GROUPS: [&str; 12] = ["sh", "sh2", "bash", "ash", "bsh", "csh", "esh", "sha", "shb", "shc", "tmux", "notebook"];
+fn group(i: &I, dad: Option<&I>) {
+    let own = dad.is_none_or(|d| GROUPS.contains(&memcard::name(d).to_string().as_str()));
+    i.pgid.store(if own { i.pid } else { dad.unwrap().pgid.load(SeqCst) }, SeqCst);
+}
 /// `dad` forks, and the child runs another program that takes `mib` MiB.
 fn run(name: &str, dad: Option<&I>, mib: u64) -> I {
     let i = mk(name, dad.map_or(0, |d| d.pid), AddrSpace::new().unwrap(), dad.map(|d| &**d)).unwrap();
+    group(&i, dad);
     let from = dad.map_or(0, unit);
     { let mut u = UNITS.lock().unwrap(); let n = u.1.len(); u.1.push(from); u.0.push((i.pid, n)); }
     MADE.lock().unwrap().push((i.pid, dad.map_or(0, |d| d.pid), true));
@@ -33,6 +41,7 @@ fn run(name: &str, dad: Option<&I>, mib: u64) -> I {
 /// `dad` forks, and the child stays the same program and takes `mib` MiB more.
 fn copy(name: &str, dad: &I, mib: u64) -> I {
     let i = fork(dad, name).unwrap();
+    group(&i, Some(dad));
     let n = unit(dad);
     UNITS.lock().unwrap().0.push((i.pid, n));
     MADE.lock().unwrap().push((i.pid, dad.pid, false));
@@ -106,9 +115,11 @@ fn known(w: &World) -> World {
     }
 }
 impl World {
-    /// Bytes that come back if `ks` end, from the books: no lock of theirs is taken.
+    /// Bytes that come back if `ks` end, from the books: no lock of theirs is taken. What they share with programs that are ending already
+    /// comes back with them; what those give by themselves is not theirs.
     fn back(&self, ks: &[usize]) -> u64 {
-        sum(ks.iter().fold(0, |m, k| m | 1 << self.ps[*k].books.number)) * PAGE + ks.iter().map(|k| self.ps[*k].books.size() - self.ps[*k].books.pages.load(Relaxed) as u64 * PAGE).sum::<u64>()
+        let going = oom::all_coming(&proc::snapshot(), NOW.load(Relaxed)).who;
+        (sum(ks.iter().fold(going, |m, k| m | 1 << self.ps[*k].books.number)) - sum(going)) * PAGE + ks.iter().map(|k| self.ps[*k].books.size() - self.ps[*k].books.pages.load(Relaxed) as u64 * PAGE).sum::<u64>()
     }
     fn below(&self, top: usize) -> Vec<usize> { (0..self.ps.len()).filter(|k| { let mut k = Some(*k); while let Some(x) = k { if x == top { return true } k = self.dad[x] } false }).collect() }
     fn members(&self, u: usize) -> Vec<usize> { (0..self.ps.len()).filter(|k| self.unit[*k] == u).collect() }
@@ -146,17 +157,26 @@ struct Change {
     like: bool,
     /// It is asked again only when nothing has come back, not until `F` has.
     lacking: bool,
+    /// What hangs under the top is no swarm when it is of several process groups: the largest group ends alone.
+    group: bool,
+    /// The top is spared when what hangs under it gives `F`, also when it holds more itself.
+    any: bool,
 }
-const D: Change = Change { node: false, spare: false, like: false, lacking: false };
-const RULES: [(&str, Option<Change>); 7] = [
+const D: Change = Change { node: false, spare: false, like: false, lacking: false, group: false, any: false };
+const G: Change = Change { node: true, spare: true, like: true, lacking: true, group: false, any: false };
+const N: usize = 9;
+const RULES: [(&str, Option<Change>); N] = [
     ("(a)", None), ("(b)", None), ("(c)", None), ("(d)", Some(D)),
     ("(e)", Some(Change { node: true, spare: true, lacking: true, ..D })),
     ("(f)", Some(Change { like: true, ..D })),
-    ("(g)", Some(Change { node: true, spare: true, like: true, lacking: true })),
+    ("(g)", Some(G)),
+    ("(g3)", Some(Change { group: true, ..G })),
+    ("(g4)", Some(Change { group: true, any: true, ..G })),
 ];
-/// (d) to (g), from the books alone. The first program: its end is the end of the run. While it holds less than `F` by itself, the largest
+/// (d) to (g4), from the books alone. `spared`: the tops that were spared, and the last pid there was then: only what a top has started since
+/// counts against it (the fresh reader's third read). The first program: its end is the end of the run. While it holds less than `F` by itself, the largest
 /// of its branches and of its copies goes, however small.
-fn pick(w: &World, by: Change, spared: &mut Vec<u32>) -> Vec<usize> {
+fn pick(w: &World, by: Change, spared: &mut Vec<(u32, u32)>) -> Vec<usize> {
     let mut made = MADE.lock().unwrap().clone();
     if !by.node { made = made.iter().map(|m| (m.0, if m.2 { m.1 } else { head_plain(&made, m.0) }, m.2)).collect() }
     let node: Vec<u32> = w.ps.iter().map(|i| if by.node { head(&made, i.pid) } else { head_plain(&made, i.pid) }).collect();
@@ -181,26 +201,44 @@ fn pick(w: &World, by: Change, spared: &mut Vec<u32>) -> Vec<usize> {
         if top == first {
             let alone = w.back(&members(first).into_iter().filter(|k| w.ps[*k].pid == first).collect::<Vec<_>>());
             if alone < F {
-                match copies(first).into_iter().max_by_key(|k| (w.solo[*k], *k)) { Some(k) if w.solo[k] >= a => return vec![k], _ => {} }
+                match copies(first).into_iter().max_by_key(|k| (w.back(&[*k]), *k)) { Some(k) if w.back(&[k]) >= a => return vec![k], _ => {} }
             } else if a < own(first) { break }
         } else if a < own(top) || a < F { break }
         top = c;
     }
     let mut cs = copies(top);
-    cs.sort_by_key(|k| core::cmp::Reverse((w.solo[*k], *k)));
-    if let Some(k) = cs.first().filter(|k| w.solo[**k] >= F || top == first) {
-        let rest = own(top) - cs.iter().map(|k| w.solo[*k]).sum::<u64>();
-        if if by.like { cs.get(1).is_none_or(|o| w.solo[*k] >= 2 * w.solo[*o]) } else { w.solo[*k] > rest } { return vec![*k] }
+    let solo = |k: usize| w.back(&[k]);
+    cs.sort_by_key(|k| core::cmp::Reverse((solo(*k), *k)));
+    if let Some(k) = cs.first().filter(|k| solo(**k) >= F || top == first) {
+        let rest = own(top) - cs.iter().map(|k| solo(*k)).sum::<u64>();
+        if if by.like { cs.get(1).is_none_or(|o| solo(*k) >= 2 * solo(*o)) } else { solo(*k) > rest } { return vec![*k] }
     }
     let kids: Vec<usize> = under(top).into_iter().filter(|k| node[*k] != top).collect();
-    if by.spare && !kids.is_empty() && !spared.contains(&top) && w.back(&kids) >= F.max(own(top)) { spared.push(top); return kids }
+    if by.spare && !kids.is_empty() && w.back(&kids) >= if by.any { F } else { F.max(own(top)) } {
+        if by.group {
+            // The branches under the top by the group of the program that heads each.
+            let mut of: Vec<(u32, Vec<usize>)> = vec![];
+            for c in nodes.iter().copied().filter(|c| *c != first && up(*c) == top) {
+                let g = w.ps.iter().find(|i| i.pid == c).or(members(c).first().map(|k| &w.ps[*k])).unwrap().pgid.load(SeqCst);
+                match of.iter_mut().find(|x| x.0 == g) { Some(x) => x.1.extend(under(c)), None => of.push((g, under(c))) }
+            }
+            if of.len() > 1 { return of.into_iter().max_by_key(|x| (w.back(&x.1), x.0)).unwrap().1 }
+        }
+        match spared.iter().find(|x| x.0 == top) {
+            None => { spared.push((top, made.last().unwrap().0)); return kids }
+            Some((_, last)) => {
+                let since: Vec<usize> = kids.iter().copied().filter(|k| w.ps[*k].pid > *last).collect();
+                if since.is_empty() || w.back(&since) < F { return kids }
+            }
+        }
+    }
     under(top)
 }
 /// As [`head`], but a fork is always in its maker's node.
 fn head_plain(made: &[(u32, u32, bool)], pid: u32) -> u32 {
     match made.iter().find(|m| m.0 == pid) { Some(m) if !m.2 => head_plain(made, m.1), _ => pid }
 }
-fn choose(r: usize, w: &World, spared: &mut Vec<u32>) -> Vec<usize> {
+fn choose(r: usize, w: &World, spared: &mut Vec<(u32, u32)>) -> Vec<usize> {
     let ks = match (r, RULES[r].1) { (_, Some(by)) => pick(w, by, spared), (0, _) => a(w), (1, _) => b(w), _ => c(w) };
     // The kernel ends the run with its first program.
     let first = MADE.lock().unwrap()[0].0;
@@ -286,7 +324,8 @@ fn harness() -> Vec<One> {
 /// What happens beside the choice: `(who, MB)` grows by so much between each choice and its ending; a second program asks after the
 /// ending and before anything has gone.
 #[derive(Clone, Copy, Default)]
-struct Beside { grows: Option<(&'static str, u64)>, second: bool }
+struct Beside { grows: Option<(&'static str, u64)>, second: bool, /// The second asks as the kernel does: while memory is coming nobody is chosen for it.
+    waits: bool }
 
 fn clean() {
     for i in proc::snapshot() { i.end(None); i.reaped.store(true, SeqCst) }
@@ -300,13 +339,13 @@ fn clean() {
 /// Every rule on every case, and what is ended is ended by the kernel's own code. Asked until F has come back, or by those with `lacking`
 /// until anything has.
 fn table(cases: Vec<One>, beside: Beside) {
-    boot(4608);
-    let (mut wrong, mut innocent) = ([0; 7], [0; 7]);
+    if arch::memory::POOL.get().is_none() { boot(4608) }
+    let (mut wrong, mut innocent) = ([0; N], [0; N]);
     let mut choice = Duration::ZERO;
-    println!("| case (MB) |{}\n|---|{}", RULES.map(|r| format!(" {} |", r.0)).concat(), "---|".repeat(7));
+    println!("| case (MB) |{}\n|---|{}", RULES.map(|r| format!(" {} |", r.0)).concat(), "---|".repeat(N));
     for case in &cases {
         let mut row = format!("| {} |", case.name);
-        for r in 0..7 {
+        for r in 0..N {
             clean();
             let v = (case.make)();
             let free = frames::free_bytes() + pages::idle_bytes();
@@ -315,6 +354,7 @@ fn table(cases: Vec<One>, beside: Beside) {
                 let mut rounds = 1 + beside.second as u32;
                 while rounds > 0 {
                     rounds -= 1;
+                    if beside.waits && oom::all_coming(&proc::snapshot(), NOW.load(Relaxed)).any { continue }
                     let w = look();
                     let v = known(&w);
                     assert_eq!((&v.solo, &v.lca, &v.whole), (&w.solo, &w.lca, &w.whole), "{}: the books against the walk", case.name);
@@ -353,7 +393,7 @@ fn table(cases: Vec<One>, beside: Beside) {
     clean();
     println!("| wrong of {} |{}", cases.len(), wrong.map(|n| format!(" {n} |")).concat());
     println!("| innocents ended |{}", innocent.map(|n| format!(" {n} |")).concat());
-    println!("longest choice of (e) to (g): {choice:?}");
+    println!("longest choice of (e) to (g4): {choice:?}");
 }
 fn one(name: &str, may: &[&str], make: fn() -> Vec<I>) -> One { One { name: name.into(), may: may.iter().map(|m| m.to_string()).collect(), whole: false, make: Box::new(make) } }
 
@@ -395,18 +435,21 @@ tests! {
             one("hog of 300, 100 more; editor 150", &["hog"], || { let s = run("sh", None, 2); vec![run("hog", Some(&s), 300), run("editor", Some(&s), 150), s] }),
             one("cargo 60, its hog of 90 and 100 more, another rustc 80; editor 100", &["hog", "rustc", "cargo"], || { let s = run("sh", None, 2); let g = run("cargo", Some(&s), 60); vec![run("hog", Some(&g), 90), run("rustc", Some(&g), 80), run("editor", Some(&s), 100), s, g] }),
         ];
-        table(v, Beside { grows: Some(("hog", 100)), second: false })
+        table(v, Beside { grows: Some(("hog", 100)), ..Beside::default() })
     }
 
-    victims_a_second_asks {
+    /// The second asks at once, without the kernel's wait and with it.
+    victims_a_second_asks { for waits in [false, true] {
+        if waits { clean() }
+        println!("{}", if waits { "With the kernel's wait:" } else { "Without a wait:" });
         let v = vec![
             one("hog of 800, editor 100", &["hog"], || { let s = run("sh", None, 2); vec![run("hog", Some(&s), 800), run("editor", Some(&s), 100), s] }),
             one("an editor of 100 with helpers of 127, 120, 60", &["helper"], || { let s = run("sh", None, 2); let e = run("editor", Some(&s), 100); let mut v: Vec<I> = [127, 120, 60].iter().map(|m| run("helper", Some(&e), *m)).collect(); v.extend([s, e]); v }),
             one("make with ten cc of 90, editor 100", &["cc", "make"], || { let s = run("sh", None, 2); let g = run("make", Some(&s), 5); let mut v: Vec<I> = (0..10).map(|_| run("cc", Some(&g), 90)).collect(); v.extend([run("editor", Some(&s), 100), s, g]); v }),
             one("a server of 64 with ten copies of 100, one of 400, editor 120", &["wild"], || { let s = run("sh", None, 2); let p = run("server", Some(&s), 64); let mut v: Vec<I> = (0..10).map(|_| copy("server", &p, 100)).collect(); v.extend([copy("wild", &p, 400), run("editor", Some(&s), 120), s, p]); v }),
         ];
-        table(v, Beside { grows: None, second: true })
-    }
+        table(v, Beside { second: true, waits, ..Beside::default() })
+    } }
 
     /// Spared once: a starter that makes its swarm again ends with it the next time.
     victims_a_starter_is_spared_once {

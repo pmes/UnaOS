@@ -22,9 +22,10 @@ fn using(name: &Name, held: u64, all: u64) -> String {
 
 /// Tell the terminal of a program that was ended so that the others could go on ([`super::oom`]). In a page fault: nothing here asks the
 /// kernel heap (SR10940).
-pub(super) fn ended(i: &ProcInfo) {
+/// `disk`: memory of others should have come back and did not, for the disk does not take the changes they made to their files (SR11025).
+pub(super) fn ended(i: &ProcInfo, disk: bool) {
     let mut s = Line { b: [0; 128], n: 0 };
-    let _ = write!(s, "{} was stopped: the memory for programs is full.\n", name(i));
+    let _ = write!(s, "{} was stopped: the memory for programs is full{}.\n", name(i), if disk { ", and the disk does not take the changes of others" } else { "" });
     fd::out_push(&s.b[..s.n]);
 }
 
@@ -109,6 +110,8 @@ static RUN: AtomicU64 = AtomicU64::new(0);
 static STOP: AtomicU64 = AtomicU64::new(0);
 static TOLD: AtomicBool = AtomicBool::new(false);
 static LOOKED: AtomicU64 = AtomicU64::new(0);
+/// Not before this moment are kept pages dropped for the kernel heap again.
+static DROP_AT: AtomicU64 = AtomicU64::new(0);
 /// Cards posted since boot.
 pub static CARDS: AtomicU64 = AtomicU64::new(0);
 
@@ -164,8 +167,12 @@ pub fn look() -> bool {
         return false;
     }
     LOOKED.store(now, Relaxed);
-    if vm::heap_low() {
-        crate::usermem::make_whole(); // the list of kept pages is on the kernel heap: some go for its sake
+    if vm::heap_low() && now >= DROP_AT.load(Relaxed) {
+        // The list of kept pages is on the kernel heap: some go for its sake. When that gives it nothing it is low for another reason, and a
+        // build would read its libraries again and again for that (SR11024).
+        let had = crate::allocator::heap_free();
+        crate::usermem::make_whole();
+        DROP_AT.store(if crate::allocator::heap_free() > had { 0 } else { now + 10_000 }, Relaxed);
     }
     let (room, kept) = (crate::usermem::room_linux(), super::pages::idle_bytes());
     let reserve = crate::usermem::reserve(crate::frames::pool_total());

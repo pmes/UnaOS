@@ -466,6 +466,13 @@ pub fn tasks_of(pid: u32) -> Tasks {
     Tasks(of_pid(pid))
 }
 
+/// A call takes its process's lock. `None`: the task was ended while it waited, by another thread's `execve`, it may be, and then the
+/// program is a new one: it does nothing there (SR10970).
+pub fn begin<T>(m: &crate::sync::Mutex<T>) -> Option<crate::sync::MutexGuard<'_, T, spin::Spin>> {
+    let p = fd::lk(m);
+    (!crate::arch::sched::current_kill_armed()).then_some(p)
+}
+
 /// The places of threads that another one's `execve` ended, once they run no more: nobody else gives them back (SR10970). The first
 /// thread's record stays, it says who the process is.
 pub fn give_back_ended() {

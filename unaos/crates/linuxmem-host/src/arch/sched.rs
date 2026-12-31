@@ -40,7 +40,13 @@ pub fn kill_check_current() {
         exit()
     }
 }
-pub fn yield_now() { kill_check_current() }
+/// What the other tasks do at the next yield.
+pub static YIELD: std::sync::Mutex<Option<fn()>> = std::sync::Mutex::new(None);
+pub fn yield_now() {
+    let h = YIELD.lock().unwrap().take();
+    if let Some(f) = h { f() }
+    kill_check_current()
+}
 pub fn sleep_ticks(_: u64) {}
 
 static NEXT: AtomicU64 = AtomicU64::new(100);

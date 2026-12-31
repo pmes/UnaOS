@@ -180,10 +180,11 @@ pub mod fs {
         /// When the running system call first met a busy disk; 0 = not yet.
         pub static CALL_T0: super::super::AtomicU64 = super::super::AtomicU64::new(0);
         /// One sleep: the other tasks of the core run ([`crate::others`]).
-        pub struct Wait(u64, bool);
+        pub struct Wait(u64, bool, u8);
         impl Wait {
-            pub const fn new() -> Self { Wait(0, true) }
-            pub const fn alone() -> Self { Wait(0, false) }
+            pub const fn new() -> Self { Wait(0, true, 0) }
+            pub const fn alone() -> Self { Wait(0, false, 0) }
+            pub fn renew(&mut self, most: u8) -> bool { self.2 < most && { *self = Wait(0, false, self.2 + 1); true } }
             pub fn again(&mut self) -> bool {
                 if self.0 == 0 { self.0 = Some(CALL_T0.load(core::sync::atomic::Ordering::Relaxed)).filter(|t| self.1 && *t != 0).unwrap_or(crate::arch::ms()) }
                 if crate::arch::ms() - self.0 >= BOUND_MS { return false }

@@ -7,6 +7,7 @@
 #[path = "../../../kernel/src/arch/x86_64/linuxabi/elf.rs"] pub mod elf;
 #[path = "../../../kernel/src/arch/x86_64/linuxabi/exec.rs"] pub mod exec;
 #[path = "../../../kernel/src/arch/x86_64/linuxabi/fd.rs"] pub mod fd;
+#[path = "../../../kernel/src/arch/x86_64/linuxabi/folder.rs"] pub mod folder;
 #[path = "../../../kernel/src/arch/x86_64/linuxabi/holders.rs"] pub mod holders;
 #[path = "../../../kernel/src/arch/x86_64/linuxabi/lines.rs"] pub mod lines;
 #[path = "../../../kernel/src/arch/x86_64/linuxabi/memcard.rs"] pub mod memcard;

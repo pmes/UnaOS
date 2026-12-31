@@ -146,9 +146,14 @@ impl ProcInfo {
         })
     }
 
+    /// The process is ending from `now` on; its tasks are asked by [`end`](Self::end). `false` = it was already.
+    pub fn mark(&self, now: u64) -> bool {
+        self.with_tasks(|_| !self.is_ending() && { self.ending.store(now, Ordering::Release); true })
+    }
+
     /// The process ends: every task of it but `but`, which leaves by itself. Nothing here asks the heap (SR10933).
     pub fn end(&self, but: Option<&Arc<KillSwitch>>) {
-        self.with_tasks(|_| if !self.is_ending() { self.ending.store(crate::arch::ms().max(1), Ordering::Release) });
+        self.mark(crate::arch::ms().max(1));
         let mut k = 0;
         // The list does not change any more. The switch is thrown without its lock: that takes the scheduler's.
         while let Some(t) = self.with_tasks(|t| t.get(k).cloned()) {

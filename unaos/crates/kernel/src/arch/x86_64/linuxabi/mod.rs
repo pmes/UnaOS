@@ -87,6 +87,7 @@ use super::memory;
 pub const TASK_NAME: &str = "linuxabi";
 mod space; // SR10930: the address space, by itself for the host tests
 mod table; // SR10930: the process table, likewise
+mod folder; // SR11022: a folder's names in windows
 mod holders; // SR10976: what comes back if a program ends
 mod lines; // SR10930: the terminal's lines, likewise
 use lines::drain_out;
@@ -273,12 +274,7 @@ pub fn dispatch(nr: u64, a0: u64, a1: u64, a2: u64, a3: u64, a4: u64, a5: u64) -
     call.enter(nr);
     let rc = loop {
         let rc = {
-            let mut p = fd::lk(&lp);
-            if crate::arch::sched::current_kill_armed() {
-                // Ended while it waited for the lock: by another thread's `execve`, it may be, and then the program is a new one (SR10970).
-                drop(p);
-                proc::killed((info, lp, me));
-            }
+            let Some(mut p) = thread::begin(&lp) else { proc::killed((info, lp, me)) };
             thread::sleep_in(&me, &mut p);
             p.asp.vm.disk.set(0);
             info.wait_t0.store(0, Ordering::Release);
@@ -444,14 +440,30 @@ impl Report {
     }
 }
 
+/// The task that runs a program may be ended itself: Ctrl-C in the shell's window asks it to. It is then not dropped where it stands, with the
+/// programs running on and nobody to end them: it sees that it is asked, ends the run as for any Ctrl-C, and goes after that (SR11023).
+struct Whole(Option<crate::fs::diskwait::Kept>);
+
+impl Whole {
+    /// Again: what this holds is also the clock of a wait for a busy disk, and a run is longer than that. Masked: it is never without.
+    fn renew(&mut self) {
+        x86_64::instructions::interrupts::without_interrupts(|| {
+            self.0 = None;
+            self.0 = Some(crate::fs::diskwait::kept());
+        });
+    }
+}
+
 /// Load `path` as a static Linux ELF and run its session to completion (or `deadline_ms`). `interactive` pumps the keyboard into
 /// the session's stdin; `out` receives each completed line of the session's stdout/stderr.
 pub fn run_path(path: &str, argv: &[&str], deadline_ms: u64, interactive: bool, out: &mut dyn FnMut(&str)) -> Result<Report, String> {
     if ACTIVE.swap(true, Ordering::AcqRel) {
         return Err(String::from("another Linux program is running (one session at a time)"));
     }
+    let mut whole = Whole(None);
+    whole.renew();
     settle_left(); // F75 (SR10530): a lock of a program that is gone is free before this one asks
-    let r = run_inner(path, argv, deadline_ms, interactive, out);
+    let r = run_inner(path, argv, deadline_ms, interactive, out, &mut whole);
     ACTIVE.store(false, Ordering::Release);
     r
 }
@@ -495,7 +507,7 @@ fn pump_keys(edit: &mut String, pend: &mut String, out: &mut dyn FnMut(&str)) ->
     false
 }
 
-fn run_inner(path: &str, argv: &[&str], deadline_ms: u64, interactive: bool, out: &mut dyn FnMut(&str)) -> Result<Report, String> {
+fn run_inner(path: &str, argv: &[&str], deadline_ms: u64, interactive: bool, out: &mut dyn FnMut(&str), whole: &mut Whole) -> Result<Report, String> {
     let dynfull = crate::shell::vfs_path(path); // SELFBUILD6: a PT_INTERP program goes through the loader (ldso.rs)
     let principal = sys::who(); // F57 (SR10509): and none starts while the Log Out ends them
     if session_closed(&principal) {
@@ -615,9 +627,10 @@ fn run_inner(path: &str, argv: &[&str], deadline_ms: u64, interactive: bool, out
     let mut ctrl_c = false;
     let mut hinted = false;
     while root.is_live() && crate::arch::ticks() < deadline && !ctrl_c && !proc::is_left(&root) {
+        whole.renew();
         proc::gc();
         drain_out(&mut pend, out, false);
-        ctrl_c = memcard::look();
+        ctrl_c = memcard::look() || crate::arch::sched::current_kill_armed();
         if interactive {
             ctrl_c |= pump_keys(&mut edit, &mut pend, out);
             // LINUXABI3 M5: a program waiting on stdin is not a hang — say so once, after 1 s, with any half-printed prompt shown.

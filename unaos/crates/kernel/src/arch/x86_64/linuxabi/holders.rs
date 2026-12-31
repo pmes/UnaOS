@@ -60,6 +60,8 @@ struct All {
     spaces: u64,
     /// Of a space that a fork is filling, whose program is in no table yet: the space it is copied from; else itself.
     maker: [u8; SPACES],
+    /// Frames each space had to itself at the last [`note`]; 0 for one made since.
+    noted: [u32; SPACES],
 }
 
 static ALL: crate::sync::Mutex<Option<All>> = crate::sync::Mutex::new(None);
@@ -75,7 +77,7 @@ pub(super) fn ready(lo: u64, n: usize) -> bool {
     if all(|_| ()).is_some() {
         return true;
     }
-    let mut a = All { lo, of: Vec::new(), sets: Vec::new(), who: Vec::new(), frames: Vec::new(), heads: [0; HEADS], unused: 0, unused_n: 0, refused: [0; 2], lost: [0; SPACES], spaces: 0, maker: core::array::from_fn(|s| s as u8) };
+    let mut a = All { lo, of: Vec::new(), sets: Vec::new(), who: Vec::new(), frames: Vec::new(), heads: [0; HEADS], unused: 0, unused_n: 0, refused: [0; 2], lost: [0; SPACES], spaces: 0, maker: core::array::from_fn(|s| s as u8), noted: [0; SPACES] };
     if a.of.try_reserve_exact(n).is_err() || a.sets.try_reserve_exact(SETS).is_err() || a.who.try_reserve_exact(SETS).is_err() || a.frames.try_reserve_exact(SETS).is_err() {
         return false;
     }
@@ -101,7 +103,7 @@ pub(super) fn ready(lo: u64, n: usize) -> bool {
 pub(super) fn join() -> Option<u8> {
     all(|a| {
         let s = (!a.spaces).trailing_zeros();
-        (s < SPACES as u32).then(|| { a.spaces |= 1 << s; s as u8 })
+        (s < SPACES as u32).then(|| { a.spaces |= 1 << s; a.noted[s as usize] = 0; s as u8 })
     })?
 }
 
@@ -159,6 +161,19 @@ pub fn comes_back(who: u64) -> (u64, u64) {
         let lost: u64 = a.lost.iter().enumerate().map(|(s, n)| if who >> s & 1 != 0 { *n } else { 0 }).sum();
         (known, lost.min(a.frames[UNKNOWN as usize] as u64))
     }).unwrap_or((0, 0))
+}
+
+/// Keep what each space has to itself now, for [`noted`]. One pass over the sets.
+pub(super) fn note() {
+    all(|a| {
+        a.noted = [0; SPACES];
+        for (w, n) in a.who.iter().zip(&a.frames).filter(|(w, n)| w.is_power_of_two() && **n != 0) {
+            a.noted[w.trailing_zeros() as usize] += *n;
+        }
+    });
+}
+pub(super) fn noted(s: u8) -> u64 {
+    all(|a| a.noted[s as usize] as u64).unwrap_or(0)
 }
 
 /// `(sets in use, frames whose holders are not known)`.

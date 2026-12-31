@@ -183,14 +183,23 @@ pub fn out_room() -> bool {
     })
 }
 
+const LOST: &[u8] = b"\n(some output was lost here: it came faster than it was shown)\n";
+
 pub fn out_push(bytes: &[u8]) {
     x86_64::instructions::interrupts::without_interrupts(|| {
         let mut o = OUT.lock();
         let most = OUT_MOST.min(o.capacity());
-        let bytes = &bytes[bytes.len().saturating_sub(most / 2)..];
-        if o.len() + bytes.len() > most {
-            let old = o.len() - o.len().min(most / 2);
+        let all = bytes.len();
+        let bytes = &bytes[all.saturating_sub(most / 2)..];
+        let lost = o.len() + bytes.len() > most || bytes.len() < all;
+        if lost && most > 4 * LOST.len() {
+            // The older half goes, and in its place stands that something is missing (SR11024). Within the room there is.
+            let old = o.len() - o.len().min(most / 2 - LOST.len());
             o.drain(..old);
+            o.extend_from_slice(LOST);
+            if bytes.len() == all {
+                o.rotate_right(LOST.len());
+            }
         }
         o.extend_from_slice(bytes);
     });

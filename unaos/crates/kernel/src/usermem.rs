@@ -78,7 +78,7 @@ pub struct Ask<'a> { pub slot: usize, pub pool: Pool, pub bytes: u64, pub kernel
 
 /// A granted ask: PENDING until `commit` / `settle` (held) or `cancel` (gone). Not `Copy`: spent once.
 #[must_use]
-pub struct Grant { slot: usize, pool: Pool, bytes: u64, kernel_extra: u64, class: Option<CapOn>, sgen: u64, linux: bool }
+pub struct Grant { slot: usize, pool: Pool, bytes: u64, kernel_extra: u64, class: Option<CapOn>, sgen: u64, linux: bool, open: usize }
 
 impl Grant {
     pub fn bytes(&self) -> u64 { self.bytes }
@@ -95,6 +95,9 @@ impl Grant {
             PEND[i][s].fetch_add(b + kx, Relaxed);
             if let Some(c) = class {
                 PC[c as usize][s].fetch_add(b, Relaxed);
+            }
+            if let Some(o) = OPEN.get(self.open) {
+                o.slot.store(s, Relaxed);
             }
             SGEN[s].load(Relaxed)
         });
@@ -227,7 +230,7 @@ pub fn slot_end(s: usize) {
             if pd != 0 {
                 sub(&TOT_P[p], pd);
                 if p == Pool::Frames as usize {
-                    sub(&NATIVE, pd); // Linux programs have no slot
+                    (0..OPEN.len()).filter(|i| OPEN[*i].slot.load(Relaxed) == s && OPEN[*i].task.load(Relaxed) != 0).for_each(|i| close_one(i, u64::MAX));
                 }
                 back += pd;
                 maybe_disarm(p);
@@ -300,7 +303,7 @@ fn global_room(p: Pool, x: u64, linux: bool) -> (u64, u64) {
     let lim = LIMIT[i].load(Relaxed);
     let f_eff = if lim != 0 { f.min(lim.saturating_sub(h + pd)) } else { f };
     // For Linux programs: less what is drawn of the native part already, and what is free where no page of theirs goes.
-    let (pd, f_eff) = if linux && p == Pool::Frames && lim == 0 { (pd.saturating_sub(DRAWN.load(Relaxed).min(NATIVE.load(Relaxed))), f_eff.saturating_sub(crate::frames::loose())) } else { (pd, f_eff) };
+    let (pd, f_eff) = if linux && p == Pool::Frames && lim == 0 { (pd.saturating_sub(drawn_now()), f_eff.saturating_sub(crate::frames::loose())) } else { (pd, f_eff) };
     let r = if p == Pool::Frames && lim == 0 { reserve(crate::frames::pool_total()) } else { 0 }; // a pool modelled by a test: the plain rule
     (rule(linux, f_eff, h, HL[i].load(Relaxed), K[i].load(Relaxed), pd, x, r), f_eff)
 }
@@ -386,9 +389,6 @@ pub fn ask(a: Ask) -> Result<Grant, Refusal> {
             return Err((Why::Global, room, held, f));
         }
         TOT_P[i].fetch_add(a.bytes + a.kernel_extra, Relaxed);
-        if a.pool == Pool::Frames && !matches!(a.what, What::Linux) && NATIVE.fetch_add(a.bytes + a.kernel_extra, Relaxed) == 0 {
-            DRAWN.store(0, Relaxed); // the last one before may have gone with its slot
-        }
         if s < N {
             PEND[i][s].fetch_add(a.bytes + a.kernel_extra, Relaxed);
         }
@@ -400,10 +400,11 @@ pub fn ask(a: Ask) -> Result<Grant, Refusal> {
         if LIMIT[i].load(Relaxed) != 0 && TOT_H[i].load(Relaxed) + TOT_P[i].load(Relaxed) > LIMIT_AT[i].load(Relaxed) {
             LIMIT_ROSE[i].store(true, Relaxed);
         }
-        Ok(if s < N { SGEN[s].load(Relaxed) } else { 0 })
+        let open = if a.pool == Pool::Frames && !matches!(a.what, What::Linux) { open_one(s, a.bytes + a.kernel_extra) } else { usize::MAX };
+        Ok((if s < N { SGEN[s].load(Relaxed) } else { 0 }, open))
     });
     match r {
-        Ok(sg) => Ok(Grant { slot: s, pool: a.pool, bytes: a.bytes, kernel_extra: a.kernel_extra, class: class.filter(|&c| c != CapOn::Read), sgen: sg, linux: matches!(a.what, What::Linux) }),
+        Ok((sg, open)) => Ok(Grant { open, slot: s, pool: a.pool, bytes: a.bytes, kernel_extra: a.kernel_extra, class: class.filter(|&c| c != CapOn::Read), sgen: sg, linux: matches!(a.what, What::Linux) }),
         Err((why, room, held, free)) => {
             let free = if free == 0 { pool_free(a.pool) } else { free };
             Err(Refusal { ask: a, why, room, held, free })
@@ -441,18 +442,81 @@ fn say_drift(at: &str, drift: bool) {
 static DRIFT_SAID_MS: AtomicU64 = AtomicU64::new(0);
 static DRIFT_SAID_N: AtomicU64 = AtomicU64::new(0);
 
-/// Bytes of the frame pool that were taken while some were pending: a grant that is being spent is in the free count already, and not twice
-/// in what Linux programs have no room for (SR10975). It may count a page the kernel took for itself: that errs by as much, for as long
-/// as the grant is open. Back at 0 with the last one.
-static DRAWN: AtomicU64 = AtomicU64::new(0);
-/// Of the pending bytes of the frames pool, those that are not for Linux programs: only they can have been drawn.
-static NATIVE: AtomicU64 = AtomicU64::new(0);
+/// The open grants of native programs in the frames pool, and what each has drawn: a frame is taken before its grant is settled, and would
+/// be counted twice in what Linux programs have no room for (SR10975). A frame is drawn by the TASK that asked: the kernel's own taking in
+/// another task is not a part of the promise (SR11021). In the same task the two cannot be told apart, for a grant does not come along when
+/// its frames are taken. A grant that finds no place here counts as not drawn: Linux programs then have less room for as long as it is open.
+struct Open {
+    /// The task's id + 1; [`u64::MAX`] = no task; 0 = the place is free.
+    task: AtomicU64,
+    slot: AtomicUsize,
+    bytes: AtomicU64,
+    drawn: AtomicU64,
+}
+static OPEN: [Open; 32] = [const { Open { task: AtomicU64::new(0), slot: AtomicUsize::new(SLOT_NONE), bytes: AtomicU64::new(0), drawn: AtomicU64::new(0) } }; 32];
+/// How many places of [`OPEN`] are taken: with none, taking a frame looks at nothing.
+static OPENS: AtomicU64 = AtomicU64::new(0);
+
+fn this_task() -> u64 {
+    crate::arch::sched::current_id().map_or(u64::MAX, |t| t + 1)
+}
+
+/// Under `BUDGET`.
+fn open_one(slot: usize, bytes: u64) -> usize {
+    let Some(i) = OPEN.iter().position(|o| o.task.load(Relaxed) == 0) else { return usize::MAX };
+    let o = &OPEN[i];
+    o.slot.store(slot, Relaxed);
+    o.bytes.store(bytes, Relaxed);
+    o.drawn.store(0, Relaxed);
+    o.task.store(this_task(), Release);
+    OPENS.fetch_add(1, Relaxed);
+    i
+}
+
+/// Under `BUDGET`: the place `i` is free. What was drawn past `took` was for another grant of the same task.
+fn close_one(i: usize, took: u64) {
+    let Some(o) = OPEN.get(i) else { return };
+    let task = o.task.swap(0, AcqRel);
+    if task == 0 {
+        return;
+    }
+    OPENS.fetch_sub(1, Relaxed);
+    let more = o.drawn.swap(0, Relaxed).saturating_sub(took);
+    if more != 0 {
+        draw(task, more);
+    }
+}
+
+fn draw(task: u64, n: u64) {
+    let mut n = n;
+    let mut last = None;
+    for o in OPEN.iter().filter(|o| o.task.load(Acquire) == task) {
+        let part = o.bytes.load(Relaxed).saturating_sub(o.drawn.load(Relaxed)).min(n);
+        o.drawn.fetch_add(part, Relaxed);
+        n -= part;
+        last = Some(o);
+        if n == 0 {
+            return;
+        }
+    }
+    if let Some(o) = last {
+        o.drawn.fetch_add(n, Relaxed); // more than was asked: it goes with the settling
+    }
+}
 
 /// `n` bytes of frames were taken, not for a Linux program ([`crate::frames`]).
 pub fn drawn(n: u64) {
-    if NATIVE.load(Relaxed) != 0 {
-        DRAWN.fetch_add(n, Relaxed);
+    if OPENS.load(Relaxed) != 0 {
+        draw(this_task(), n);
     }
+}
+
+/// Of the pending bytes of the frames pool, those that are taken already.
+fn drawn_now() -> u64 {
+    if OPENS.load(Relaxed) == 0 {
+        return 0;
+    }
+    OPEN.iter().filter(|o| o.task.load(Acquire) != 0).map(|o| o.drawn.load(Relaxed).min(o.bytes.load(Relaxed))).sum()
 }
 
 /// The grant leaves the pending books, and the `took` bytes that were taken by it the drawn ones; `false` = stale (its slot ended since: `slot_end` already returned it).
@@ -468,11 +532,7 @@ fn unpend(g: &Grant, took: u64) -> bool {
             d |= sub(&PC[c as usize][g.slot], g.bytes);
         }
     }
-    if g.pool == Pool::Frames && !g.linux {
-        sub(&NATIVE, g.bytes + g.kernel_extra);
-        let none = NATIVE.load(Relaxed) == 0;
-        let _ = DRAWN.fetch_update(Relaxed, Relaxed, |x| Some(if none { 0 } else { x.saturating_sub(took) }));
-    }
+    close_one(g.open, took);
     if d {
         DRIFT_AT.store(1, Relaxed);
     }

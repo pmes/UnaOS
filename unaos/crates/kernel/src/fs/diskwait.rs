@@ -27,17 +27,28 @@ pub struct Wait {
     scope: Option<ParkScope>,
     /// Inside a Linux program's syscall the bound is the syscall's, shared by all its waits.
     shared: bool,
+    renewed: u8,
 }
 
 impl Wait {
     pub const fn new() -> Wait {
-        Wait { t0: None, opened: 0, scope: None, shared: true }
+        Wait { t0: None, opened: 0, scope: None, shared: true, renewed: 0 }
     }
 
     /// A wait with a clock of its own (a page fault: the syscall clock belongs to another thread).
     #[allow(dead_code)] // x86 `linuxabi`
     pub const fn alone() -> Wait {
-        Wait { t0: None, opened: 0, scope: None, shared: false }
+        Wait { t0: None, opened: 0, scope: None, shared: false, renewed: 0 }
+    }
+
+    /// Its bound is over: once more as long, with a clock of its own. `false`: that was done `most` times (SR11025).
+    #[allow(dead_code)] // x86 `linuxabi`
+    pub fn renew(&mut self, most: u8) -> bool {
+        if self.renewed >= most {
+            return false;
+        }
+        *self = Wait { renewed: self.renewed + 1, ..Wait::alone() };
+        true
     }
 
     /// Sleep one tick before the next ask. `false` = stop asking: the bound passed, the task is being ended, or this

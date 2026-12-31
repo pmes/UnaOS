@@ -274,6 +274,9 @@ pub fn pool_alloc() -> Option<u64> {
     um::commit(g);
     let used = POOL_PAGES_USED.fetch_add(1, Ordering::Relaxed) + 1;
     POOL_PEAK.fetch_max(used, Ordering::Relaxed);
+    if used % 256 == 0 {
+        super::oom::look_early();
+    }
     if !POOL_LOGGED.swap(true, Ordering::AcqRel) {
         serial_println!("[linuxabi] frame pool: first frame {:#x} (pool {} pages = {} MiB past the heap)", f, pool_total(), pool_total() / 256);
     }
@@ -703,14 +706,20 @@ impl AddrSpace {
                 }
                 // SELFBUILD7 (SR10795): pages that follow one another go home in one write: each write is a commit of the
                 // volume, and a linker's output is a thousand pages.
-                let run = 1 + dirty[i..].windows(2).take(HOME_RUN - 1).take_while(|w| w[1].0 == w[0].0 + PAGE).count();
-                let len = (size - off).min(run as u64 * PAGE) as usize;
+                let mut run = 1 + dirty[i..].windows(2).take(HOME_RUN - 1).take_while(|w| w[1].0 == w[0].0 + PAGE).count();
+                let mut bytes = Vec::new();
+                // A heap that has no room for them all may have it for a few (SR11024).
+                let mut len = (size - off).min(run as u64 * PAGE) as usize;
+                let mut room = stop.is_some() || bytes.try_reserve_exact(len).is_ok();
+                while !room && run > 1 {
+                    run /= 2;
+                    len = len.min(run * PAGE as usize);
+                    room = bytes.try_reserve_exact(len).is_ok();
+                }
                 let run = len.div_ceil(PAGE as usize);
                 let r = match stop {
                     Some(why) => Err(why),
                     None => {
-                        let mut bytes = Vec::new();
-                        let room = bytes.try_reserve_exact(len).is_ok();
                         for (_, e) in dirty[i..i + run].iter().filter(|_| room) {
                             let n = (len - bytes.len()).min(PAGE as usize);
                             // SAFETY: the entry's frame is this space's own while `self` is borrowed (nothing unmaps it), whole
@@ -733,6 +742,7 @@ impl AddrSpace {
                     }
                 } else {
                     n += run as u64;
+                    self.books.wrote.store(crate::arch::ms(), Ordering::Relaxed);
                     rest();
                 }
                 i += run;

@@ -1257,6 +1257,180 @@ tests! {
         assert_eq!(l::holders::WRONG.load(Relaxed), 0);
     }
 
+    /// SR11025: while the memory of one that was chosen is on its way, a second program that lacks a page ends nobody. If it never comes,
+    /// one more is chosen; if that comes to nothing too, whoever asks ends alone, and the terminal says why.
+    f42_the_second_who_asks_waits {
+        boot(1024);
+        let (big, second, third) = (holding("big", 300), holding("second", 100), holding("third", 50));
+        let (a, b) = (new("a"), new("b"));
+        let asks = |i: &Arc<ProcInfo>| as_task(i, || oom::again(&mut fs::diskwait::Wait::alone(), None));
+        let (h1, h2) = (big.lp.lock(), second.lp.lock()); // nobody can sweep these
+        assert!(asks(&a) && asked(&big));
+        for _ in 0..50 { assert!(asks(&b) && asks(&a)) }
+        assert!(!asked(&second) && !asked(&third) && ended() == 1, "one more was ended for memory that is on its way");
+        NOW.fetch_add(31_000, Relaxed);
+        assert!(asks(&b) && asked(&second) && !asked(&third), "it never came: one more");
+        for _ in 0..50 { assert!(asks(&a)) }
+        assert!(!asked(&third) && ended() == 2);
+        said();
+        NOW.fetch_add(31_000, Relaxed);
+        assert!(!asks(&b) && asked(&b) && !asked(&third) && !asked(&a), "nobody else ends when two came to nothing");
+        let t = said();
+        println!("   {t}");
+        assert!(t.contains("b was stopped") && t.contains("the disk"));
+        drop((h1, h2));
+        others(); others();
+        assert!(asks(&a) && asked(&third), "the memory came after all: the rule again");
+    }
+
+    /// SR11025: a copy that shares all it has gives no page back: nobody waits for it.
+    f43_nobody_waits_for_nothing {
+        boot(1024);
+        let big = holding("big", 300);
+        let c = fork(&big, "copy").unwrap();
+        let a = new("a");
+        c.end(None);
+        let hold = c.lp.lock();
+        assert_eq!(l::holders::comes_back(1 << c.books.number), (0, 0));
+        assert!(as_task(&a, || oom::again(&mut fs::diskwait::Wait::alone(), None)));
+        assert!(asked(&big), "it waited for a copy that has nothing of its own");
+        drop(hold);
+    }
+
+    /// SR11025: programs end one after the other for ever, as in a build, and another takes each page that comes back: the wait for a page
+    /// has an end all the same.
+    f44_a_wait_for_a_page_has_a_limit {
+        boot(1024);
+        let a = new("a");
+        let mut w = fs::diskwait::Wait::alone();
+        let t0 = NOW.load(Relaxed);
+        let mut n = 0;
+        loop {
+            let i = holding("cc", 2);
+            i.end(None);
+            let hold = i.lp.lock();
+            NOW.fetch_add(5_000, Relaxed);
+            if !as_task(&a, || oom::again(&mut w, None)) { break }
+            n += 1;
+            drop(hold);
+            others(); others();
+            assert!(n < 1000, "no end after {} s", (NOW.load(Relaxed) - t0) / 1000);
+        }
+        println!("   it waited {} s", (NOW.load(Relaxed) - t0) / 1000);
+        assert!(asked(&a) && ended() == 1);
+    }
+
+    /// SR11026: who took the last of the memory is in the record: what each had when 128 MB were left, and what it has at the choice.
+    f45_who_took_the_last_is_recorded {
+        boot(1024);
+        let idle = holding("idle", 100);
+        let (hog, late) = (new("hog"), new("late"));
+        fill(&hog);
+        assert_eq!(ended(), 0);
+        assert!(as_task(&late, || oom::again(&mut fs::diskwait::Wait::alone(), None)) && asked(&hog));
+        let r = oom::record();
+        println!("   {:?}", r.iter().filter(|x| x.0 != 0).map(|x| (x.0, x.1 / 256, x.2 / 256)).collect::<Vec<_>>());
+        let of = |i: &Arc<ProcInfo>| *r.iter().find(|x| x.0 == i.pid).unwrap();
+        assert_eq!(r[0].0, hog.pid);
+        let (h, i) = (of(&hog), of(&idle));
+        let least = usermem::reserve(1024 * MB) / 4 / PAGE;
+        assert!((least - 512..least + 512).contains(&(h.2 - h.1)), "{h:?}, {least}");
+        assert!(i.1 == i.2 && i.2 >= 100 * 256);
+    }
+
+    /// The reader's b04 with the kernel's taking in another task than the one that asked: it is no part of the promise (SR11021).
+    f46_a_promise_is_drawn_by_its_own_task {
+        boot(2048);
+        let (p, asker, other) = (new("p"), new("asker"), new("other"));
+        while usermem::room_linux() > 200 * MB { std::mem::forget(frames::alloc_run(2 * MB).unwrap()) }
+        let g = as_task(&asker, || usermem::ask(usermem::Ask { slot: 3, pool: usermem::Pool::Frames, bytes: 60 * MB, kernel_extra: 0, limit: u64::MAX, what: usermem::What::Heap }).ok().unwrap());
+        as_task(&other, || std::mem::forget(frames::alloc_run(60 * MB).unwrap()));
+        assert!((78..=82).contains(&(usermem::room_linux() / MB)), "{}", usermem::room_linux() / MB);
+        let at = map(&p, 1024 * MB, true) as u64;
+        let mut n = 0;
+        while usermem::room_linux() > 0 { assert!(touch(&p, at + n * PAGE)); n += 1 }
+        assert!(frames::free_bytes() / MB >= 512 + 58);
+        as_task(&asker, || std::mem::forget(frames::alloc_run(60 * MB).unwrap()));
+        assert!(frames::free_bytes() / MB >= 510);
+        usermem::settle(g, 60 * MB);
+        assert!(usermem::room_linux() < 2 * MB);
+    }
+
+    /// SR11022: folders of any names read in windows of any size give every name once; one that changes meanwhile is begun again or is right.
+    f33_a_folder_in_windows {
+        let mut r = 0x9E3779B97F4A7C15u64;
+        let mut rnd = move |n: u64| { r ^= r << 13; r ^= r >> 7; r ^= r << 17; r % n };
+        let (mut again, mut asks) = (0, 0);
+        for _ in 0..3000 {
+            let mut names: Vec<String> = (0..rnd(60)).map(|k| format!("{k}{}", "n".repeat(rnd(50) as usize))).collect();
+            let most = 64 + rnd(200) as usize;
+            let drop_at = if rnd(2) == 0 { rnd(12) } else { u64::MAX };
+            let mut had = names.clone();
+            let mut got = vec![];
+            let mut k = 0;
+            let whole = l::folder::read::<()>(most, |at, n| {
+                if k == drop_at && !names.is_empty() { let i = rnd(names.len() as u64) as usize; let gone = names.remove(i); had.retain(|x| *x != gone) }
+                k += 1; asks += 1;
+                let all: Vec<u8> = names.iter().enumerate().flat_map(|(i, x)| format!("{x}{}\n", if i % 3 == 0 { "/" } else { "" }).into_bytes()).collect();
+                Ok(all.iter().copied().skip(at as usize).take(n).collect())
+            }, |n, _| { got.push(n.to_string()); Ok(()) }).unwrap();
+            if !whole { again += 1; continue }
+            for n in &had { assert_eq!(got.iter().filter(|x| *x == n).count(), 1, "{n}: windows of {most}") }
+        }
+        println!("   {asks} windows, {again} folders begun again");
+        assert!(again > 0);
+    }
+
+    /// SR11022: whoever waits for the turn to list a folder waits no longer than for a busy disk.
+    f47_the_turn_to_list_has_a_bound {
+        let first = l::folder::Turn::wait().ok().unwrap();
+        fn later() { NOW.fetch_add(1000, Relaxed); *fs::diskwait::HOOK.lock().unwrap() = Some(later) }
+        later();
+        let t0 = NOW.load(Relaxed);
+        assert_eq!(l::folder::Turn::wait().err(), Some(-11));
+        assert!((30_000..33_000).contains(&(NOW.load(Relaxed) - t0)));
+        drop(first);
+        assert!(l::folder::Turn::wait().is_ok());
+    }
+
+    /// SR11022: a call waits for its process's lock, and meanwhile its thread is ended by another's `execve`: it does nothing, and holds nothing.
+    f48_an_ended_thread_begins_no_call {
+        boot(1024);
+        let p = new("p");
+        static HELD: AtomicU64 = AtomicU64::new(0);
+        static WHO: AtomicU64 = AtomicU64::new(0);
+        fn ends() {
+            // SAFETY: the guard below, leaked there and dropped here once; the switch outlives the test's process.
+            unsafe { drop(Box::from_raw(HELD.load(Relaxed) as *mut sync::MutexGuard<'static, LinuxProc>)); (*(WHO.load(Relaxed) as *const sched::KillSwitch)).request() }
+        }
+        let lp: &'static Arc<sync::Mutex<LinuxProc>> = Box::leak(Box::new(p.lp.clone()));
+        HELD.store(Box::into_raw(Box::new(lp.lock())) as u64, Relaxed);
+        WHO.store(Arc::as_ptr(&p.kill) as u64, Relaxed);
+        *sched::YIELD.lock().unwrap() = Some(ends);
+        assert!(as_task(&p, || thread::begin(&p.lp).is_none()));
+        assert!(p.lp.try_lock().is_some(), "the lock is still held");
+    }
+
+    /// SR11022: a write for a child that has ended and given its memory back goes nowhere.
+    f49_nothing_is_written_for_one_that_is_gone {
+        boot(1024);
+        let p = new("p");
+        let v = map(&p, MB, true) as u64;
+        p.store(v, &[7; 8]);
+        let mut b = [0u8; 8];
+        assert!(p.lp.lock().asp.copy_in(v, &mut b) && b == [7; 8]);
+        exits(&p);
+        others(); others();
+        assert!(p.freed.load(SeqCst) && used() == 0);
+        // The next program has its top table, and a page at the same address.
+        let q = new("q");
+        assert_eq!(q.pml4, p.pml4);
+        assert_eq!(map(&q, MB, true) as u64, v);
+        q.store(v, &[5; 8]);
+        p.store(v, &[9; 8]);
+        assert!(q.lp.lock().asp.copy_in(v, &mut b) && b == [5; 8], "it was written into another program: {b:?}");
+    }
+
     /// SR10976: what it costs: a page taken, forked, written after the fork and given back.
     f29_what_the_books_cost {
         boot(2048);
