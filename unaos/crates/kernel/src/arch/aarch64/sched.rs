@@ -7163,6 +7163,16 @@ impl Semaphore {
         (crate::futex::kernel_key(at), at as u64)
     }
 
+    /// How many tasks sleep here now.
+    pub fn sleepers(&self) -> usize {
+        irq_masked(|| {
+            self.lock_raw();
+            let n = unsafe { (*self.waiters.get()).len() };
+            self.unlock_raw();
+            n
+        })
+    }
+
     /// Take a permit if there is one.
     pub fn try_wait(&self) -> bool {
         irq_masked(|| {

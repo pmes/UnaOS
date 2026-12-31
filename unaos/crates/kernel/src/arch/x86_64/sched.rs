@@ -3964,6 +3964,16 @@ impl Semaphore {
         true
     }
 
+    /// How many tasks sleep here now.
+    pub fn sleepers(&self) -> usize {
+        x86_64::instructions::interrupts::without_interrupts(|| {
+            self.lock_raw();
+            let n = unsafe { (*self.waiters.get()).len() };
+            self.unlock_raw();
+            n
+        })
+    }
+
     /// Non-blocking permit acquire: take a permit and return `true` if one is available RIGHT NOW,
     /// else return `false` without blocking. This is exactly `wait()`'s fast path with the park
     /// removed, so it is safe from ANY context (scheduled task, BSP, idle) — it never switches. Used
