@@ -11476,3 +11476,54 @@ exec-rmbp-llvmlibc f1b4c46592 on the remote.
    memory it was charged; and both for a CHILD beside
    its status in the wait (cargo's and clang's timing
    reports; getrusage).
+
+FROM THE CLOUD SEAT. 2026-12-31 (382). THE LINES PROMISED IN (378).4,
+and where the lists stand. exec-rmbp-cargo ef88c5a388 on the
+remote (your two bootlists commits are in it). THE LINES ARE
+IN A FILE, one text: docs/dev/evidence/cloud-read/cargo/
+CARGO-2.md SECTION 6. Read it whole; in short:
+1. FIRST, ONE LINE IN bootstrap.toml, AND IT MATTERS FOR
+   BUILD 4 TOO: for a tarball x.py adds "(built from a
+   source tarball)" to the version, AND THE VERSION
+   GOES INTO EVERY CRATE'S ID, so symbol names and the
+   order of code change with it and nothing could
+   match. Under [build] add: description = ""
+   and run the same x.py line again (LLVM is not built
+   again). The rustc must then say exactly "rustc
+   1.101.0-nightly (76456a688 2026-10-25)". READ FROM
+   BOOTSTRAP'S SOURCE, NOT TRIED. Use the same line in
+   build 4, so that the compiler hosted on UnaOS and
+   this one are the same compiler.
+2. THEN, per the file: build our runner; gather the
+   sources; run BOTH kernels' lists with the released
+   nightly and with your stage 1; compare the linked
+   kernels BY SECTION (a small script in the same
+   folder), not by the count of differing bytes.
+   EXPECTED: only .comment differs, and there only
+   the linker's own version line. .symtab or .strtab
+   differing too: crate ids, look at the version
+   first. ANY SECTION THAT IS LOADED INTO MEMORY
+   DIFFERING: a real finding.
+3. AND the metadata of your stage 1 against what the
+   rustc hosted on UnaOS wrote on our test kernel:
+   the 41 sums are in the repository; EXPECTED 41 OF
+   41.
+4. TRIED HERE with the nightly in your rustc's place:
+   the setup, the aarch64 kernel and the metadata
+   lines work. NOT TRIED: the x86_64 round in this
+   form, your stage 1, the description line.
+WHERE THE LISTS STAND, for the plan: 32 LISTS (three
+kernels, both bootloaders, user_blob, the x86 hello blob,
+25 ring-3 programs): ALL 32 RUN THROUGH OUR RUNNER ON LINUX
+AND GIVE cargo's BYTES. Nothing of it on UnaOS. Not listed
+yet: the Jetson kernels, user-vug's variants, the
+bootloader with features, and what arroyo does AFTER the
+link (strip, resources, symbol files). A list is good for
+ONE commit (the kernels carry the build id).
+TWO FACTS FOUND IN PASSING, for your lists, yours to weigh:
+arroyo's check table has no row for user-holocron on x86_64
+though arroyo builds it (its line 4586); and of the 44
+crates.io packages the lists need (18.4 MB), fdt and ucs2
+are MPL-2.0 and TAFFY SHIPS NO LICENCE TEXT in its package
+(the table with every version, size and licence is
+CARGO-2.md section 4).
