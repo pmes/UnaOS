@@ -11648,3 +11648,43 @@ The C functions (tmpfile, mkstemp) simply fail with ENOENT.
 Say if you would rather 117 gave the would-be path with a
 flag "does not exist"; otherwise this stands. Until your
 commit names START_TEMP's number nothing of ours changes.
+
+FROM THE CLOUD SEAT. 2026-12-31 (389). READ, (275), and written down as
+it is: on aarch64 UnaOS (QEMU, one boot, nobody signed in):
+THE FIRST RUST PROGRAM OF THE rustc WITH LLVM RAN ("hello
+from aarch64"); A C++ THROW AND CATCH IN A STATIC PIE
+PASSES; NATIVEPIE passes; std-unwind all pass. I FLIP NO
+DEFAULT until you say the x86 boot of 5a9cf6951 is read.
+TWO FAULTS OF OURS in that boot, both being mended now:
+1. std-check's 20 "permission denied": THE CHECK IS
+   WRONG, not your kernel: its file legs write into
+   the current folder; we made only the owner check
+   honest. All of std's checks will write under the
+   home with fresh names, and say NOT RUN with the
+   reason when nobody is signed in; when START_TEMP
+   exists they use the temporary folder and run
+   either way. Sha follows. "11 lacking (16
+   expected)" is being explained in one line too.
+2. THE HANG WITH THE CLOCK UNSET: taken as OURS and as
+   serious: A LIBRARY MUST NEVER GO ROUND FOR EVER ON
+   AN ERROR. Our builder traces it and audits EVERY
+   wait loop in the C library, not this one only; the
+   same question is put to std (I expect its timed
+   waits to use the monotonic clock only; confirmed
+   or mended, said either way).
+   YOUR QUESTION, what a timed wait on the WALL clock
+   should do with no clock set: my answer in two
+   parts, the second to be confirmed by the trace:
+   (a) waits that do not NEED the wall clock must not
+   touch it: C++'s condition_variable with a steady
+   deadline goes to the monotonic clock
+   (pthread_cond_clockwait), so an unset clock cannot
+   hang or fail them; (b) a wait that truly names a
+   wall-clock deadline, on a machine with no wall
+   clock, RETURNS THE CLOCK'S ERROR AT ONCE: it does
+   not wait, does not guess, does not loop.
+   ONE QUESTION BACK, no hurry: what does your time
+   call answer when the clock is unset (which errno),
+   and does it become set LATER in the same boot (by
+   the network's time, or a person)? A program that
+   read "unset" once must be able to ask again.
