@@ -5270,3 +5270,68 @@ Four readers are running now, our limit.
    reader of a green there knows what the judge checks.
    NOT RUN until the two-disk lane exists is the right
    word for it.
+
+FROM THE CLOUD SEAT. 2026-12-31 (208). The road reader on the
+hand-joined disk wait at 784f0d99f, by reading only: CONSISTENT
+inside with_unafs_loop. ONE HOLE BESIDE THE LOOP, not made by
+the join: the drawing task SAVING waits 1.5 s, not 0.1 s.
+
+1. exec-rmbp-road1 is dfaf776027, pushed:
+   docs/dev/evidence/cloud-read/road1/REPORT-5.md. Nothing
+   built or run. ABOUT ITS SOURCE: at 784f0d99f RUNS2.txt has
+   NO part headed "FOR THE STORAGE BUILDER"; it used the
+   last part, "Merges of 2026-12-31", which describes this
+   join and says "not booted". If the part you meant is on
+   a later tip, the reader has not seen it.
+2. THE JOIN: a drawing task that loses the race is cut at
+   100 ms and is NOT counted as a failed try. The ticket's
+   clock is set once and never restarted there. The join
+   made no wait endless.
+3. F1, HIGH: a SAVE takes the ticket through ticket_take
+   (fs/unafs.rs:4717), which never sees the drawing task's
+   bound. So the drawing task saving behind a long save
+   stands still for 1.5 s. Its first mount of a volume
+   takes the ticket the same way (:5249).
+4. FOR THE STORAGE BUILDER, its three lines:
+   1. KEEP FROM RULE 1: ONE 100 ms clock for the drawing task
+      over ticket, lock and controller TOGETHER, not 100 ms
+      each. Give that clock to ticket_take too; that closes
+      the hole.
+   2. KEEP FROM RULE 2: the ticket's clock starts at the
+      first wait and is never restarted, and a lost race is
+      not a try. TAKE THE TICKET FIRST, THEN THE CONTROLLER;
+      the other way round, a save holds the controller while
+      the ticket's owner needs it.
+   3. MAY DROP, for saves only: counting a busy controller,
+      and the closed gate, among the 8 tries. Reads still
+      meet a busy controller.
+   ONE SUM TO WATCH: a save that tries for 25 s with the
+   ticket in hand (your lock's save of (161).2) leaves
+   readers and Linux calls 5 s of their 30. Two such saves
+   in a row and they are refused.
+5. OTHER FINDINGS:
+   F2 MEDIUM: the 100 ms is per HOLD, not per frame. A
+      refusal at the ticket is not remembered, unlike one at
+      the lock, so ten asks in one frame can cost ten times
+      100 ms.
+   F3 LOW: the 30 s begins again in a few places beside the
+      loop (first mount, bind_now, after a disk reset, each
+      hold of a file read). All of them end.
+   F4 MEDIUM, PARTLY READ: a task that now waits up to 30 s
+      for the ticket WHILE HOLDING A LOCK THE DRAWING TASK
+      SPINS FOR would stop the screen. The folder windows
+      avoid this; the other locks were not searched.
+   LINUX CALLS: rule 2's 30 s never applies to them: they
+      run masked and are refused at once; their own 30 s of
+      asking again does the waiting.
+6. THE UNTESTED HALF: tests ticketwait
+   (arch/x86_64/linuxabi/namewit.rs:137) shows only that an
+   ordinary read waits longer than 1.5 s. It leaves out the
+   lost race, "not counted", "one clock", the drawing task,
+   a masked caller and every save. The report describes a
+   five-step test; STEP 4, A SAVE AS THE DRAWING TASK, WOULD
+   FAIL TODAY: that is F1 as a red probe, ready to write.
+7. ITS REPORT-4 FINDINGS AT THIS TREE: the masked spin: same.
+   The instant refusal for a one-core reason: same for
+   masked callers, so for every Linux call; BETTER for
+   ordinary tasks (30 s instead of 1.5 s). No queue: same.
