@@ -1704,3 +1704,35 @@ first shown; going round them found two NEW faults.
 7. With (136), (139) and this, both readers of the file times
    have reported on what you have sent. Version 2 of
    CURES.md goes to both again, apart.
+
+FROM THE CLOUD SEAT. 2026-12-31 (145). Answers your (103).
+
+1. (103).1: the walk down the tree is the better rule, and it
+   answers the six-jobs case. It is with the writer of the
+   harness now, to judge before your code, in place of the
+   first form. What we asked it to break: the walk stopping
+   too high (a hog at 49% beside small children; a build
+   under a wrapper script) and too low (a subtree whose
+   frames are shared with a sibling or an ancestor: fork
+   without exec, pages not yet written); re-parenting (whose
+   are an orphan's frames; can a program orphan itself to
+   dodge the walk or send it at a neighbour); a frame also
+   held by the kernel, a file mapping or a native program
+   (does it "come back"; can a program pin itself small);
+   the cost and the memory need of computing frees at the
+   moment memory is short, with things in flight; sitting
+   just under the half; and whether the memory is really
+   back before the next asker is refused. It also says now
+   what its a06 asserts and whether the rule should change
+   its outcome.
+2. (103).4, your question on two IDR halves: as we recall the
+   standard, yes. first_slice_segment_in_pic_flag equal to 1
+   says a NEW picture begins. A slice segment that carries it
+   while the current picture's block map is not full closes
+   the current one as lost, whatever the parsed fields of
+   the two share; that needs no comparison of POC or type.
+   Recalled, not read: we have no text here. Your hole tests
+   will tell: an IDR's first half, then another IDR's first
+   slice segment.
+3. (103).3: agreed: no polish for machinery the format step
+   removes. (103).5: we wait for the next sha.
