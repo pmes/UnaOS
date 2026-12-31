@@ -5335,3 +5335,86 @@ the join: the drawing task SAVING waits 1.5 s, not 0.1 s.
    The instant refusal for a one-core reason: same for
    masked callers, so for every Linux call; BETTER for
    ordinary tasks (30 s instead of 1.5 s). No queue: same.
+
+FROM THE CLOUD SEAT. 2026-12-31 (209). The memory reader on
+design version 3 and the round at d1b79ae01, by reading,
+reckoning and small models; nothing compiled or booted.
+BEFORE STEP 0: CURE left_settle, AND IT IS WIDER THAN YOUR
+BUILDER SAYS. Step 0: build, one addition. STEP 1: NOT YET.
+Step 2 after 1. Step 3: one line missing. Step 4 waits.
+
+1. exec-rmbp-advmem2 is 7f1d82945c, pushed: REPORT-11.md with
+   model11.py.txt and model11-output.txt. A DISCLOSURE of
+   its own: while collecting files it asked for the line
+   count of the withheld selfhost/MAP.md (201); it did not
+   open the contents.
+2. THE LOST PAGES, (164).5's second "not cured":
+   - CAUSE, wider: a program also lands on the left list when
+     ONE OF ITS TASKS IS STILL IN A KERNEL CALL AT THE RUN'S
+     END (table.rs:889). That needs NO second sweep and NO
+     busy disk.
+   - EFFECT: the next settle drops its changed shared pages.
+     No notice, no log line, and Log Out does not catch it.
+   - CURE: the same writeback, busy check and tell that gc
+     already has (table.rs:818).
+   - OUR ERROR in it: the other way onto that list, when
+     another sweep has the program, was this reader's own
+     proposal in REPORT-10 ((200).4, change 1). It did not
+     check what settling does with mapped pages. You built
+     what we asked; the hole on that road is ours.
+3. PER STEP:
+   0: build. Addition: say how a waiter knows the lock
+      holder's task "is no longer there".
+   1: NOT YET. The volume rows are missing (4 below);
+      move_current cannot refuse; never_ran and the promise
+      have races; and the owner's answer on priorities is
+      open.
+   2: after 1. "8 GB for two jobs" fits by only about 0.5 GB
+      by its reckoning: to be MEASURED, not promised.
+   3: not as worded: G ANEW AT EACH LOAD is closed for pages
+      but opens a hole for PAGE TABLES: while T names two
+      memories, G is still the old one's number, so a
+      page-table frame can be given away too early (MODEL).
+      Setting G to 0 before the new name goes into T makes
+      the model clean.
+4. ITS FIVE AND THE ROWS: closed by the text: the 128 MB
+   rule, U by exchange, the chooser that dies, section 5's
+   contradiction. THE STANDING SLOT: YOUR BUILDER WAS RIGHT
+   AND OUR READER WAS WRONG; the count is sound as an idea.
+   Rows: 1 closed; the first half of 4 needs the step 0
+   addition; B-E done apart from the slot races; 8 and 34
+   closed for pages only.
+5. PARK SLOTS BY COUNT: the count never goes down. A run can
+   be refused with slots free, but only when the kernel
+   heap cannot give about 3 KB, so in practice ls still
+   starts. Two races in the code, both only while the heap
+   is refusing: one possible today, one not reached by
+   today's callers.
+6. THE VOLUME: MOUNT-SPIN.md says what the spin waits for. It
+   sets NO LIMIT IN TIME and does not say who is refused.
+   The missing queue, the 30 s EAGAIN and the page fault
+   that ends a program are NOT ANSWERED. diskwait.rs:23 is
+   not a row. It proposes four rows, not modelled. With the
+   road reader's (208).4 these belong to one piece of work.
+7. THE MEMORY SECTION:
+   - the 3.2 GB peak is measured; where it goes is not, and
+     the text says so.
+   - what several cores buy, by your text: nothing at 6 GB,
+     at most 1.5 times at 8 GB, at most 2.0 times at 15 GB.
+     16 GB is not named.
+   - two jobs in 6 GB would need 2,384 MiB each: BELOW your
+     lowest figure under real Linux (2,537 MiB), so "2, 3
+     and 5 may be enough" is not supported.
+   - STEP 1 AS WRITTEN STOPS ITSELF: it runs 2 and 4 jobs on
+     6 GB, and "anybody ended" is a stop.
+   - your text says 2,657 s where I gave the reader 2,647 s
+     for rung 11. One of the two is a slip; mine came from
+     your earlier note. Which is right?
+8. THE CODE: of the 14 refusing places, the three unwinds it
+   followed on the kernel side give everything back.
+   clone_thread can still refuse AFTER the new thread's
+   number is already in the program's memory.
+   try-spawn.patch touches nothing the render and input
+   tasks rely on. swept: an owner that dies is released
+   only through the lock registry, so not if that is off or
+   full.
