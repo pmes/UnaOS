@@ -2359,11 +2359,12 @@ pub fn battery_selftest(pw: usize, ph: usize) {
     // Leg 6 — the repaint discipline. `compose` returns `true` iff it painted.
     // A pass can decline for reasons that are not damage (a contended panel, a busy winmenu registry: both return
     // `false` and re-ask), and it can paint for another item's change. So the bar is composed until it
-    // is quiet, then the jitter is asked; a jitter that is damage paints in all four rounds.
+    // is quiet, then the jitter is asked; a jitter that is damage paints in all four rounds. The windows are drawn each time:
+    // one that waits to be drawn over the bar makes the bar paint again and again (`wm::dock_scan`; the installer's image).
     let jitter = (0..4).all(|_| {
         status::inject(Some(want));
-        let _ = (0..8).any(|_| !compose());
-        status::inject(Some(status::Battery { minutes: Some(99), ma: 1041, mv: 12290, ..want }));
+        (0..8).any(|_| { super::wm::composite(); !compose() });
+        status::inject(Some(status::Battery { minutes: Some(99), ma: 9, ..want }));
         compose()
     });
     status::inject(Some(status::Battery { percent: 83, ..want }));
@@ -2392,7 +2393,7 @@ pub fn battery_selftest(pw: usize, ph: usize) {
         BATT_BODY_H(),
         BATT_GAP(),
         BATT_PCT_GLYPHS,
-        match slot { Some(x) => x as i64, None => -1 },
+        slot.map_or(-1, |x| x as i64),
         cw2, ch, cx, cy,
         cap_b,
         FLOOR_W(), FLOOR_H(),
