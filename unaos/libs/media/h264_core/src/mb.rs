@@ -226,7 +226,7 @@ pub struct SliceCtx<'a> {
     pub dpb: &'a [Picture],
     /// RefPicList0 / RefPicList1 as DPB indices (`usize::MAX` = "no reference picture").
     pub lists: [&'a [usize]; 2],
-    /// Behind a recovery point (D.1.8) a lost picture is predicted from all the same, or any there is where there is none, and this says so (SR11080).
+    /// Behind a recovery point (D.2.8) a lost picture is predicted from all the same, or any there is where there is none, and this says so (SR11080).
     pub over: Option<&'a Over>,
     /// QPY of the previous macroblock in decoding order (QPY,PRED, 7.4.5).
     pub qp: i32,

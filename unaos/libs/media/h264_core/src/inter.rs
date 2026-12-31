@@ -202,7 +202,7 @@ impl<'a> SliceCtx<'a> {
             }
             Ok(BlockMotion { r, mv })
         } else {
-            // Temporal (8.4.1.2.3): refIdxL0 = the lowest index in RefPicList0 of the picture the
+            // Temporal (8.4.1.2.3): refIdxL0 = the lowest index in RefPicList0 (which shall contain it) of the picture the
             // co-located block referenced; refIdxL1 = 0.
             let r0 = if r_col < 0 {
                 0

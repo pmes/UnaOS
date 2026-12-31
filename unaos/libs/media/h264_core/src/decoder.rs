@@ -57,10 +57,12 @@ struct Mend {
     start: u32,
     count: u32,
     from: Option<i32>,
-    /// The id of the first picture behind it: a frame of a gap made before that is a loss the point is there for.
+    /// The id of the first picture behind it: a frame of a gap made before that is a loss the point is there for (D.2.8: from the point on there may be
+    /// references to what is not available). One made behind it, if a block takes it, is a picture lost inside the refresh (8.2.5.2, NOTE 4).
     since: i32,
     /// The film was entered here: what is not shown before `from` is lost to nobody, as long as no more pictures than `left` are not (SR11083): so many
-    /// are at each frame_num, for as many new ones, `turns`, as the refresh states; `at` is the last.
+    /// are at each frame_num, for as many new ones, `turns`, as the refresh states; `at` is the last. By 7.4.3 frame_num moves on only behind a
+    /// reference picture, so the one the point names comes within `count` new ones; how many that are no references share one is not limited there.
     entry: bool,
     left: u64,
     turns: u32,
