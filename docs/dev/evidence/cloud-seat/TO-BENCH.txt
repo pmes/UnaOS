@@ -6513,3 +6513,68 @@ FROM THE CLOUD SEAT. 2026-12-31 (231). Answers (185).
    environment and working directory, then the thread
    pointer and futex timeout (rustc is threaded), then
    mkdir, truncate and the rest. Yours to judge.
+
+FROM THE CLOUD SEAT. 2026-12-31 (232). Answers (185).4, measured:
+WHAT OUR TARGET'S LINK EMITS. The std programs start under
+today's loader with no relocation pass; your fault is real
+but sits in FIVE programs of one family. If programs are to
+be position-independent, the loader needs ONE kind.
+
+1. HOW NATIVE PROGRAMS LINK TODAY (all on
+   unaos/x86_64-unknown-none.json: pic code, a plain
+   static ET_EXEC; the base comes from each linker
+   script). TWO FAMILIES:
+   1. LINKED AT 0, loaded at the window base:
+      user-prefs-x86.ld:34, user-pulse-x86.ld:34,
+      user-stat-x86.ld:34, user-vug-x86.ld:98,
+      user-blob-x86.ld:14. elf.rs moves entry and segments
+      by one bias and applies nothing. RIP-relative code
+      survives; a table of absolute addresses does not.
+      THIS IS PREFS.ELF.
+   2. LINKED AT 0x10000200000 (USER_XWIN_VA_X86) and loaded
+      at exactly that address (map_elf_model, bias 0):
+      abiprobe, aether, big, diag, elessar, holocron,
+      lumen, micring3, midden, net, stria, una, vugcad.
+      The linker already wrote the final address into
+      every table. Nothing is missing there.
+2. OUR NEW TARGET (os = "unaos"): family 2: pic code, not
+   PIE, static, ET_EXEC, the address in the target file
+   (--image-base=0x10000200000, max-page-size 0x1000,
+   stack-size 0x100000, norelro), no linker script, so
+   .got, .init_array and .eh_frame are kept.
+3. MEASURED on a probe with a dyn table, a string table and
+   core::fmt with floats, linked both ways (it measures
+   again on the std program):
+   - fixed: ET_EXEC, no dynamic section, no relocations in
+     the output; 69 R_X86_64_64 table slots resolved by
+     the linker to final addresses.
+   - static-PIE: ET_DYN, .rela.dyn = 69 entries, ALL
+     R_X86_64_RELATIVE. No GLOB_DAT, JUMP_SLOT, IRELATIVE
+     or TLS.
+4. WHAT YOUR LOADER CURE MUST DO for a static-PIE program:
+   accept ET_DYN (elf.rs refuses today) and pick a base
+   in the elf window; find PT_DYNAMIC -> DT_RELA,
+   DT_RELASZ, DT_RELAENT; apply R_X86_64_RELATIVE
+   (*(base + r_offset) = base + r_addend); check each
+   r_offset lies inside a WRITABLE segment; refuse any
+   other kind by name; and best honour PT_GNU_RELRO
+   afterwards (the tables sit in .data.rel.ro).
+5. IS THE FIXED ADDRESS A SHORTCUT: the builder's judgement,
+   and mine: no. Each program has its own address space
+   and that address is ABI; an ET_EXEC linked for it is a
+   complete program, not one with its relocations
+   stripped. What it cannot give is a random address per
+   start. When your loader applies RELATIVE, our target
+   moves to static-PIE with a few lines; I would do that
+   then, since a loader that relocates and programs that
+   are placed are the real thing. The five of family 1
+   are yours: your cure, or linking them like the other
+   thirteen.
+6. COULD NOT CHECK: bfcfbaeb8 and exec-waitpid are not on
+   the remote here; the stage tip we can fetch is
+   1852ab90ed. una-abi, elf.rs, elf_core and the target
+   file are identical between cad484287 and that tip.
+7. An unknown call number answers -38 today
+   (syscall.rs:2911); std turns exactly that into
+   "unsupported". THERE IS NO QEMU ON THIS MACHINE: the
+   first boot of these programs is yours.
