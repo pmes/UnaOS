@@ -662,9 +662,8 @@ pub fn check_whole_disk(census: &Census) -> Result<(), Refusal> {
 // ---------------------------------------------------------------------------------------------
 
 /// An [`InstallTarget`] that IS one partition. Its LBA 0 is the partition's first sector and its
-/// capacity is the partition's length, so every existing engine primitive — `fat32::format_esp`,
-/// `fat32::TreeWriter`, `clone::write_snapshot`, `verify_extents` — drives it unchanged and NONE of
-/// them can name a sector outside it.
+/// capacity is the partition's length, so every engine primitive (`fat32::format_esp`, `fat32::TreeWriter`,
+/// `clone::write_tree`) drives it unchanged and NONE of them can name a sector outside it.
 ///
 /// This is why the arc adds a TYPE rather than a check. A check ("assert lba >= first") is a
 /// statement about the code that currently exists; a target whose address space is the partition is
@@ -791,7 +790,7 @@ impl<T: InstallTarget> InstallTarget for PartitionTarget<'_, T> {
 
 /// Build the boot tree to lay into the target partition, as a [`super::clone::SnapTree`] — the same
 /// buffered-tree shape the Pi's self-clone mirrors from a mounted volume, so ONE writer
-/// (`clone::write_snapshot`) serves both and the directory/extent machinery is not forked.
+/// (`clone::write_tree`) serves both and the directory/extent machinery is not forked.
 ///
 /// WHAT IS SYNTHETIC HERE AND WHY IT IS SAID OUT LOUD. On metal the source of this tree is the
 /// running system's own boot volume, read through `clone::snapshot(&FatFs)`. In QEMU there is no
@@ -870,52 +869,17 @@ pub(super) fn write_partition<T: InstallTarget>(
     e: &gpt::GptEntryView,
     tree: &super::clone::SnapTree,
     grant: MaybeGrant,
-) -> Result<Written, InstallError> {
+) -> Result<Written, super::clone::Stopped> {
     let index = e.index;
     let mut pt = PartitionTarget::new(disk, e)?.with_grant(grant);
-    let sectors = pt.capacity_sectors();
-    let part_lba = pt.first_lba();
-
-    // 1) Zero the FAT metadata region. `format_esp` documents a blank precondition: it writes the
-    //    defining structures and assumes the rest of reserved+FAT is already zero, because a stale
-    //    FAT entry left by whatever was here before would FORGE AN ALLOCATION — a file claiming
-    //    clusters nothing wrote. The content probe proved the first 8 sectors are zero; it proved
-    //    nothing about sector 1500. So zero exactly the region `blank_region_sectors` names: no more
-    //    (the data area's free clusters may hold stale bytes harmlessly) and no less.
-    let blank = super::fat32::blank_region_sectors(sectors)?;
-    let zero = [0u8; SECTOR];
-    for s in 0..blank {
-        pt.write_sectors(s, &zero)?;
-    }
-
-    // 2) Format. `format_esp` takes the volume's base LBA; through a `PartitionTarget` that base is
-    //    ZERO, which is the whole point — the formatter cannot address the disk.
-    let geom = super::fat32::format_esp(&mut pt, 0, sectors)?;
-
-    // 3) Fix up BPB.hidden_sectors. It is the ONE field in a FAT boot sector that must carry the
-    //    partition's ABSOLUTE LBA (fatgen: "the number of hidden sectors preceding this partition"),
-    //    and `format_esp` filled it with the base it was handed — 0 — because through this target
-    //    that is genuinely where the volume starts. Patch both the boot sector and its backup at
-    //    volume sector 6. Nothing in the in-tree reader consults this field (it gets the partition's
-    //    start from the GPT), so this is for OTHER readers: it is what makes the volume a correct
-    //    FAT32 partition rather than one that only our own code can make sense of.
-    for vol_sector in [0u64, 6u64] {
-        let mut bs = [0u8; SECTOR];
-        pt.read_sectors(vol_sector, &mut bs)?;
-        bs[28..32].copy_from_slice(&(part_lba as u32).to_le_bytes());
-        pt.write_sectors(vol_sector, &bs)?;
-    }
-
-    // 4) Mirror the tree — `clone.rs`'s writer, unchanged, driven through the bounded target.
-    let recs = super::clone::write_snapshot(&mut pt, geom, tree)?;
-
-    // 5) VERIFY BY CONTENT, per file, by re-reading the exact extents the writer recorded and
-    //    SHA-256ing them (clone.rs's rule). Not "the write returned Ok" — the bytes are read back
-    //    off the medium and hashed.
+    let (sectors, part_lba) = (pt.capacity_sectors(), pt.first_lba());
+    // `clone.rs` formats (both FATs zeroed whole: a stale entry would claim clusters nothing wrote), lays the tree and reads it
+    // back off the medium. Through this target the volume starts at 0; its boot sector carries the partition's place on the disk.
+    let recs = super::clone::write_tree(&mut pt, 0, sectors, part_lba, tree)?;
     let mut verified = 0usize;
     let mut bytes = 0usize;
     for r in &recs {
-        if super::verify_extents(&pt, &r.extents, &r.sha)? {
+        if r.same {
             verified += 1;
             bytes += r.size;
             serial_println!("[install] file={} bytes={} ok=1 sha={}", r.path.as_str(), r.size, super::clone::sha_hex(&r.sha));
@@ -1040,7 +1004,7 @@ pub fn run_fixture(_: crate::census::TestLane) -> bool {
         Err(r) => r.say("disk"),
         Ok(()) => {
             serial_println!(
-                ":: INSTALL: whole-disk target ACCEPTED on a disk with no foreign volumes — the fixture expects a refusal here => FAIL ::"
+                ":: INSTALL: whole-disk target ACCEPTED, a refusal was due => FAIL ::"
             );
             return true;
         }
@@ -1320,13 +1284,14 @@ fn sata_fixture() -> bool {
                 }
             }
             Err(_) => serial_println!(
-                ":: INSTALL: sata port={} carries no parseable GPT — not a partition-install disk ::",
+                ":: INSTALL: sata port={} carries no parseable GPT ::",
                 port
             ),
         }
     }
     let Some((port, mut disk, c)) = chosen else { return false };
 
+    if crate::tests::unjudged("install", port) { return true; }
     let id_str = disk.id();
     let sel = disk.identity();
     serial_println!(":: INSTALL: fixture start — SATA port={} carries a valid GPT ::", port);
@@ -1340,7 +1305,7 @@ fn sata_fixture() -> bool {
         Err(r) => r.say("disk"),
         Ok(()) => {
             serial_println!(
-                ":: INSTALL: whole-disk target ACCEPTED on a disk with no foreign volumes — the fixture expects a refusal here => FAIL ::"
+                ":: INSTALL: whole-disk target ACCEPTED, a refusal was due => FAIL ::"
             );
             return true;
         }

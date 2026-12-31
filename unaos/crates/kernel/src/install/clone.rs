@@ -12,9 +12,10 @@
 // AFTER the GPT write had already destroyed it. So the same-device clone is TWO PHASES:
 //   1. SNAPSHOT — read the WHOLE source boot tree into memory (bounded), through the in-tree FAT reader
 //      (`fs::fat`), BEFORE any destructive write.
-//   2. WRITE — lay the fresh GPT + FAT32 (the caller does that), then mirror the buffered tree onto the
-//      freshly-formatted ESP via the engine's `TreeWriter`, recording each file's extents so the caller
-//      sha-content-verifies every cloned file off the card.
+//   2. CHECK (`check`) — everything that can keep the tree off the new partition and can be known: a name
+//      FAT cannot hold, a file or a whole that is too large. Before the partition table is touched.
+//   3. WRITE (`write_tree`) — format the partition and lay the tree with `amber_core::fat32_tree` (long names
+//      and their short aliases), then read the volume back: its structure by `fat32_check`, each file's SHA-256.
 //
 // Both phases are engine-level and target-agnostic (any `InstallTarget`, any `fs::fat` source), so this
 // is the engine's payload seam — NOT a Pi-only fork. The Orin's streaming clone could adopt the buffered
@@ -26,14 +27,44 @@
 // short read (chain ended before the directory-recorded size) is a malformed source — refused, never
 // cloned partially.
 
-use super::fat32::{
-    dir_clusters_for_slots, put_dir_entry, Extent, FatGeom, TreeWriter, ATTR_ARCHIVE, ATTR_DIR,
-    DIR_SLOTS_PER_CLUSTER,
-};
 use super::{hash, InstallError, InstallTarget};
 use crate::fs::fat::FatFs;
-use alloc::string::String;
+use alloc::collections::BTreeSet;
+use alloc::string::{String, ToString};
 use alloc::vec::Vec;
+use amber_core::block::{self as core_block, Block, BlockError};
+use amber_core::fat32_check;
+use amber_core::fat32_format::{FormatParams, Geometry};
+use amber_core::fat32_tree::{Planned, Tree, TreeError};
+
+/// Why a copy cannot be made, or where it stopped: a sentence that names the file.
+#[derive(Debug)]
+pub struct Stopped {
+    pub why: String,
+    pub err: InstallError,
+}
+
+impl core::fmt::Display for Stopped {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str(&self.why)
+    }
+}
+
+impl From<Stopped> for InstallError {
+    fn from(s: Stopped) -> Self {
+        s.err
+    }
+}
+
+impl From<InstallError> for Stopped {
+    fn from(err: InstallError) -> Self {
+        Stopped { why: alloc::format!("{:?}", err), err }
+    }
+}
+
+fn stopped(err: InstallError, why: String) -> Stopped {
+    Stopped { why, err }
+}
 
 /// The boot ESP tree is shallow (root → EFI → BOOT); refuse a pathological or looping source rather than
 /// exhaust the kernel stack.
@@ -45,7 +76,7 @@ const MAX_FILE_BYTES: usize = 32 * 1024 * 1024;
 /// the kernel heap. A boot tree is a handful of MB; 40 MiB is a generous ceiling.
 const MAX_TOTAL_BYTES: usize = 40 * 1024 * 1024;
 
-/// One file materialized off the source: its short (8.3) name and its whole content.
+/// One file materialized off the source: its name and its whole content.
 pub struct SnapFile {
     pub name: String,
     pub data: Vec<u8>,
@@ -65,43 +96,44 @@ pub struct SnapTree {
     pub total_bytes: usize,
 }
 
-/// A cloned file's verification record: its path on the boot tree, content SHA-256, the exact device
-/// extents the writer recorded (what `verify_extents` re-reads off the card), and its size.
+/// A cloned file as it was read back: its path on the boot tree, the SHA-256 of what was to be written, and whether the volume
+/// holds just that.
 pub struct FileRec {
     pub path: String,
     pub sha: [u8; 32],
-    pub extents: Vec<Extent>,
     pub size: usize,
+    pub same: bool,
 }
 
 /// PHASE 1 — read the whole source boot tree into memory through the in-tree FAT reader, BEFORE any
 /// destructive write. `src` is a mounted source volume (on the Pi, the seated card's own FAT boot
 /// partition). Every file is materialized whole; bounds guard the heap. Returns the buffered tree.
-pub fn snapshot(src: &FatFs) -> Result<SnapTree, InstallError> {
+pub fn snapshot(src: &FatFs) -> Result<SnapTree, Stopped> {
     snapshot_capped(src, MAX_FILE_BYTES, MAX_TOTAL_BYTES)
 }
 
 /// SELFINSTALL: [`snapshot`] with the per-file and total caps as parameters — the x86 card carries a
 /// multi-MiB SRC.TGZ and the x86 heap is 256 MiB, so its caller raises the Pi-sized defaults.
-pub fn snapshot_capped(src: &FatFs, max_file: usize, max_total: usize) -> Result<SnapTree, InstallError> {
+pub fn snapshot_capped(src: &FatFs, max_file: usize, max_total: usize) -> Result<SnapTree, Stopped> {
     let caps = (max_file, max_total);
-    let root_entries = src.read_root().map_err(|_| InstallError::Io)?;
+    let root_entries = src.read_root().map_err(|e| stopped(InstallError::Io, alloc::format!("its first folder could not be read ({:?})", e)))?;
     let mut file_count = 0usize;
     let mut total_bytes = 0usize;
-    let root = snap_dir(src, &root_entries, 0, &mut file_count, &mut total_bytes, caps)?;
+    let root = snap_dir(src, &root_entries, "", 0, &mut file_count, &mut total_bytes, caps)?;
     Ok(SnapTree { root, file_count, total_bytes })
 }
 
 fn snap_dir(
     src: &FatFs,
     entries: &[crate::fs::fat::DirEntry],
+    path: &str,
     depth: u32,
     file_count: &mut usize,
     total_bytes: &mut usize,
     caps: (usize, usize),
-) -> Result<SnapDir, InstallError> {
+) -> Result<SnapDir, Stopped> {
     if depth > MAX_DEPTH {
-        return Err(InstallError::BadArg);
+        return Err(stopped(InstallError::BadArg, alloc::format!("{}: more than {} folders deep", path, MAX_DEPTH)));
     }
     let mut dir = SnapDir { files: Vec::new(), subdirs: Vec::new() };
     for e in entries {
@@ -109,23 +141,25 @@ fn snap_dir(
         if name == "." || name == ".." {
             continue;
         }
+        let at = alloc::format!("{}{}", path, name);
+        let unread = |why: &dyn core::fmt::Debug| stopped(InstallError::Io, alloc::format!("{}: could not be read ({:?})", at, why));
         if e.is_dir {
-            let child_entries = src.read_dir(e.first_cluster()).map_err(|_| InstallError::Io)?;
-            let sub = snap_dir(src, &child_entries, depth + 1, file_count, total_bytes, caps)?;
+            let child_entries = src.read_dir(e.first_cluster()).map_err(|e| unread(&e))?;
+            let sub = snap_dir(src, &child_entries, &alloc::format!("{}/", at), depth + 1, file_count, total_bytes, caps)?;
             dir.subdirs.push((String::from(name), sub));
         } else {
             let size = e.size as usize;
             if size > caps.0 {
-                return Err(InstallError::BadArg);
+                return Err(stopped(InstallError::BadArg, alloc::format!("{}: {} MiB, and a file may have {} MiB", at, size >> 20, caps.0 >> 20)));
             }
             if total_bytes.saturating_add(size) > caps.1 {
-                return Err(InstallError::NoSpace);
+                return Err(stopped(InstallError::NoSpace, alloc::format!("{}: with it the files are over {} MiB", at, caps.1 >> 20)));
             }
             let mut data: Vec<u8> = Vec::new();
-            src.read_file(e, &mut data, size).map_err(|_| InstallError::Io)?;
+            src.read_file(e, &mut data, size).map_err(|e| unread(&e))?;
             if data.len() != size {
                 // Short read (chain ended before the recorded size) — a malformed source; do not clone it.
-                return Err(InstallError::Io);
+                return Err(unread(&"it is shorter than its folder says"));
             }
             *file_count += 1;
             *total_bytes += size;
@@ -135,94 +169,130 @@ fn snap_dir(
     Ok(dir)
 }
 
-/// PHASE 2 — mirror the buffered tree onto a freshly-`format_esp`'d ESP via the engine's `TreeWriter`.
-/// The caller has already written the GPT, zeroed the ESP metadata, and formatted the ESP. Returns a
-/// `FileRec` per cloned file (its extents + content SHA) for the caller's sha-content-verify. The root
-/// directory is sized to its entry count and reserved BEFORE any file/subdir allocation, so its cluster
-/// chain stays contiguous.
-pub fn write_snapshot<T: InstallTarget>(
-    t: &mut T,
-    geom: FatGeom,
-    tree: &SnapTree,
-) -> Result<Vec<FileRec>, InstallError> {
-    let mut recs: Vec<FileRec> = Vec::new();
-    let mut w = TreeWriter::new(t, geom);
-    let root_slots = tree.root.files.len() + tree.root.subdirs.len();
-    let root_clusters = dir_clusters_for_slots(root_slots.max(1));
-    let root_cluster = w.reserve_root(root_clusters)?;
-    write_dir(&mut w, &tree.root, root_cluster, 0, true, "", &mut recs, 0, root_clusters)?;
-    Ok(recs)
+/// The tree with a place for everything on a volume of `sectors`, and its files in the order of their numbers.
+fn plan<'a>(tree: &'a SnapTree, sectors: u64, hidden: u64) -> Result<(Planned, Vec<(String, &'a SnapFile)>), Stopped> {
+    fn walk<'a>(d: &'a SnapDir, path: &str, seen: &mut BTreeSet<String>, t: &mut Tree, files: &mut Vec<(String, &'a SnapFile)>) -> Result<(), Stopped> {
+        let mut once = |name: &str| {
+            let at = alloc::format!("{}{}", path, name);
+            // FAT does not tell capitals from small letters; the tree would keep the last of the two.
+            let new = seen.insert(at.to_uppercase());
+            new.then_some(at).ok_or_else(|| stopped(InstallError::BadArg, alloc::format!("{}{}: this name is there twice", path, name)))
+        };
+        let (mut folders, mut names) = (Vec::new(), Vec::new());
+        for (name, sub) in &d.subdirs {
+            folders.push((once(name)?, sub));
+        }
+        for f in &d.files {
+            names.push((once(&f.name)?, f));
+        }
+        for (at, f) in names {
+            t.file(&at, f.data.len() as u64, files.len()).map_err(refused)?;
+            files.push((at, f));
+        }
+        for (at, sub) in folders {
+            t.folder(&at).map_err(refused)?;
+            walk(sub, &alloc::format!("{}/", at), seen, t, files)?;
+        }
+        Ok(())
+    }
+    let (mut t, mut files) = (Tree::new(), Vec::new());
+    walk(&tree.root, "", &mut BTreeSet::new(), &mut t, &mut files)?;
+    if let Some(now) = crate::clock::unix_now() {
+        t.date(now);
+    }
+    // Its own serial (SR10302): the source's volume, of the same content, may be in the machine at the next start.
+    let mut b = [0u8; 32];
+    crate::rand::fill(&mut b);
+    t.salt([b[0], b[1], b[2], b[3]]);
+    let p = FormatParams { sectors_per_cluster: None, ..FormatParams::installer_esp(hidden) };
+    Ok((t.plan(sectors, &p).map_err(refused)?, files))
 }
 
-#[allow(clippy::too_many_arguments)]
-fn write_dir<T: InstallTarget>(
-    w: &mut TreeWriter<'_, T>,
-    dir: &SnapDir,
-    this_cluster: u32,
-    parent_cluster: u32,
-    is_root: bool,
-    path_prefix: &str,
-    recs: &mut Vec<FileRec>,
-    depth: u32,
-    this_clusters: u32,
-) -> Result<(), InstallError> {
-    if depth > MAX_DEPTH {
-        return Err(InstallError::BadArg);
-    }
-    // The directory image is built WHOLLY in memory across its whole cluster chain, then written once, so
-    // a possibly-stale data cluster on a non-blank card never leaks bytes into a directory.
-    let capacity = this_clusters as usize * DIR_SLOTS_PER_CLUSTER;
-    let mut image = alloc::vec![0u8; this_clusters as usize * 512];
-    let mut slot = 0usize;
-    if !is_root {
-        if !put_dir_entry(&mut image, slot, ".", ATTR_DIR, this_cluster, 0)
-            || !put_dir_entry(&mut image, slot + 1, "..", ATTR_DIR, parent_cluster, 0)
-        {
-            return Err(InstallError::BadArg);
-        }
-        slot += 2;
-    }
+fn refused(e: TreeError) -> Stopped {
+    let err = match e {
+        TreeError::Full { .. } => InstallError::NoSpace,
+        TreeError::Fat(_) => InstallError::TooSmall,
+        _ => InstallError::BadArg,
+    };
+    stopped(err, e.to_string())
+}
 
-    // Subdirectories first: recurse (children must exist to know their first cluster) before writing the
-    // parent entry. Each child is sized from its own `.`/`..` + entry count and given its own chain.
-    for (name, sub) in &dir.subdirs {
-        if slot >= capacity {
-            return Err(InstallError::NoSpace);
-        }
-        let child_slots = 2 + sub.files.len() + sub.subdirs.len();
-        let child_clusters = dir_clusters_for_slots(child_slots);
-        let child = w.alloc_dir_clusters(child_clusters)?;
-        let child_prefix = alloc::format!("{}{}/", path_prefix, name);
-        let child_dotdot = if is_root { 0 } else { this_cluster };
-        write_dir(w, sub, child, child_dotdot, false, &child_prefix, recs, depth + 1, child_clusters)?;
-        if !put_dir_entry(&mut image, slot, name, ATTR_DIR, child, 0) {
-            return Err(InstallError::BadArg);
-        }
-        slot += 1;
-    }
+/// PHASE 2 — whether [`write_tree`] has a place and a name for everything on a partition of `sectors`: asked BEFORE the
+/// partition table is touched. The same plan as the write's, so what passes here is not refused there.
+pub fn check(tree: &SnapTree, sectors: u64) -> Result<(), Stopped> {
+    plan(tree, sectors, 0).map(drop)
+}
 
-    // Files: allocate + write each whole (from the buffered bytes), record its extents for the caller's
-    // sha-content-verify.
-    for f in &dir.files {
-        if slot >= capacity {
-            return Err(InstallError::NoSpace);
-        }
+/// The partition as the core's `Block`; it remembers where the target refused, and with what.
+struct Volume<'a, T> {
+    t: &'a mut T,
+    first: u64,
+    sectors: u64,
+    bad: Option<(u64, InstallError)>,
+}
+
+impl<T: InstallTarget> Volume<'_, T> {
+    fn told(&mut self, lba: u64, r: Result<(), InstallError>) -> Result<(), BlockError> {
+        r.map_err(|e| {
+            self.bad = Some((lba, e));
+            BlockError::Io
+        })
+    }
+}
+
+impl<T: InstallTarget> Block for Volume<'_, T> {
+    fn sectors(&self) -> u64 {
+        self.sectors
+    }
+    fn read(&mut self, lba: u64, buf: &mut [u8]) -> Result<(), BlockError> {
+        core_block::check(self.sectors, lba, buf.len())?;
+        let r = self.t.read_sectors(self.first + lba, buf);
+        self.told(lba, r)
+    }
+    fn write(&mut self, lba: u64, buf: &[u8]) -> Result<(), BlockError> {
+        core_block::check(self.sectors, lba, buf.len())?;
+        let r = self.t.write_sectors(self.first + lba, buf);
+        self.told(lba, r)
+    }
+}
+
+/// PHASE 3 — format `sectors` sectors at `first` of `t` and lay the tree there, then read the volume back and judge it. `hidden`:
+/// the partition's place on its disk, for the boot sector. A `FileRec` per file; the volume's own faults are an error.
+pub fn write_tree<T: InstallTarget>(t: &mut T, first: u64, sectors: u64, hidden: u64, tree: &SnapTree) -> Result<Vec<FileRec>, Stopped> {
+    let (plan, files) = plan(tree, sectors, hidden)?;
+    let mut vol = Volume { t, first, sectors, bad: None };
+    let mut now = None;
+    let laid = plan.write(&mut vol, &mut |id, at, buf| {
+        now = Some(id);
+        let bytes = files.get(id).and_then(|(_, f)| f.data.get(at as usize..at as usize + buf.len()));
+        bytes.map(|b| buf.copy_from_slice(b)).is_some()
+    });
+    let data = Geometry::new(sectors, amber_core::fat32_format::default_spc(sectors)).map_or(0, |g| g.data_start as u64);
+    laid.map_err(|e| {
+        let (lba, err) = vol.bad.unwrap_or((0, InstallError::Io));
+        let what = match now {
+            _ if lba < data => "the volume's tables",
+            Some(id) => files.get(id).map_or("?", |f| f.0.as_str()),
+            None => "the folders",
+        };
+        stopped(err, alloc::format!("{}: could not be written ({:?}, {})", what, err, e))
+    })?;
+    let found = fat32_check::check(&mut vol).map_err(|e| stopped(InstallError::VerifyFailed, alloc::format!("read back, the volume is wrong: {}", e)))?;
+    if found.files.len() != files.len() {
+        return Err(stopped(InstallError::VerifyFailed, alloc::format!("read back, the volume has {} files of {}", found.files.len(), files.len())));
+    }
+    let mut recs = Vec::new();
+    for (path, f) in files {
         let sha = hash::sha256(&f.data);
-        let (first, extents) = w.write_file(&f.data)?;
-        if !put_dir_entry(&mut image, slot, &f.name, ATTR_ARCHIVE, first, f.data.len() as u32) {
-            return Err(InstallError::BadArg);
+        let mut same = false;
+        if let Some(on) = found.files.iter().find(|o| o.path == path) {
+            let mut h = hash::Sha256::new();
+            found.read(&mut vol, on, &mut |b| h.update(b)).map_err(|e| stopped(InstallError::Io, alloc::format!("{}: could not be read back ({})", path, e)))?;
+            same = on.size as usize == f.data.len() && h.finalize() == sha;
         }
-        slot += 1;
-        recs.push(FileRec {
-            path: alloc::format!("{}{}", path_prefix, f.name),
-            sha,
-            extents,
-            size: f.data.len(),
-        });
+        recs.push(FileRec { path, sha, size: f.data.len(), same });
     }
-
-    w.write_dir_image(this_cluster, &image)?;
-    Ok(())
+    Ok(recs)
 }
 
 /// Lower-hex a 32-byte digest for the per-file clone manifest line.

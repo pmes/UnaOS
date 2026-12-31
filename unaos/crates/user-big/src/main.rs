@@ -488,7 +488,15 @@ fn win_verb(mode: &[u8]) -> ! {
         }
         a.paint(0x0030_6090);
         let shown = a.present() == 0;
-        unsafe { sys1(una_abi::SYS_SLEEP_MS, 100) }; // on the panel while `bigwin_selftest` reads where
+        // On the panel until `bigwin_selftest` has read where: it answers with a resize event. Five seconds at most.
+        for _ in 0..if mode.is_empty() { 1000 } else { 0 } {
+            let ev = unsafe { sys1(una_abi::SYS_INPUT_POLL, 0) };
+            if (ev as i64) < 0 {
+                unsafe { sys1(una_abi::SYS_SLEEP_MS, 5) };
+            } else if una_abi::input_ev_type(ev) == una_abi::INPUT_EV_WIN_RESIZE {
+                break;
+            }
+        }
         if shown && a.close() == 0 && a.present() == una_abi::EBADF && a.word(0) == 0 {
             bits |= 0x08;
         }

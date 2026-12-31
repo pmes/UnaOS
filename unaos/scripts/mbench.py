@@ -29,7 +29,7 @@ Spec format (unaos/scripts/specs/*.spec) — one directive per line, `#` comment
                           required witness, never fails on its own.
 
 Default FORBID set (always on, per the battery's global FAIL scan):
-    "-> FAIL"   "FAIL ::"   "PANIC"   "-> FLICKER"
+    "-> FAIL"   "FAIL ::"   "PANIC"   "-> FLICKER"  "-> NOT RUN reason=others-printed"
 
 TRUNCATION — the third verdict, and why it exists
 -------------------------------------------------
@@ -150,7 +150,8 @@ def clean_line(raw: bytes) -> str:
 # Order is load-bearing beyond this file: `tools/foreman/src/verdict.rs` carries a copy of this list
 # and `cargo test -p foreman --test agreement` asserts the two render byte-identical tables, which
 # compares directives positionally. Append here, append there.
-DEFAULT_FORBIDS = [r"-> FAIL", r"FAIL ::", r"PANIC", r"-> FLICKER"]
+# `PANIC(?:[^S]|$)`: every panic line, and not the good verdict `:: PANICSCREEN: … -> PASS ::` (its FAIL is a `-> FAIL`).
+DEFAULT_FORBIDS = [r"-> FAIL", r"FAIL ::", r"PANIC(?:[^S]|$)", r"-> NOT RUN reason=others-printed", r"-> FLICKER"]
 
 KIND_ORDER = {"COMPLETE": 0, "REQUIRE": 1, "COUNT": 2, "PENDING": 3,
               "OPTIONAL": 4, "FORBID": 5}

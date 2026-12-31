@@ -9,7 +9,9 @@ never prints `DESKTOPBUILT` PASS. x86 (the rMBP) only: every piece is `x86_64` +
 | file | written by | meaning |
 |---|---|---|
 | `KERNEL.ELF` | the build; the promotion | the current image (the loader has always opened `kernel.elf`) |
-| `KERNEL.NEW` | `install::abimage::stage_image` | the staged image |
+| `KERNEL.NEW` | `install::abimage::swap_on` | the staged image |
+| `KERNEL.NXT` | `install::abimage::copy` | the image being staged, until it is whole and checked; the loader never reads it |
+| `KERNEL.PRV` | `install::abimage::swap_on` | the update staged earlier, only while the new one takes its place |
 | `STAGE.REC` | the stage (LAST, after the re-read); removed by the promotion and the loader's fallback | `stage=1 kelf=0x<max_vaddr> bytes=<n> crc=0x<crc32>` |
 | `SHUTDOWN.REC` | the stage (`staged`), `power::prelude` (`user`), the LOADER (`trial`, `fallback`), the promotion (`promoted`) | `why=<…>` |
 
@@ -30,11 +32,19 @@ chosen file is missing the loader opens the other slot and says `[loader] slot=<
 
 ## The kernel's half (`install/abimage.rs`; every ESP write through `bootfat::fat_unlock(Writer::Updater, …)`)
 
-1. **Stage** `stage_image(path)`: heal a torn promotion, remove `STAGE.REC` and `KERNEL.OLD`, copy the image to
-   `KERNEL.NEW` in 1 MiB chunks, re-read it against its CRC-32, `SHUTDOWN.REC := why=staged` (a stale `why=user`
-   never arms this stage), write `STAGE.REC`. `[update] staged kelf=<max_vaddr> bytes= crc= from=`. `kelf` is the
-   loader's `KELF max=` computed over the PT_LOAD headers by `elf_core::read_phdrs` (at most 8 PT_LOADs).
-   The operator's verb is `stage <path>` (STAGEVERB B690: `install::abimage::verb`; administrator only, the gate in the `shell.rs` arm), printing `stage <p>: staged kelf=… bytes=… crc=…` or `stage <p>: refused (<why>)`.
+1. **Stage** `stage_core(…)`: heal what an earlier cut left, copy the image to `KERNEL.NXT` in 1 MiB chunks and
+   re-read it against its CRC-32. An update staged earlier is untouched until then (STAGEKEEP, LEDGER SR10991). Then
+   `swap_on`: `SHUTDOWN.REC := why=staged` (a stale `why=user` never arms this stage), `KERNEL.NEW` -> `KERNEL.PRV`,
+   `KERNEL.NXT` -> `KERNEL.NEW`, the B row, `STAGE.REC`, unlink `KERNEL.PRV`, `UPDATE.REC`. A step that fails puts the
+   earlier update and its records back; a power cut is settled by `heal_on` at the next boot. Where the partition holds
+   only one of the two, nothing is touched and the person is told: "The startup partition has room for only one update.
+   Staging this one replaces the one already set aside." A second press (or `stage <path> replace`) goes on; a failure
+   after that adds "No update is set aside now."
+   `[update] staged kelf=<max_vaddr> bytes= crc= from=`. `kelf` is the loader's `KELF max=` computed over the PT_LOAD
+   headers by `elf_core::read_phdrs` (at most 8 PT_LOADs). The operator's verb is `stage <path>` (STAGEVERB B690:
+   `install::abimage::verb`; administrator only, the gate in the `shell.rs` arm); a refusal is a sentence (SR10718), and
+   its code word goes to the serial line. A machine started from its internal SATA disk stages nothing: that partition
+   takes no writes, and the pane says so before a volume is offered.
 2. **The user's restart / shut down** (`power::prelude`, the funnel of the shell verbs and the crystal menu; the panic
    screen's reset bypasses it): when staged, `SHUTDOWN.REC := why=user` and `[update] shutdown record why=user act=`.
 3. **Promote** `desktop_built(pass)` at the boot's DESKTOPBUILT verdict: only on a TRIAL boot (staged and `why=trial`,

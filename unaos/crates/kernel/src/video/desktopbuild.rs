@@ -382,20 +382,22 @@ pub fn dongleboot_selftest() {
     use alloc::string::String;
     // ── 1. the prefs stat ──────────────────────────────────────────────────────────────────────────────────────
     let _ = crate::prefs::dongleboot_stat_probe(); // warm: the store's table decided (one full table, once)
-    #[cfg(feature = "ahci")]
-    let r0 = crate::drivers::ahci::dongle::reads();
+    // a stat on a native root reads the root's own disk: that one is not counted
+    #[cfg(feature = "ahciroot")]
+    let root = crate::install::ahciroot::root_port().and_then(crate::drivers::block::ahci_ix_of_port);
+    #[cfg(all(feature = "ahci", not(feature = "ahciroot")))]
+    let root = None;
     let (walked, dev, _dom, _n, native) = crate::prefs::dongleboot_stat_probe();
+    // the count is the whole machine's: another task's reads can only add to the stat's own, so the least is its bound
     #[cfg(feature = "ahci")]
-    let mut reads = crate::drivers::ahci::dongle::reads().saturating_sub(r0);
-    #[cfg(feature = "ahci")]
-    for _ in 0..15 {
-        // the count is the whole machine's: another task's reads can only add to the stat's own, so the least is its bound
-        if !native || reads == 0 { break; }
-        crate::arch::sched::sleep_ms(20);
-        let r0 = crate::drivers::ahci::dongle::reads();
-        let _ = crate::prefs::dongleboot_stat_probe();
-        reads = reads.min(crate::drivers::ahci::dongle::reads().saturating_sub(r0));
-    }
+    let reads = (0..16).map(|_| {
+        let n = || crate::drivers::ahci::dongle::reads(root);
+        let r0 = n();
+        crate::prefs::dongleboot_stat_probe();
+        let r = n() - r0;
+        crate::arch::sched::sleep_ms(r.min(20));
+        r
+    }).min().unwrap_or(0);
     #[cfg(not(feature = "ahci"))]
     let reads = 0u64;
     let (prefs_word, prefs_ok): (String, bool) = if !native {

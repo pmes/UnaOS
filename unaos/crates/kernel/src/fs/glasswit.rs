@@ -303,7 +303,7 @@ fn people(t: &mut Tally, mt: &MountTable, native: bool, p: &Pair) {
         t.probe(&alloc::format!("{}view-other", tag), who, theirs, word(&crate::video::fileview::glasswit_read(theirs)), false);
         match crate::video::wallpaper::load(theirs) {
             Err(e) if e.contains("panel busy") => t.skip("wall-other", "panel-busy"),
-            Err(e) if e.contains("eacces") || e.contains("permission") || e.contains("locked") || e.contains("no one") => t.probe(&alloc::format!("{}wall-other", tag), who, theirs, "refused", false),
+            Err(e) if e.contains("eacces") || e.contains("may not read") || e.contains("permission") || e.contains("locked") || e.contains("no one") => t.probe(&alloc::format!("{}wall-other", tag), who, theirs, "refused", false),
             r => {
                 serial_println!("[glassauth] wall-other said {:?}", r);
                 t.probe(&alloc::format!("{}wall-other", tag), who, theirs, "served", false)

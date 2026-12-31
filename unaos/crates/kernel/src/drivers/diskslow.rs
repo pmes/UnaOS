@@ -18,6 +18,8 @@ struct Disk {
     handle: BlockHandle,
     read: fn(&mut [u8]) -> Result<(), BlockError>,
     flush: fn() -> Result<(), BlockError>,
+    /// This image writes to the disk and flushes it. Without it what needs a flush or a write is NOT-RUN, by [`NO_FLUSH`].
+    flushes: bool,
     misses: fn() -> (u32, u32),
     closed: fn() -> bool,
     reopen: fn() -> bool,
@@ -29,6 +31,24 @@ struct Disk {
     /// A sector the root's grant covers, read; its address.
     root_sector: fn(&mut [u8; 512]) -> Option<u64>,
     put: fn(u64, &[u8]) -> Result<(), BlockError>,
+    health: &'static super::diskcmd::Health,
+}
+
+/// NOTRUN (SR10840): a part this image or this disk cannot exercise says so and why; it is neither ok nor FAIL.
+const NO_FLUSH: &str = "NOT-RUN(no-flush-built)";
+const NO_ROOT: &str = "NOT-RUN(not-the-root)";
+const ONE_CORE: &str = "NOT-RUN(one-core)";
+#[cfg(not(feature = "unafs"))]
+const NO_UNAFS: &str = "NOT-RUN(no-unafs)";
+
+/// The verdict: a part that did not run is counted beside PASS, never folded into it.
+fn verdict(pass: bool, parts: &[&str]) -> alloc::string::String {
+    let n = parts.iter().filter(|w| w.starts_with("NOT-RUN")).count();
+    match (pass, n) {
+        (false, _) => "FAIL".into(),
+        (true, 0) => "PASS".into(),
+        (true, n) => alloc::format!("PASS not_run={}", n),
+    }
 }
 
 /// Slower than the second that used to close the disk.
@@ -104,7 +124,7 @@ fn file_leg(d: &Disk) -> &'static str {
         return crate::fs::unafs::diskslow_file_leg();
     }
     let _ = d;
-    "skip(not-the-root)"
+    NO_ROOT
 }
 
 fn legs(d: &Disk) {
@@ -119,15 +139,19 @@ fn legs(d: &Disk) {
 
     let (r, r_ms) = inject::slow(SLOW_MS, || ms_of(good));
     let slow_read = r && r_ms >= SLOW_MS && good();
-    let (f, f_ms) = inject::slow(SLOW_MS, || ms_of(|| (d.flush)().is_ok()));
-    let slow_flush = f && f_ms >= SLOW_MS && good();
+    let slow_flush = if d.flushes {
+        let (f, f_ms) = inject::slow(SLOW_MS, || ms_of(|| (d.flush)().is_ok()));
+        format!("{}({})", word(f && f_ms >= SLOW_MS && good()), f_ms)
+    } else {
+        NO_FLUSH.into()
+    };
 
     OTHER.store(0, Release);
     crate::arch::without_interrupts(|| *OTHER_READ.lock() = Some(d.read));
     let cpu = crate::arch::percpu::this_cpu().cpu_index as usize;
     let away = super::diskcmd::another_core(cpu);
     let busy = match away {
-        None => format!("skip(one-core)"),
+        None => ONE_CORE.into(),
         Some(c) => {
             crate::arch::sched::spawn("diskslow-other", other, 0, c, crate::arch::sched::PRIO_NORMAL);
             let held = inject::slow(HOG_MS, good);
@@ -155,16 +179,17 @@ fn legs(d: &Disk) {
         let mut b = [0u8; 4096];
         matches!((d.read)(&mut b), Err(e) if !matches!(e, BlockError::Busy))
     }) && (d.closed)()
-        && !(d.flush)().is_ok();
+        && (d.flush)().is_err();
     let back = (d.reopen)() && good();
 
-    let fine = |w: &str| w.is_empty() || w.starts_with("skip");
-    let pass = ready && slow_read && slow_flush && !busy.starts_with("FAIL") && one_miss && two_misses && fine(write) && fine(file) && gone && back;
+    // `write` and `file` say what was wrong, or nothing.
+    let fine = |w: &str| w.is_empty() || w == "by-file" || w.starts_with("NOT-RUN");
+    let pass = ready && slow_read && !slow_flush.starts_with("FAIL") && !busy.starts_with("FAIL") && one_miss && two_misses && fine(write) && fine(file) && gone && back;
     let said = |w: &'static str| if w.is_empty() { "ok" } else { w };
     serial_println!(
-        ":: DISKSLOW: disk={} slow_read={}({}) slow_flush={}({}) other={} one_miss={} two_misses={} write={} file={} gone={} -> {} ::",
-        d.name, word(slow_read), r_ms, word(slow_flush), f_ms, busy, word(one_miss), word(two_misses), said(write), said(file), word(gone && back),
-        if pass { "PASS" } else { "FAIL" }
+        ":: DISKSLOW: disk={} slow_read={}({}) slow_flush={} other={} one_miss={} two_misses={} write={} file={} gone={} -> {} ::",
+        d.name, word(slow_read), r_ms, slow_flush, busy, word(one_miss), word(two_misses), said(write), said(file), word(gone && back),
+        verdict(pass, &[&slow_flush, &busy, write, file])
     );
 }
 
@@ -185,11 +210,12 @@ fn ahci() -> Option<Disk> {
         #[cfg(feature = "ahciroot")]
         flush: || at(Err(BlockError::NotReady), |ix, _| ahci::flush_at(ix).map_err(err)),
         #[cfg(not(feature = "ahciroot"))]
-        flush: || at(Err(BlockError::NotReady), |ix, _| ahci::read_block_at(ix, 0, &mut [0u8; 512]).map_err(err)), // no flush is built
+        flush: || Err(BlockError::Denied), // none is built
+        flushes: cfg!(feature = "ahciroot"),
         misses: dongle::misses,
         closed: || at(true, |_, p| dongle::closed(p)),
         reopen: || at(false, dongle::reopen),
-        write: || "skip(by-file)", // a SATA write needs the root's grant: the file leg makes it
+        write: || "by-file", // a SATA write needs the root's grant: the file leg makes it
         fat: Some(crate::fs::fat::BlockSource::Ahci(port)),
         buffer: dongle::buffer_word,
         root_sector: |b| root_sector(b),
@@ -197,6 +223,7 @@ fn ahci() -> Option<Disk> {
         put: |lba, b| at(Err(BlockError::NotReady), |_, p| block::write_block_ahci_port(p, lba, b)),
         #[cfg(not(feature = "ahciroot"))]
         put: |_, _| Err(BlockError::Denied),
+        health: super::diskcmd::health(port as usize),
     })
 }
 
@@ -209,6 +236,7 @@ fn nvme() -> Option<Disk> {
         handle: BlockHandle::Nvme,
         read: |b| block::read_blocks_nvme(0, b).map(|_| ()),
         flush: block::flush_nvme,
+        flushes: true,
         misses: nvme::misses,
         closed: nvme::closed,
         reopen: nvme::reopen,
@@ -217,12 +245,13 @@ fn nvme() -> Option<Disk> {
         buffer: nvme::buffer_word,
         root_sector: |b| root_sector(b),
         put: |lba, b| block::write_sector_nvme(lba, b),
+        health: super::diskcmd::health(super::diskcmd::NVME),
     })
 }
 
 /// `tests disksick` (DISKBOUND SR10860, FLUSHDOUBT SR10861, BUFFEROWNED SR10862): what a call costs on a disk that has stopped
 /// answering, by the real bounds; what a flush says after a reset; and whose the DMA buffer is when the disk is closed.
-/// `:: DISKSICK: disk=ahci read=ok(<ms>) flush=ok(<ms>) draw=busy(<ms>) after=ok flush_missed=err write_missed=<told|skip> window=disk fat=busy-then-waits buffer=kept -> PASS ::`
+/// `:: DISKSICK: disk=ahci read=ok(<ms>) flush=ok(<ms>) draw=busy(<ms>) after=ok flush_missed=err write_missed=<told|NOT-RUN(why)> window=disk fat=busy-then-waits buffer=kept slow_reset=ok(ms=<ms> calls=<n> resets=1) save=ok(ms=<ms> draw_ms=<ms> beat_ms=<ms>) over=ok(ms=<ms>) reset_save=ok(ms=<ms> resets=1) -> PASS ::`
 fn sick_legs(d: &Disk) {
     use alloc::format;
     const SLACK_MS: u64 = 700;
@@ -233,40 +262,86 @@ fn sick_legs(d: &Disk) {
     let (r, r_ms) = inject::miss_long(9, || ms_of(|| read().is_err()));
     let read_ok = r && r_ms <= 15_000 + SLACK_MS;
     let _ = (d.reopen)();
-    let (f, f_ms) = inject::miss_long(9, || ms_of(|| (d.flush)().is_err()));
-    let flush_ok = f && f_ms <= 15_000 + SLACK_MS;
+    let flush = if d.flushes {
+        let (f, f_ms) = inject::miss_long(9, || ms_of(|| (d.flush)().is_err()));
+        format!("{}({})", if f && f_ms <= 15_000 + SLACK_MS { "ok" } else { "FAIL" }, f_ms)
+    } else {
+        NO_FLUSH.into()
+    };
     let _ = (d.reopen)();
 
     // 2. The task that draws meets a disk that takes two seconds, and the next caller finds it well.
     let mut said = Ok(());
     let (_, draw_ms) = inject::slow(2_000, || ms_of(|| { said = super::diskcmd::as_render(read); true }));
-    let draw_ok = said == Err(BlockError::Busy) && draw_ms <= 300;
-    let after = read().is_ok() && (d.flush)().is_ok();
+    let draw_ok = said == Err(BlockError::Busy) && draw_ms <= 150;
+    // INSTALLWAIT: the same task and the same two seconds, inside an install.
+    let (patient, _) = inject::slow(2_000, || super::diskcmd::as_render(|| {
+        let _install = super::diskcmd::patient();
+        ms_of(|| read().is_ok())
+    }));
+    let draw_ok = draw_ok && patient;
+    let after = read().is_ok() && (!d.flushes || (d.flush)().is_ok());
 
     // 3. A flush that needed a reset is an error, and the one after it is not.
-    let flush_missed = inject::miss(1, false, || (d.flush)()).is_err();
-    let flush_next = (d.flush)().is_ok();
+    let flush_missed = if !d.flushes {
+        NO_FLUSH
+    } else if inject::miss(1, false, || (d.flush)()).is_err() && (d.flush)().is_ok() {
+        "err"
+    } else {
+        "FAIL"
+    };
 
     // 4. A write that needed one lands, and the writes before it are not said to be on the medium.
     let (write, window) = match () {
         #[cfg(feature = "unafs")]
         _ if crate::fs::unafs::mount_bound_handle() == Some(d.handle) => crate::fs::unafs::disksick_leg(),
-        _ => ("skip", "skip"),
+        #[cfg(feature = "unafs")]
+        _ => (NO_ROOT, NO_ROOT),
+        #[cfg(not(feature = "unafs"))]
+        _ => (NO_UNAFS, NO_UNAFS),
     };
 
     // 5. The FAT replace's barrier on a disk that another program has.
     let fat = match d.fat {
-        None => "skip",
+        None => "NOT-RUN(no-fat)",
+        Some(_) if !d.flushes => NO_FLUSH, // its barrier sends the disk nothing, so no disk is busy for it
         Some(src) => {
             use crate::fs::fat::replace::barrier_leg;
+            // Longer than one try of the driver's. This task may get its core late, when the other program is nearly done: such a
+            // round says nothing and is run again.
             let waits = || {
                 let (ok, ms) = ms_of(|| barrier_leg(src, true));
-                ok && ms > 1_500 // longer than one try of the driver's
+                (ok, ms > 1_500)
             };
-            match (hogged(d, || barrier_leg(src, false)), hogged(d, waits)) {
+            let mut long = None;
+            for _ in 0..4 {
+                let mut said = (false, true);
+                long = hogged(d, || {
+                    said = waits();
+                    said.0 && said.1
+                });
+                if said != (true, false) {
+                    break;
+                }
+            }
+            // The same here: "not busy" says nothing when the other program was done before the answer came.
+            let mut busy = None;
+            for _ in 0..4 {
+                let mut void = false;
+                busy = hogged(d, || {
+                    let ok = barrier_leg(src, false);
+                    void = !ok && HOG_DONE.load(Acquire);
+                    ok
+                });
+                if !void {
+                    break;
+                }
+            }
+            match (busy, long) {
                 (Some(true), Some(true)) => "busy-then-waits",
-                (None, _) | (_, None) => "skip(one-core)",
-                _ => "FAIL",
+                (None, _) | (_, None) => ONE_CORE,
+                (Some(false), _) => "FAIL(not-busy)",
+                _ => "FAIL(did-not-wait)",
             }
         }
     };
@@ -274,7 +349,8 @@ fn sick_legs(d: &Disk) {
     // 6. The disk is closed with a command in it: a later write's bytes do not reach the buffer.
     let mut sec = [0u8; 512];
     let buffer = match (d.root_sector)(&mut sec) {
-        None => "skip",
+        None => "NOT-RUN(no-root-volume)",
+        Some(_) if !d.flushes => "NOT-RUN(no-write-built)",
         Some(lba) => {
             let _ = read(); // the buffer holds block 0
             let shut = inject::miss(1, true, || read()).is_err() && (d.closed)();
@@ -289,15 +365,222 @@ fn sick_legs(d: &Disk) {
         }
     };
     let back = (d.reopen)() && read().is_ok();
+
+    // 7. A reset that takes seven seconds: callers get errors meanwhile, it is one reset, and the disk is open at its end.
+    let resets = d.health.resets();
+    let mut calls = 0;
+    let (came, reset_ms) = inject::slow_reset(7_000, || ms_of(|| loop {
+        calls += 1;
+        match read() {
+            Ok(()) => break true,
+            _ if (d.closed)() || calls >= 12 => break false,
+            _ => {}
+        }
+    }));
+    let resets = d.health.resets() - resets;
+    let slow_reset = if came && reset_ms >= 7_000 && resets == 1 && !(d.closed)() { "ok" } else { "FAIL" };
+    let back = (!(d.closed)() || (d.reopen)()) && read().is_ok() && back;
+    let (save, save_ms, ask_ms, beat_ms) = save_leg(d);
+    let (reset_save, rs_ms, rs_resets) = reset_save_leg(d); // before `over_leg`: an overwrite that lost its file leaves saving shut
+    let (over, over_ms) = over_leg(d);
     let fine = |w: &str| !w.starts_with("FAIL");
     let word = |ok: bool| if ok { "ok" } else { "FAIL" };
-    let pass = read_ok && flush_ok && draw_ok && after && flush_missed && flush_next && fine(write) && fine(window) && fine(fat) && fine(buffer) && back;
+    let pass = read_ok && fine(over) && fine(reset_save) && fine(&flush) && draw_ok && after && fine(flush_missed) && fine(write) && fine(window) && fine(fat) && fine(buffer) && fine(slow_reset) && fine(save) && back;
     serial_println!(
-        ":: DISKSICK: disk={} read={}({}) flush={}({}) draw={} after={} flush_missed={} write_missed={} window={} fat={} buffer={} -> {} ::",
-        d.name, word(read_ok), r_ms, word(flush_ok), f_ms,
+        ":: DISKSICK: disk={} read={}({}) flush={} draw={} after={} flush_missed={} write_missed={} window={} fat={} buffer={} slow_reset={}(ms={} calls={} resets={}) save={}(ms={} draw_ms={} beat_ms={}) over={}(ms={}) reset_save={}(ms={} resets={}) -> {} ::",
+        d.name, word(read_ok), r_ms, flush,
         if draw_ok { format!("busy({})", draw_ms) } else { format!("FAIL({:?},{})", said, draw_ms) },
-        word(after), if flush_missed && flush_next { "err" } else { "FAIL" }, write, window, fat, buffer, if pass && fine(word(back)) { "PASS" } else { "FAIL" }
+        word(after), flush_missed, write, window, fat, buffer, slow_reset, reset_ms, calls, resets, save, save_ms, ask_ms, beat_ms, over, over_ms, reset_save, rs_ms, rs_resets, verdict(pass && back, &[&flush, flush_missed, write, window, fat, buffer, save, over, reset_save])
     );
+}
+
+/// What the helpers of [`save_leg`] do until it is over, and the longest a round of theirs took (ms).
+static SAVE_ENDS: AtomicBool = AtomicBool::new(false);
+static DRAW_MAX: AtomicU64 = AtomicU64::new(0);
+static ASKS: AtomicU64 = AtomicU64::new(0);
+static BEAT_MAX: AtomicU64 = AtomicU64::new(0);
+static HELPERS: AtomicU64 = AtomicU64::new(0);
+
+#[cfg(feature = "unafs")]
+fn draws(_: usize) {
+    super::diskcmd::as_render(|| {
+        while !SAVE_ENDS.load(Acquire) {
+            let (_, ms) = ms_of(|| crate::fs::unafs::with_unafs(|fs| fs.resolve_path("/var").is_ok()).is_ok());
+            DRAW_MAX.fetch_max(ms, Relaxed);
+            ASKS.fetch_add(1, Relaxed);
+            crate::arch::sched::sleep_ms(16);
+        }
+    });
+    HELPERS.fetch_sub(1, Release);
+}
+
+/// Another program that wants the root, and one on the same core that wants nothing but its turn.
+#[cfg(feature = "unafs")]
+fn wants(_: usize) {
+    while !SAVE_ENDS.load(Acquire) {
+        let _ = crate::fs::unafs::with_unafs(|fs| fs.resolve_path("/var").is_ok());
+        crate::arch::sched::sleep_ms(5);
+    }
+    HELPERS.fetch_sub(1, Release);
+}
+
+#[cfg(feature = "unafs")]
+fn beats(_: usize) {
+    while !SAVE_ENDS.load(Acquire) {
+        let (_, ms) = ms_of(|| {
+            crate::arch::sched::sleep_ms(10);
+            true
+        });
+        BEAT_MAX.fetch_max(ms, Relaxed);
+    }
+    HELPERS.fetch_sub(1, Release);
+}
+
+/// SAVEBOUND (SR10860): one save of a new file on a disk that answers every command after three seconds. `(what was wrong, ms of the save, the
+/// longest ask of a task that draws, the longest gap of a program beside one that waits for the root)`.
+#[cfg(feature = "unafs")]
+fn save_leg(d: &Disk) -> (&'static str, u64, u64, u64) {
+    use crate::arch::sched::{spawn, PRIO_NORMAL};
+    const P: &str = "/var/savebound.tmp";
+    let who = crate::fs::vfs::KERNEL_PRINCIPAL;
+    if crate::fs::unafs::mount_bound_handle() != Some(d.handle) {
+        return (NO_ROOT, 0, 0, 0);
+    }
+    let Some(away) = super::diskcmd::another_core(crate::arch::percpu::this_cpu().cpu_index as usize) else { return (ONE_CORE, 0, 0, 0) };
+    let mt = crate::fs::bootdisk::live_table();
+    let put = |b: u8| mt.put_file(P, &alloc::vec![b; 20_000], who).is_ok();
+    // The legs before this one lost writes: the first save hears of it.
+    if !put(1) && !put(1) {
+        return ("FAIL(no-file)", 0, 0, 0);
+    }
+    let helpers: [(&'static str, fn(usize)); 3] = [("savebound-draw", draws), ("savebound-want", wants), ("savebound-beat", beats)];
+    (DRAW_MAX.store(0, Relaxed), BEAT_MAX.store(0, Relaxed), ASKS.store(0, Relaxed));
+    SAVE_ENDS.store(false, Release);
+    HELPERS.store(helpers.len() as u64, Release);
+    for (name, f) in helpers {
+        spawn(name, f, 0, away, PRIO_NORMAL);
+    }
+    let _ = mt.unlink(P, who); // an overwrite does not give up: `over_leg`
+    let (saved, ms) = inject::slow(3_000, || ms_of(|| put(2)));
+    SAVE_ENDS.store(true, Release);
+    while HELPERS.load(Acquire) != 0 {
+        crate::arch::sched::sleep_ms(20);
+    }
+    // The undo of a refused save reads the disk too: saving may be paused until the root's own next look at it (from 1 s on).
+    let t0 = crate::arch::ms();
+    let mut after = false;
+    while !after && crate::arch::ms().saturating_sub(t0) < 15_000 {
+        after = put(3);
+        if !after {
+            crate::arch::sched::sleep_ms(500);
+        }
+    }
+    let same = matches!(mt.read(P, 0, 20_000), Ok(b) if b.len() == 20_000 && b.iter().all(|&x| x == 3));
+    let _ = mt.unlink(P, who);
+    let (draw, beat) = (DRAW_MAX.load(Relaxed), BEAT_MAX.load(Relaxed));
+    let why = match () {
+        _ if ms > super::diskcmd::SAVE_MS + 3_000 => "FAIL(too-long)",
+        _ if saved => "FAIL(saved)",
+        _ if ASKS.load(Relaxed) < 3 || draw > 150 => "FAIL(draw)",
+        _ if beat > 400 => "FAIL(core-kept)",
+        _ if !after || !same => "FAIL(no-save-after)",
+        _ => "ok",
+    };
+    (why, ms, draw, beat)
+}
+
+/// SAVEBOUND (SR10860): an overwrite whose time runs out after the old file was removed: it runs to its end, and the file is the new one.
+/// Every command waits half a second. `(what was wrong, ms of the save)`.
+#[cfg(feature = "unafs")]
+fn over_leg(d: &Disk) -> (&'static str, u64) {
+    const P: &str = "/var/savebound.tmp";
+    let who = crate::fs::vfs::KERNEL_PRINCIPAL;
+    if crate::fs::unafs::mount_bound_handle() != Some(d.handle) {
+        return (NO_ROOT, 0);
+    }
+    let mt = crate::fs::bootdisk::live_table();
+    let put = |b: u8| mt.put_file(P, &alloc::vec![b; 20_000], who).is_ok();
+    if !put(1) && !put(1) {
+        return ("FAIL(no-file)", 0);
+    }
+    let (saved, ms) = inject::slow(500, || ms_of(|| put(2)));
+    let whole = matches!(mt.read(P, 0, 20_000), Ok(b) if b.len() == 20_000 && b.iter().all(|&x| x == 2));
+    let _ = mt.unlink(P, who);
+    let why = match () {
+        _ if !whole => "FAIL(file-lost)",
+        _ if !saved => "FAIL(said-failed)",
+        _ if ms <= super::diskcmd::SAVE_MS => "FAIL(too-short-to-say)",
+        _ => "ok",
+    };
+    (why, ms)
+}
+
+#[cfg(not(feature = "unafs"))]
+fn over_leg(_: &Disk) -> (&'static str, u64) {
+    (NO_UNAFS, 0)
+}
+
+/// SAVEBOUND (SR10860): a disk whose reset takes twenty seconds (NVMe: seven), and a save that comes while it is under way, in the shape of a system
+/// call (masked, a park scope open), beside a program that asks the root all the time: the save waits and lands, and the root
+/// stays writable. `(what was wrong, ms of the save, resets)`.
+#[cfg(feature = "unafs")]
+fn reset_save_leg(d: &Disk) -> (&'static str, u64, u32) {
+    use crate::arch::sched::{sleep_ms, spawn, PRIO_NORMAL};
+    const P: &str = "/var/savebound.tmp";
+    // Inside the reset's own time: SATA's is 31 s, and QEMU's NVMe controller names 7.5 s; past it the reset HAS failed.
+    let reset_ms = if d.name == "nvme" { 7_000 } else { 20_000 };
+    let who = crate::fs::vfs::KERNEL_PRINCIPAL;
+    if crate::fs::unafs::mount_bound_handle() != Some(d.handle) {
+        return (NO_ROOT, 0, 0);
+    }
+    let Some(away) = super::diskcmd::another_core(crate::arch::percpu::this_cpu().cpu_index as usize) else { return (ONE_CORE, 0, 0) };
+    let mt = crate::fs::bootdisk::live_table();
+    let put = |b: u8| mt.put_file(P, &alloc::vec![b; 20_000], who).is_ok();
+    if !(put(1) || put(1)) || (d.flush)().is_err() {
+        return ("FAIL(no-file)", 0, 0);
+    }
+    let n = d.health.resets();
+    SAVE_ENDS.store(false, Release);
+    HELPERS.store(1, Release);
+    let (saved, ms, open) = inject::slow_reset(reset_ms, || {
+        let t0 = crate::arch::ms();
+        let _ = (d.read)(&mut [0u8; 4096]); // its command is lost, and the reset begins
+        spawn("resetsave-want", wants, 0, away, PRIO_NORMAL);
+        let (saved, ms) = ms_of(|| {
+            let _scope = block::ParkScope::open();
+            crate::arch::without_interrupts(|| put(2))
+        });
+        while crate::arch::ms().saturating_sub(t0) < reset_ms + 1_000 {
+            sleep_ms(100);
+        }
+        (saved, ms, !crate::fs::unafs::writeheal::shut())
+    });
+    SAVE_ENDS.store(true, Release);
+    while HELPERS.load(Acquire) != 0 {
+        sleep_ms(20);
+    }
+    let resets = d.health.resets() - n;
+    let same = matches!(mt.read(P, 0, 20_000), Ok(b) if b.len() == 20_000 && b.iter().all(|&x| x == 2));
+    let next = put(3);
+    let _ = mt.unlink(P, who);
+    let why = match () {
+        _ if !saved => "FAIL(not-saved)",
+        _ if !open || !next => "FAIL(root-shut)",
+        _ if !same => "FAIL(bytes)",
+        _ if resets != 1 || ms < reset_ms / 2 => "FAIL(not-one-reset)",
+        _ => "ok",
+    };
+    (why, ms, resets)
+}
+
+#[cfg(not(feature = "unafs"))]
+fn reset_save_leg(_: &Disk) -> (&'static str, u64, u32) {
+    (NO_UNAFS, 0, 0)
+}
+
+#[cfg(not(feature = "unafs"))]
+fn save_leg(_: &Disk) -> (&'static str, u64, u64, u64) {
+    (NO_UNAFS, 0, 0, 0)
 }
 
 pub fn sick_selftest() {

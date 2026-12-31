@@ -523,7 +523,7 @@ const MBR_ENTRY_SIZE: usize = 16;
 /// MBR type byte marking a protective/hybrid GPT.
 const MBR_TYPE_GPT_PROTECTIVE: u8 = 0xEE;
 /// Upper sanity bound on GPT partition entry count.
-const GPT_MAX_ENTRIES: u64 = 65536;
+const GPT_MAX_ENTRIES: u64 = 512; // as `amber_core::gpt`: each one costs reads, and the number is the disk's own word
 
 fn le_u32(b: &[u8]) -> u32 {
     u32::from_le_bytes([b[0], b[1], b[2], b[3]])

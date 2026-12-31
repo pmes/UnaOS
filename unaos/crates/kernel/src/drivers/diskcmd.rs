@@ -15,10 +15,17 @@
 //! * DISKBOUND (SR10860): all of it, waits, reset and second try, ends inside [`CALL_MS`]; then the caller has its error.
 //!   What is not back by then is left as it is ([`Health::leave`]) and the next caller goes on with it before anything else,
 //!   the DMA buffer untouched until the controller is quiet.
+//! * SAVEBOUND (SR10860): what one save (or read) of a program costs in all, over every command it needs, is bounded too:
+//!   [`Saving`]. The task that draws has [`RENDER_CALL_MS`] for the whole of an ask, its wait for the root's lock included.
+//! * A reset has the time the HARDWARE needs (`ahci::T_READY_MS`, NVMe's `CAP.TO`), which may be longer than a call: it goes on
+//!   across calls ([`Health::resetting`]), each caller waits its share on the one that is under way, and none starts it again.
+//!   Who sent nothing meanwhile is told Busy, not an error, and a save waits for the reset with no lock held ([`reset_waited`]).
 //! * A flush is never sent again (FLUSHDOUBT, SR10861), nor is a command the device ANSWERED with an error. A reset may have
-//!   cost the drive its cache: [`Health::lost`] is counted when one happens with writes that no flush has covered, and who
+//!   cost the drive its cache, and so may whatever made it answer a flush with an error: [`Health::lost`] is counted when
+//!   either happens with writes that no flush has covered, and who
 //!   wrote them must be told (`block::losses`).
-//! * A disk is closed when another one answers in its place, or when [`STRIKES`] commands in a row came to nothing.
+//! * A disk is closed when another one answers in its place, or when [`STRIKES`] resets in a row did not bring it back in the
+//!   time the hardware may take. A reset that completed is no strike, however slow it was: a slow disk stays open.
 //!
 //! [`Loan`]: a command runs with NO lock held. The holder takes the disk's record out under a short masked lock and puts
 //! it back after; a caller that finds it out waits its own bound and is told Busy. If the holder's task dies the record
@@ -42,7 +49,7 @@ pub enum Kind {
 pub fn attempts(kind: Kind) -> u32 {
     if kind == Kind::Flush { 1 } else { 2 }
 }
-/// Commands in a row that came to nothing before the disk is closed.
+/// Resets in a row that ran out of the hardware's own time before the disk is closed.
 pub const STRIKES: u32 = 3;
 /// How long another caller waits for a held disk before it is told Busy (it issued nothing and may ask again).
 pub const T_HOLD_MS: u64 = 1_500;
@@ -57,8 +64,8 @@ pub const TROUBLE_CALL_MS: u64 = 5_000;
 const TROUBLE_MS: u64 = 30_000;
 /// The same for the task that draws: six frames, and no reset.
 pub const RENDER_CALL_MS: u64 = 100;
-/// The most a reset may take of a call. An SSD is back in well under a second.
-pub const RECOVER_MS: u64 = 3_000;
+/// The most one call waits for a reset. It bounds the caller, not the reset, which has the hardware's own time.
+pub const RESET_SHARE_MS: u64 = 3_000;
 
 /// One MiB a second is slower than any disk these drivers serve.
 fn data_ms(bytes: usize) -> u64 {
@@ -83,7 +90,7 @@ pub fn attempt_ms(kind: Kind, bytes: usize, left: u64) -> u64 {
         // The whole volatile cache goes to the medium.
         Kind::Flush => 12_000,
     };
-    own.min(left - (left / 3).min(RECOVER_MS)) // the reset is in the bound too
+    own.min(left - (left / 3).min(RESET_SHARE_MS)) // the wait for the reset is in the bound too
 }
 
 /// The end of a call, in TSC cycles.
@@ -115,6 +122,144 @@ impl Until {
     }
 }
 
+/// SAVEBOUND (SR10860): the most a disk may keep ONE save waiting, over all its commands, resets and turns behind others: the time
+/// beyond [`fair_ms`], which a disk that is well never exceeds. Then the save's next command is refused unsent, and it fails.
+pub const SAVE_MS: u64 = 20_000;
+/// No command begins with less than this left: a disk that is only slow would be reset for it.
+const LAST_MS: u64 = TROUBLE_CALL_MS;
+
+/// What one command of `bytes` (0: a flush) may take before the wait for it counts: a spinning disk that is well needs less, also
+/// behind another program's commands. For the task that draws a seek and a turn.
+fn fair_ms(bytes: usize) -> u64 {
+    match bytes {
+        _ if on_render() => 20,
+        0 => 1_000,
+        n => 100 + data_ms(n),
+    }
+}
+
+struct Op {
+    tid: AtomicU64,
+    spent: AtomicU64,
+    /// It has waited for a reset: one for each save.
+    reset: AtomicBool,
+    /// It only looks at the reset, for [`TURN_MS`] ([`reset_waited`]).
+    turn: AtomicBool,
+    /// It removed the old file: it runs to its end ([`must_finish`]).
+    finish: AtomicBool,
+}
+const NO_OP: Op = Op { tid: AtomicU64::new(0), spent: AtomicU64::new(0), reset: AtomicBool::new(false), turn: AtomicBool::new(false), finish: AtomicBool::new(false) };
+static OPS: [Op; 64] = [NO_OP; 64];
+
+fn op() -> Option<&'static Op> {
+    let t = me();
+    OPS.iter().find(|o| o.tid.load(Relaxed) == t)
+}
+
+/// The current task's save, from here to the drop; one inside another is part of it. With 64 tasks at it already the bound is
+/// each command's alone.
+#[must_use = "the save ends when this is dropped"]
+pub struct Saving(Option<&'static Op>);
+
+pub fn saving() -> Saving {
+    if op().is_some() {
+        return Saving(None);
+    }
+    let o = OPS.iter().find(|o| o.tid.compare_exchange(0, me(), AcqRel, Relaxed).is_ok());
+    if let Some(o) = o {
+        o.spent.store(0, Relaxed);
+        o.reset.store(false, Relaxed);
+        o.turn.store(false, Relaxed);
+        o.finish.store(false, Relaxed);
+    }
+    Saving(o)
+}
+
+impl Drop for Saving {
+    fn drop(&mut self) {
+        if let Some(o) = self.0 {
+            o.tid.store(0, Release);
+        }
+    }
+}
+
+/// The current save is past the point where giving up would lose the old file: from here each command has its own bound alone.
+pub fn must_finish() {
+    if let Some(o) = op() {
+        o.finish.store(true, Relaxed);
+    }
+}
+
+fn save_left() -> u64 {
+    op().filter(|o| !o.finish.load(Relaxed)).map_or(u64::MAX, |o| (if on_render() { RENDER_CALL_MS } else { SAVE_MS }).saturating_sub(o.spent.load(Relaxed)))
+}
+
+/// Has the current save used up its time? Then the disk is not asked again for it.
+pub fn save_over() -> bool {
+    save_left() < if on_render() { 10 } else { LAST_MS }
+}
+
+/// How long a look at a reset keeps the disk, and with it a core.
+const TURN_MS: u64 = 50;
+
+/// Is this call only such a look? Then it does not wait for its turn, says nothing, and costs the save nothing.
+pub fn turning() -> bool {
+    op().is_some_and(|o| o.turn.load(Relaxed))
+}
+
+/// What one call waits for a reset.
+pub fn reset_share() -> u64 {
+    if turning() { TURN_MS } else { RESET_SHARE_MS }
+}
+
+/// SAVEBOUND (SR10860): the disk of `h` is being reset: the current save waits for that with NO lock held, looking after it every
+/// few ms (`look`: one empty call on the disk). `true`: it waited, and the reset is over, well or not: ask the disk again. The wait has
+/// the reset's own time, which ends each of its steps, and is not taken from [`SAVE_MS`]; a second reset is.
+pub fn reset_waited(h: &Health, look: impl Fn()) -> bool {
+    if !h.resetting() || on_render() || save_over() || crate::arch::sched::current_id().is_none() || crate::arch::sched::preemptoff::witness().0 {
+        return false;
+    }
+    let Some(o) = op().filter(|o| !o.reset.swap(true, Relaxed)) else { return false };
+    let n = h.resets();
+    while h.resetting() && h.resets() == n {
+        o.turn.store(true, Relaxed);
+        look();
+        o.turn.store(false, Relaxed);
+        if !crate::arch::irqs_masked() {
+            crate::arch::sched::sleep_ms(TURN_MS / 2);
+            continue;
+        }
+        // A system call runs masked: it may sleep in its park scope only, and stops when its program is ended.
+        crate::drivers::block::park_renew();
+        if crate::drivers::block::busy_park(crate::drivers::block::PARK_SITE_CLAIM) != crate::drivers::block::ParkStep::Slept {
+            return false;
+        }
+    }
+    true
+}
+
+fn waited(t0: u64, fair: u64) {
+    if let Some(o) = op().filter(|o| !o.turn.load(Relaxed)) {
+        o.spent.fetch_add(ms_since(t0).saturating_sub(fair), Relaxed);
+    }
+}
+
+/// The current save waited since `t0` (TSC cycles) for its turn at the disk.
+pub fn queued(t0: u64) {
+    waited(t0, 100);
+}
+
+/// The task that draws waited since `t0` for the root's lock. (Any other save waits for the one before it, which has its own end.)
+pub fn drawing_waited(t0: u64) {
+    if on_render() {
+        waited(t0, 0);
+    }
+}
+
+fn ms_since(t0: u64) -> u64 {
+    crate::arch::now_cycles().wrapping_sub(t0) / cycles_ms(1).max(1)
+}
+
 /// What one disk has been like. All of it is changed only by the task that has the disk out.
 pub struct Health {
     strikes: AtomicU32,
@@ -127,6 +272,15 @@ pub struct Health {
     /// Writes that no flush has covered.
     dirty: AtomicBool,
     lost: AtomicU32,
+    /// The step of the reset under way began then (cycles, 0 = none is), and may take so long (ms).
+    reset_at: AtomicU64,
+    reset_own: AtomicU64,
+    /// Its last step: the drive was asked who it is.
+    asked: AtomicBool,
+    /// The disk has to be reset before its next command.
+    again: AtomicBool,
+    /// Resets begun this boot.
+    resets: AtomicU32,
 }
 
 /// AHCI ports by number, then the NVMe controller.
@@ -155,6 +309,11 @@ impl Health {
             left: AtomicBool::new(false),
             dirty: AtomicBool::new(false),
             lost: AtomicU32::new(0),
+            reset_at: AtomicU64::new(0),
+            reset_own: AtomicU64::new(0),
+            asked: AtomicBool::new(false),
+            again: AtomicBool::new(false),
+            resets: AtomicU32::new(0),
         }
     }
     /// A caller has the disk out for `bytes`: when it must be done.
@@ -162,11 +321,18 @@ impl Health {
         self.out_since.store(crate::arch::now_cycles().max(1), Relaxed);
         let m = self.missed_at.load(Relaxed);
         let trouble = m != 0 && crate::arch::now_cycles().wrapping_sub(m) < cycles_ms(TROUBLE_MS);
-        Until::after(match () {
+        let call = match () {
             _ if on_render() => RENDER_CALL_MS,
-            _ if trouble => TROUBLE_CALL_MS + data_ms(bytes),
-            _ => CALL_MS + data_ms(bytes),
-        })
+            _ if trouble && bytes != 0 => TROUBLE_CALL_MS, // a flush keeps its time: a well drive may need it
+            _ => CALL_MS,
+        };
+        let data = if on_render() { 0 } else { data_ms(bytes) };
+        Until::after(call.min(save_left()) + data)
+    }
+    /// It comes back from the caller that had it out for `bytes`.
+    pub fn done(&self, bytes: usize) {
+        waited(self.out_since.load(Relaxed), fair_ms(bytes));
+        self.back();
     }
     pub fn back(&self) {
         self.out_since.store(0, Relaxed);
@@ -178,7 +344,7 @@ impl Health {
     pub fn missed(&self) {
         self.missed_at.store(crate::arch::now_cycles().max(1), Relaxed);
     }
-    /// A command came to nothing. `true`: one too many, the disk is to be closed.
+    /// A reset failed. `true`: one too many, the disk is to be closed.
     pub fn strike(&self) -> bool {
         self.strikes.fetch_add(1, Relaxed) + 1 >= STRIKES
     }
@@ -200,11 +366,67 @@ impl Health {
     pub fn flushed(&self) {
         self.dirty.store(false, Release);
     }
-    /// The device is being reset: writes that no flush has covered may be gone.
-    pub fn reset(&self) {
+    /// Writes that no flush has covered may be gone: a reset, or a flush the device answered with an error (it may have dropped what
+    /// it could not write, and say Ok to the next one).
+    pub fn lose(&self) {
         if self.dirty.load(Acquire) {
             self.lost.fetch_add(1, AcqRel);
         }
+    }
+    /// A reset begins, and by the hardware's own word its first step may take `own` ms.
+    pub fn reset(&self, own: u64) {
+        self.lose();
+        self.resets.fetch_add(1, Relaxed);
+        self.asked.store(false, Release);
+        self.again.store(false, Release);
+        self.reset_step(own);
+    }
+    /// Its next step, with a time of its own.
+    pub fn reset_step(&self, own: u64) {
+        self.reset_own.store(own, Relaxed);
+        self.reset_at.store(crate::arch::now_cycles().max(1), Release);
+    }
+    pub fn resetting(&self) -> bool {
+        self.reset_at.load(Acquire) != 0
+    }
+    /// How long the step has taken, in ms.
+    pub fn reset_age(&self) -> u64 {
+        crate::arch::now_cycles().wrapping_sub(self.reset_at.load(Acquire)) / cycles_ms(1).max(1)
+    }
+    /// What is left of the step's own time, in ms.
+    pub fn reset_left(&self) -> u64 {
+        self.reset_own.load(Relaxed).saturating_sub(self.reset_age())
+    }
+    /// The disk is back, or this reset is given up and the next caller begins another.
+    pub fn reset_over(&self) {
+        self.reset_at.store(0, Release);
+    }
+    /// The drive is asked who it is, the last step.
+    pub fn ask(&self, own: u64) {
+        self.reset_step(own);
+        self.asked.store(true, Release);
+    }
+    pub fn asked(&self) -> bool {
+        self.asked.load(Acquire)
+    }
+    pub fn must_reset(&self) -> bool {
+        self.resetting() || self.again.load(Acquire)
+    }
+    /// The disk restarted by itself: whatever comes next, it is reset and asked who it is first.
+    pub fn restarted(&self) {
+        self.again.store(true, Release);
+        self.leave();
+    }
+    /// The task that had the disk out died with it: what it did to it last is not known.
+    pub fn holder_died(&self) {
+        if self.resetting() {
+            self.reset_over();
+            self.again.store(true, Release);
+        }
+        self.leave();
+    }
+    pub fn resets(&self) -> u32 {
+        self.resets.load(Relaxed)
     }
     /// How often that happened this boot.
     pub fn lost(&self) -> u32 {
@@ -213,6 +435,7 @@ impl Health {
     /// The fixtures only: the disk is as after its bring-up.
     pub fn forget(&self) {
         self.answered();
+        self.reset_over();
         self.missed_at.store(0, Relaxed);
     }
 }
@@ -224,8 +447,36 @@ fn me() -> u64 {
 
 static FORCE_RENDER_TID: AtomicU64 = AtomicU64::new(0);
 
+static PATIENT_TID: AtomicU64 = AtomicU64::new(0);
+
+/// INSTALLWAIT: until this is dropped the calling task has a disk's full time, also when it is the one that draws. An install
+/// typed in the shell runs on that task and holds the screen from its first write to its last whatever the disk does; the
+/// drawing bound (100 ms, no recovery) only made one slow write among gigabytes the end of it.
+#[must_use = "the full time ends when this is dropped"]
+pub struct Patient(bool);
+
+pub fn patient() -> Patient {
+    Patient(PATIENT_TID.compare_exchange(0, me(), AcqRel, Relaxed).is_ok())
+}
+
+impl Drop for Patient {
+    fn drop(&mut self) {
+        if self.0 {
+            PATIENT_TID.store(0, Release);
+        }
+    }
+}
+
+/// Does `tid` hold a disk's full time, so is it at an install?
+pub fn is_patient(tid: u64) -> bool {
+    tid != 0 && PATIENT_TID.load(Acquire) == tid
+}
+
 /// Is this the task that draws the screen? It never waits for a held disk: it is told Busy at once.
 pub fn on_render() -> bool {
+    if PATIENT_TID.load(Relaxed) == me() {
+        return false;
+    }
     let f = FORCE_RENDER_TID.load(Relaxed);
     if f != 0 && crate::arch::sched::current_id() == Some(f) {
         return true;
@@ -311,6 +562,9 @@ impl<T: Copy> Drop for Lent<'_, T> {
 
 /// The scheduler's word (`fs::task_dead`): task `tid` never runs again.
 pub fn task_dead(tid: u64) {
+    for o in OPS.iter() {
+        let _ = o.tid.compare_exchange(tid, 0, AcqRel, Relaxed);
+    }
     #[cfg(feature = "ahci")]
     crate::drivers::ahci::dongle::task_dead(tid);
     #[cfg(feature = "nvme")]
@@ -332,6 +586,8 @@ pub mod inject {
     /// The bound while [`MISS`] is used, so a miss does not cost the real one.
     static BOUND: AtomicU64 = AtomicU64::new(0);
     static NO_RECOVERY: AtomicU8 = AtomicU8::new(0);
+    /// Hide that the device is ready until its reset is this old (ms).
+    static RESET_SLOW: AtomicU64 = AtomicU64::new(0);
     /// Commands let through before the first of the [`MISS`] ones.
     static SKIP: AtomicU32 = AtomicU32::new(0);
 
@@ -363,6 +619,51 @@ pub mod inject {
     /// The controller does not come back.
     pub fn recovery_fails() -> bool {
         mine() && NO_RECOVERY.load(Relaxed) != 0
+    }
+
+    static REFUSE: AtomicU32 = AtomicU32::new(0);
+    static RESTART: AtomicU32 = AtomicU32::new(0);
+
+    /// The drive restarted since the last command.
+    pub fn restarts() -> bool {
+        mine() && RESTART.load(Relaxed) != 0 && RESTART.fetch_sub(1, Relaxed) != 0
+    }
+
+    /// Run `f`; before its first command the drive seems to have restarted.
+    #[cfg(feature = "witness")]
+    pub fn restart<R>(f: impl FnOnce() -> R) -> R {
+        RESTART.store(1, Relaxed);
+        let r = arm(0, 0, 0, false, f);
+        RESTART.store(0, Relaxed);
+        r
+    }
+
+    /// The device answers this flush with an error.
+    pub fn refuses() -> bool {
+        mine() && REFUSE.load(Relaxed) != 0 && REFUSE.fetch_sub(1, Relaxed) != 0
+    }
+
+    /// Run `f`; its first flush is answered with an error.
+    #[cfg(feature = "witness")]
+    pub fn refuse<R>(f: impl FnOnce() -> R) -> R {
+        REFUSE.store(1, Relaxed);
+        let r = arm(0, 0, 0, false, f);
+        REFUSE.store(0, Relaxed);
+        r
+    }
+
+    /// May a reset of this age (ms) be seen to be ready?
+    pub fn reset_ready(age: u64) -> bool {
+        age >= RESET_SLOW.load(Relaxed) // whoever looks
+    }
+
+    /// Run `f`; its first command never completes, and the reset after it takes `ms`.
+    #[cfg(feature = "witness")]
+    pub fn slow_reset<R>(ms: u64, f: impl FnOnce() -> R) -> R {
+        RESET_SLOW.store(ms, Relaxed);
+        let r = arm(0, 1, 300, false, f);
+        RESET_SLOW.store(0, Relaxed);
+        r
     }
 
     fn arm<R>(slow: u64, miss: u32, bound: u64, dead: bool, f: impl FnOnce() -> R) -> R {

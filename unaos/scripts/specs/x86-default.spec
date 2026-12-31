@@ -549,4 +549,4 @@ FORBID :: STACK: task=.* overflow guard hit .* TRAVERSED ::
 # x86-test.spec: that file is read on every x86 leg and forbids REQUIRE/COUNT rows (x86-test.spec:9-38).
 REQUIRE :: SERLINE: masked=16 handed=\d+ sub=\d+ staged=\d+ dropped=0 residue=\d+ -> PASS ::
 COUNT 16 \[serline\] fill \d+
-FORBID \[serial\] dropped \d+ lines
+FORBID \[serial\] dropped [1-9]\d* lines

@@ -10,7 +10,7 @@
 //! Peter (2026-10-04): "security executors so that when we need some cryptographic related need or
 //! whathaveyou it is already there." Every primitive here is written from its specification, in
 //! `no_std`, with no third-party crate under it, and is proven by the official known-answer vectors
-//! (`tests/kat.rs`, `tools/crypto-check`).
+//! (`tools/crypto-check`, its tests and its program).
 //!
 //! | module | primitive | specification |
 //! |---|---|---|

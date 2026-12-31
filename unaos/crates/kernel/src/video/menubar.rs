@@ -2352,27 +2352,24 @@ pub fn battery_selftest(pw: usize, ph: usize) {
     let slot = batt_slot(bw);
     let clock_x = clock_slot(bw).unwrap_or(0);
     let seat_ok = match slot {
-        Some(x0) => bell_slot(bw) == Some(x0 + BATT_ITEM_W() + strip::PAD()) && clock_x > x0 && x0 >= TITLE_X0() + CELL_W(), // MENUBARSLOTS (B499): one PAD left of the bell, its right neighbour in the flow
+        Some(x0) => bell_slot(bw) == Some(x0 + BATT_ITEM_W() + ITEM_GAP()) && clock_x > x0 && x0 >= TITLE_X0() + CELL_W(), // MENUBARSLOTS (B499): one ITEM_GAP left of the bell, its right neighbour in the flow
         None => false,
     };
 
     // Leg 6 — the repaint discipline. `compose` returns `true` iff it painted.
-    let _ = compose(); // settle: this pass owes the item it has just been given
-    let _ = compose(); // and the signature is now stored
-    status::inject(Some(status::Battery { percent: 82, charging: true, minutes: Some(99), ma: 1041, mv: 12290 }));
-    let jitter_paint = compose();
+    // A pass can decline for reasons that are not damage (a contended panel, a busy winmenu registry: both return
+    // `false` and re-ask), and it can paint for another item's change. So the bar is composed until it
+    // is quiet, then the jitter is asked; a jitter that is damage paints in all four rounds. The windows are drawn each time:
+    // one that waits to be drawn over the bar makes the bar paint again and again (`wm::dock_scan`; the installer's image).
+    let jitter = (0..4).all(|_| {
+        status::inject(Some(want));
+        (0..8).any(|_| { super::wm::composite(); !compose() });
+        status::inject(Some(status::Battery { minutes: Some(99), ma: 9, ..want }));
+        compose()
+    });
     status::inject(Some(status::Battery { percent: 83, ..want }));
-    let mut change_paint = false;
-    for _ in 0..4 {
-        // A pass can decline for reasons that have nothing to do with damage (a contended panel, a
-        // busy winmenu registry — both return `false` and re-ask next composite), so the POSITIVE
-        // control is given the retries the negative one must not have.
-        if compose() {
-            change_paint = true;
-            break;
-        }
-    }
-    let damage_ok = !jitter_paint && change_paint;
+    let change_paint = (0..4).any(|_| compose());
+    let damage_ok = !jitter && change_paint;
 
     status::restore_state(saved_model);
     set_enabled(saved_en);
@@ -2396,13 +2393,13 @@ pub fn battery_selftest(pw: usize, ph: usize) {
         BATT_BODY_H(),
         BATT_GAP(),
         BATT_PCT_GLYPHS,
-        match slot { Some(x) => x as i64, None => -1 },
+        slot.map_or(-1, |x| x as i64),
         cw2, ch, cx, cy,
         cap_b,
         FLOOR_W(), FLOOR_H(),
         red_pct,
         decode_ok, gone_red, absent_ok, layout_ok, seat_ok,
-        jitter_paint, change_paint, damage_ok,
+        jitter, change_paint, damage_ok,
         if ok { "PASS" } else { "FAIL" }
     );
 }

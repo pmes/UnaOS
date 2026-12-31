@@ -2032,15 +2032,27 @@ fn push_unique(out: &mut alloc::vec::Vec<u32>, v: u32) {
     }
 }
 
-/// Look for a GUID Partition Table: a header at LBA 1 with the `EFI PART` signature, then walk its
-/// partition entry array for the first entry whose start LBA holds a valid FAT BPB. Returns NotFat
-/// if there is no GPT or no FAT partition. Read-only; the scan is bounded (≤128 entries), and only
-/// entry sizes that divide a 512-byte sector (128 / 256) are handled so no entry straddles a read.
+/// How often a mount gave a volume although a partition of that disk could not be read and the loader's was not found: the root
+/// survey then does not know that this disk has no root.
+static PASSED_OVER: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+pub fn passed_over() -> u32 {
+    PASSED_OVER.load(core::sync::atomic::Ordering::Acquire)
+}
+
+/// The FAT volume of a GPT disk: the one the loader came from (BESIDEROOT, SR10861: beside macOS the first is the Mac's own EFI
+/// partition), else the first. NotFat if there is no GPT or no FAT partition. Read-only; at most 128 partitions are asked.
 fn scan_gpt(dev_blocks: u64, source: BlockSource) -> Result<FatFs, FatError> {
-    for (first_lba, sectors) in gpt_volume_spans(dev_blocks, source)? {
+    let spans = gpt_volume_spans(dev_blocks, source)?;
+    let boot = Some(crate::drivers::block::boot_volume_serial()).filter(|&s| crate::fs::mountcache::serial_counts(s));
+    let read = |(first_lba, sectors): (u64, u64)| {
         let mut pbs = [0u8; SECTOR_SIZE];
         if let Err(e) = read_sector(source, first_lba, &mut pbs) {
-            serial_println!("[fat] probe handle={:?} gpt lba={} unreadable ({:?}) -> refused, never the next partition", handle_of(source), first_lba, e); // BUSYLEFT (SR10242): an unreadable candidate is the answer, never skipped for the next
+            // BUSYLEFT (SR10242): `read_sector` knows two errors. Busy is asked again (`choose_volume` gives it to the caller); Io is
+            // passed over while the loader's volume is sought, and the answer when it came first and that is not found.
+            static SAID: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+            if e != FatError::Busy && (boot.is_none() || !SAID.swap(true, core::sync::atomic::Ordering::Relaxed)) {
+                serial_println!("[fat] probe handle={:?} gpt lba={} unreadable ({:?}) -> {}", handle_of(source), first_lba, e, if boot.is_none() { "refused, never the next partition" } else { "passed over while the loader's volume is sought (said once)" });
+            }
             return Err(e);
         }
         // PARTITION (GR9): bounded by the GPT entry's own extent, exactly as the MBR branch is
@@ -2052,11 +2064,20 @@ fn scan_gpt(dev_blocks: u64, source: BlockSource) -> Result<FatFs, FatError> {
             start_lba: first_lba,
             sector_count: sectors,
         };
-        if let Ok(fs) = parse_bpb(&pbs, first_lba, dev_blocks, Some(range), 0, source) {
-            return Ok(fs);
-        }
+        Ok(parse_bpb(&pbs, first_lba, dev_blocks, Some(range), 0, source).ok().map(|fs| (fs.vol_id, fs)))
+    };
+    let amber_core::Choice { at, volume: fs, passed } = amber_core::choose_volume(&spans, boot, read, |e| *e == FatError::Busy)?.ok_or(FatError::NotFat)?;
+    if passed {
+        PASSED_OVER.fetch_add(1, core::sync::atomic::Ordering::Release);
     }
-    Err(FatError::NotFat)
+    static SAID: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+    if boot == Some(fs.vol_id) && !SAID.swap(true, core::sync::atomic::Ordering::Relaxed) {
+        // Once: a partition copied on the same disk has the same serial, and the loader names nothing else.
+        let twin = amber_core::choose_volume(&spans[at + 1..], boot, |s| Ok::<_, FatError>(read(s).ok().flatten()), |_| false);
+        let twin = twin.ok().flatten().filter(|t| t.volume.vol_id == fs.vol_id).map_or(0, |t| t.volume.part_lba);
+        serial_println!("[fat] handle={:?} gpt lba={} serial=0x{:08x} is the volume the loader came from; the same serial again at lba={} (0 = nowhere)", handle_of(source), fs.part_lba, fs.vol_id, twin);
+    }
+    Ok(fs)
 }
 
 /// The candidate volume spans `(first_lba, sector_count)` named by a GUID Partition Table on
@@ -2097,7 +2118,7 @@ fn gpt_volume_spans(dev_blocks: u64, source: BlockSource) -> Result<alloc::vec::
     if let Some(e) = read_err {
         return Err(e);
     }
-    let Ok(table) = table else { return Ok(out) };
+    let table = match table { Err(amber_core::GptError::NoMemory) => return Err(FatError::NoMemory), Err(_) => return Ok(out), Ok(t) => t };
     for (_slot, e) in table.entries.iter().take(128) {
         // PARTITION (GR9): `last_lba` is INCLUSIVE in the UEFI entry format, so the length is
         // `last - first + 1`. A reversed pair or an extent past the medium drops the entry, never a clamp.

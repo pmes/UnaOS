@@ -30,6 +30,7 @@ pub fn ensure() {
         #[cfg(all(target_arch = "x86_64", feature = "wc", feature = "loginst"))]
         latewit::ensure();
         crate::tests::register_root("heldhome", selftest);
+        crate::fs::notrun::register();
     }
 }
 

@@ -182,11 +182,7 @@ fn col_mv(ctx: &InterCtx, col: &Picture, sh: &SliceHeader, xc: i32, yc: i32, x: 
     } else {
         sh.collocated_from_l0_flag as usize
     };
-    // HEVCREXTSCC (SR357, SPEC-CHECK): a collocated block that referenced its own picture (intra block copy) gives no
-    // temporal vector.
-    if m.ref_lt[lc] && m.ref_poc[lc] == col.poc {
-        return None;
-    }
+    // SCCIBC (SR10774): a collocated block that referred to its own picture (intra block copy) referred to a long-term one, and its vector counts.
     let cur_lt = *ctx.lists[x].long_term.get(ref_idx)?;
     if cur_lt != m.ref_lt[lc] {
         return None;

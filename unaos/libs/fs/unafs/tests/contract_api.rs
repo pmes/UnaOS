@@ -1092,6 +1092,14 @@ fn reads(sc: &Scene, id: u64, ver: u64) -> Vec<(&'static str, ReadOp)> {
         ("read_inode", Box::new(move |fs: &mut UnaFS<Dev>| format!("{:?}", fs.read_inode(id)))),
         ("read_data", Box::new(move |fs: &mut UnaFS<Dev>| format!("{:?}", fs.read_data(id, 0, 1 << 20)))),
         ("ls", Box::new(move |fs: &mut UnaFS<Dev>| format!("{:?}", fs.ls(root)))),
+        ("ls_visit", Box::new(move |fs: &mut UnaFS<Dev>| {
+            let mut out = Vec::new();
+            let r = fs.ls_visit(root, |n, k| {
+                out.push((n.to_string(), k));
+                false
+            });
+            format!("{r:?} {out:?}")
+        })),
         ("resolve_path", Box::new(|fs: &mut UnaFS<Dev>| format!("{:?}", fs.resolve_path("/doc.txt")))),
         ("child_of", Box::new(move |fs: &mut UnaFS<Dev>| format!("{:?} {:?}", fs.child_of(root, "doc.txt"), fs.child_of(root, "none")))),
         ("get_attribute", Box::new(move |fs: &mut UnaFS<Dev>| format!("{:?}", fs.get_attribute(id, "owner")))),
@@ -1108,6 +1116,7 @@ fn reads(sc: &Scene, id: u64, ver: u64) -> Vec<(&'static str, ReadOp)> {
             format!("{r:?} {seen:?}")
         })),
         ("query", Box::new(|fs: &mut UnaFS<Dev>| format!("{:?}", fs.query("owner == \"alice\"")))),
+        ("query_limited", Box::new(|fs: &mut UnaFS<Dev>| format!("{:?}", fs.query_limited("owner == \"alice\"", 8)))),
         ("query_inodes", Box::new(|fs: &mut UnaFS<Dev>| format!("{:?}", fs.query_inodes("owner == \"alice\"")))),
         ("catalog_record", Box::new(|fs: &mut UnaFS<Dev>| format!("{:?}", fs.catalog_record()))),
         ("path_of", Box::new(move |fs: &mut UnaFS<Dev>| format!("{:?}", fs.path_of(id)))),

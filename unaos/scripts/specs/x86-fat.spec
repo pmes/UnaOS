@@ -239,7 +239,11 @@ REQUIRE :: WINX-8: VUG\.ELF end-to-end — loaded \(entry 0x[0-9a-fA-F]+\) \+ wi
 # --- look-around and its preflight is all-or-nothing — one lookahead here would silently disarm
 # --- the whole spec if this file is ever fed to it. Prefix-factored alternation, unit-tested
 # --- 8/8 against the original `(?!u1b-)` semantics (rmbp 8, 2026-08-27).
-FORBID :: RING-3 FAULT: task '(?:u1b[^-'][^']*|u1[^b'][^']*|u[^1'][^']*|[^u'][^']*|u1b|u1|u|)' KILLED
+# --- MEMROOM's `leg=fault` (LEDGER SR10716's lane faults) is a fourth deliberate one: its program runs as `bg-user`, like any
+# --- background program, and writes address 0 from its own instruction at 0x10000000011. That one line is let through; the
+# --- same name with any other address, and every other name, convicts. Same factoring, tested on 26 lines.
+FORBID :: RING-3 FAULT: task '(?:u1b[^-'][^']*|u1[^b'][^']*|u[^1'][^']*|[^ub'][^']*|b|b[^g'][^']*|bg|bg[^-'][^']*|bg-|bg-[^u'][^']*|bg-u|bg-u[^s'][^']*|bg-us|bg-us[^e'][^']*|bg-use|bg-use[^r'][^']*|bg-user[^']+|u1b|u1|u|)' KILLED
+FORBID :: RING-3 FAULT: task 'bg-user' KILLED — (?:non-canonical|vec=.*(?:rip=0x(?:[^1]|1[^0]|10[^0]|100[^0]|1000[^0]|10000[^0]|100000[^0]|1000000[^0]|10000000[^0]|100000000[^1]|1000000001[^1]|10000000011[^ ])|cr2=0x[1-9a-f]))
 
 # ── CONTRACT (SPECRUN, 2026-09-15) ──────────────────────────────────────────────────────────────
 # A PINNED LINE IN THIS FILE IS CHANGED TOGETHER WITH THE KERNEL LINE IT PINS, IN THE SAME COMMIT —

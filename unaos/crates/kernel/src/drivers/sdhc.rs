@@ -4382,6 +4382,8 @@ static AUDIT_TID: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64:
 /// 0 = no span recorded, 1 = interrupts on inside the span, 2 = masked.
 static AUDIT_IRQ: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(0);
 static AUDIT_HELD: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+/// Switches on this CPU between the span's start and its end; another CPU at its end reads as a large number.
+static AUDIT_SW: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
 
 /// PREEMPTOFFSDHC: the inside of every CARD transfer span (already under `preemptoff::scoped`): says the caller's IF
 /// and the count once a boot, records the armed audit task's reading, then runs the transfer.
@@ -4399,6 +4401,11 @@ fn preempt_span<R>(f: impl FnOnce() -> R) -> R {
     if tid != u64::MAX && tid == AUDIT_TID.load(Ordering::Relaxed) {
         AUDIT_IRQ.store(if on { 1 } else { 2 }, Ordering::Relaxed);
         AUDIT_HELD.store(held, Ordering::Relaxed);
+        // Read inside the span: a switch asked for meanwhile is taken as the span ends, and is no fault.
+        let sw = crate::arch::sched::preemptoff::switches();
+        let r = f();
+        AUDIT_SW.store(crate::arch::sched::preemptoff::switches().wrapping_sub(sw), Ordering::Relaxed);
+        return r;
     }
     f()
 }
@@ -4411,9 +4418,9 @@ pub fn audit_arm(tid: u64) {
     AUDIT_TID.store(tid, Ordering::Relaxed);
 }
 
-/// PREEMPTOFFSDHC: the armed task's last span reading `(irq: 0 none | 1 on | 2 masked, preempt-off held)`; disarms.
-pub fn audit_take() -> (u8, bool) {
+/// PREEMPTOFFSDHC: the armed task's last span reading `(irq: 0 none | 1 on | 2 masked, preempt-off held, switches inside)`; disarms.
+pub fn audit_take() -> (u8, bool, u64) {
     use core::sync::atomic::Ordering;
     AUDIT_TID.store(u64::MAX, Ordering::Relaxed);
-    (AUDIT_IRQ.load(Ordering::Relaxed), AUDIT_HELD.load(Ordering::Relaxed))
+    (AUDIT_IRQ.load(Ordering::Relaxed), AUDIT_HELD.load(Ordering::Relaxed), AUDIT_SW.load(Ordering::Relaxed))
 }

@@ -1,0 +1,1 @@
+"The copy was read back and is the same.\nShut down and remove the stick. Then start, and\npick this disk in the start menu (often F12)."

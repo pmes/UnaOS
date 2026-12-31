@@ -931,8 +931,8 @@ fn aliased_field(disks: &[Disk]) -> String {
 ///
 /// `unafs` is passed in rather than probed here so this stays pure: the walk knows which disks carry
 /// a UnaFS volume, and asking the block layer from inside a planner would make it untestable.
-fn plan(disks: &[Disk], unafs: &[bool]) -> (Option<usize>, Vec<Home>) {
-    let root_ix = pick_root(disks);
+fn plan(disks: &[Disk], unafs: &[bool], boot: Option<u32>) -> (Option<usize>, Vec<Home>) {
+    let root_ix = pick_root(disks, boot);
     let mut used: Vec<String> = Vec::new();
     let mut others: Vec<Home> = Vec::new();
     for (i, d) in disks.iter().enumerate() {
@@ -977,7 +977,8 @@ fn walk_and_witness() -> Survey {
             any_disk = true;
         }
         if fat::source_present(*src) && fat::source_unit(*src).is_some() && usb.of(*src).is_none() { unread = true; continue; } // SR10302: a USB disk published after `usb` was read has no identity here; the walk is made again
-        let fs = match fat::mount_source(*src) { Ok(fs) => fs, Err(e) => { walk_busy(&e); unread |= fat::source_present(*src) && !matches!(e, fat::FatError::NotFat | fat::FatError::Unsupported | fat::FatError::NoDisk); continue } };
+        let over = fat::passed_over();
+        let fs = match fat::mount_source(*src) { Ok(fs) => { unread |= fat::passed_over() != over; fs } Err(e) => { walk_busy(&e); unread |= fat::source_present(*src) && !matches!(e, fat::FatError::NotFat | fat::FatError::Unsupported | fat::FatError::NoDisk); continue } };
         let vol_id = fs.volume_fingerprint().0; clusters.push((*src, fs.volume_fingerprint().1));
         // DEDUPE BY DEVICE, before the walk and before the mount: on the tegra build one card is
         // published under BOTH `Default` and `Usb` (module docs §"One disk can wear two names").
@@ -1007,7 +1008,7 @@ fn walk_and_witness() -> Survey {
         }
     }
 
-    let (root_ix, mut others) = plan(&disks, &unafs); others.iter_mut().for_each(|h| h.disk = usb.of(h.source)); root_candidates(&disks, root_ix); // SELFINSTALL M3: name what the root walk chose when both the card and the SSD carry UnaOS
+    let (root_ix, mut others) = plan(&disks, &unafs, loaders_serial()); others.iter_mut().for_each(|h| h.disk = usb.of(h.source)); root_candidates(&disks, root_ix); // SELFINSTALL M3: name what the root walk chose when both the card and the SSD carry UnaOS
     let matching = disks.iter().filter(|d| !d.hits.is_empty()).count();
     let win = window_addr();
 
@@ -1337,7 +1338,12 @@ fn unafs_state(_src: BlockSource) -> &'static str {
             probe_said(handle, a, o);
             if matches!(r, Ok(()) | Err(MountError::Busy)) { "busy" } else { "present-on-other-handle" }
         } else {
-            probe_note(wholefile_core::presence::Answer::Read, wholefile_core::presence::Other::Rides); // another disk's volume holds the shared mount
+            use wholefile_core::presence::Other;
+            let same = crate::fs::unafs::mount_bound_handle().is_some_and(|b| crate::fs::unafs::one_disk(b, handle));
+            if same {
+                serial_println!("[vfs] the system volume is open under the disk's other name: / is the FAT, and the screen asks for a restart (BINDALIAS SR10490) ::");
+            }
+            probe_note(wholefile_core::presence::Answer::Read, if same { Other::OtherName } else { Other::Rides });
             "present-on-other-handle"
         }
     }
@@ -1769,8 +1775,16 @@ fn homesoil_selftest() {
     );
     ds[0].hits.push(Hit { path: String::from("/KERNEL8.IMG"), file_off: 0 });
     ds[1].hits.push(Hit { path: String::from("/KERNEL8.IMG"), file_off: 0 });
-    let (root_ix, others) = plan(&ds, &[false, false]);
+    let (root_ix, others) = plan(&ds, &[false, false], None);
     let matching = ds.iter().filter(|d| !d.hits.is_empty()).count();
+    // BOOTNAMED: both carry the kernel, so /boot is the one the loader names, listed first or last; a name neither has, or
+    // the name of a disk without the kernel, changes nothing.
+    let named = |ds: &[Disk], boot| plan(ds, &[false, false], boot).0;
+    let by_name = named(&ds, Some(0xbbbb_0002)) == Some(1) && named(&ds, Some(0xaaaa_0001)) == Some(0) && named(&ds, Some(0xcccc_0003)) == Some(0);
+    let kept = core::mem::take(&mut ds[1].hits);
+    let by_name = by_name && named(&ds, Some(0xbbbb_0002)) == Some(0);
+    ds[1].hits = kept;
+    serial_println!(":: BOOTNAMED: both-kernels boot=the-loaders -> {} ::", if by_name { "PASS" } else { "FAIL" });
     let leg1 = root_ix == Some(0)
         && matching == 2
         && others.len() == 1
@@ -1799,7 +1813,7 @@ fn homesoil_selftest() {
     let first = admit(&mut ad, BlockSource::Default, same, Some(one_card), L_SPARE, Some(0));
     let second = admit(&mut ad, BlockSource::Usb, same, Some(one_card), L_SPARE, Some(0));
     ad[0].hits.push(Hit { path: String::from("/KERNEL8.IMG"), file_off: 0 });
-    let (aroot, aothers) = plan(&ad, &[false]);
+    let (aroot, aothers) = plan(&ad, &[false], None);
     let leg2 = first
         && !second
         && ad.len() == 1
@@ -2010,11 +2024,11 @@ fn usbreg_selftest() {
     // `/volumes/<LABEL>` point from its own label. This is the shape the arc owes on the wire — two
     // cards in one reader, two mounts, distinct points — and it is asserted before any root exists,
     // so it cannot be satisfied by the root-binding path instead.
-    let (nroot, nothers) = plan(&two, &[false, false]);
+    let (nroot, nothers) = plan(&two, &[false, false], None);
     // THEN the kernel on the SECOND card. Root is chosen by CONTENT, so it must be disk 1 — not
     // disk 0, which enumerated first and is the unit the driver published first.
     two[1].hits.push(Hit { path: String::from("/KERNEL8.IMG"), file_off: 0 });
-    let (troot, tothers) = plan(&two, &[false, false]);
+    let (troot, tothers) = plan(&two, &[false, false], None);
     // The positive control: the SAME content, the SAME slot, the SAME unit — one card under two
     // names — must still collapse to one disk. Two entries of the registry are two devices; two
     // names for one entry are one device; and this pair of assertions is what separates them.
@@ -3038,8 +3052,14 @@ pub fn root_pass_fixture() {
 // to that source family when it has a hit, and falls back to first-found when it has none.
 // =================================================================================================
 
-/// First disk with a kernel hit — or, under a `root-prefer-*` build, the first such disk of that family.
-fn pick_root(disks: &[Disk]) -> Option<usize> {
+/// The serial of the volume the loader came from, when it says anything (not a build's own constant, not unset).
+fn loaders_serial() -> Option<u32> {
+    Some(crate::drivers::block::boot_volume_serial()).filter(|&s| crate::fs::mountcache::serial_counts(s))
+}
+
+/// Of the disks with a kernel hit: under a `root-prefer-*` build the first of that family; else the one whose volume the loader
+/// came from (a disk installed from a stick has the stick's kernel, and both may be in the machine); else the first.
+fn pick_root(disks: &[Disk], boot: Option<u32>) -> Option<usize> {
     #[cfg(feature = "root-prefer-ahci")]
     if let Some(i) = disks.iter().position(|d| !d.hits.is_empty() && d.source.name().starts_with("ahci")) {
         return Some(i);
@@ -3048,7 +3068,8 @@ fn pick_root(disks: &[Disk]) -> Option<usize> {
     if let Some(i) = disks.iter().position(|d| !d.hits.is_empty() && d.source.name().starts_with("sdhc")) {
         return Some(i);
     }
-    disks.iter().position(|d| !d.hits.is_empty())
+    let hit = |d: &Disk| !d.hits.is_empty();
+    disks.iter().position(|d| hit(d) && Some(d.id.vol_id) == boot).or_else(|| disks.iter().position(hit))
 }
 
 /// `[bootdisk] root candidates: sdhc=<hit|nohit|absent> ahci=<hit|nohit|absent> usb=<..> chose=<source|none> prefer=<ahci|sdhc|none>`
@@ -3340,6 +3361,7 @@ pub fn settle_word(w: wholefile_core::presence::Why) -> &'static str {
         Why::Reader(_) => "grant-reader",
         Why::OtherVolume(_) => "other-volume",
         Why::TwoVolumes => "two-volumes",
+        Why::OtherName => "system-volume-under-another-name",
         Why::Binding => "root-binding",
         Why::Store(_) => "store",
         Why::StoreReadOnly => "store-read-only",
@@ -3400,8 +3422,8 @@ static KERNELS: MaskedMutex<Vec<(BlockSource, u32)>> = MaskedMutex::new(Vec::new
 pub fn started_from() -> Result<BlockSource, wholefile_core::sysdisk::Unknown> {
     survey();
     let v = KERNELS.lock().clone();
-    let (s, l): (Vec<u32>, u32) = (v.iter().map(|d| d.1).collect(), crate::drivers::block::boot_volume_serial());
-    wholefile_core::sysdisk::started_from(&s, Some(l).filter(|l| crate::fs::mountcache::serial_counts(*l))).map(|i| v[i].0)
+    let s: Vec<u32> = v.iter().map(|d| d.1).collect();
+    wholefile_core::sysdisk::started_from(&s, loaders_serial()).map(|i| v[i].0)
 }
 
 // ── INSTALLSOURCE (LEDGER SR10491): the attached disks UnaOS could be copied from. The rule is `amber_core::source`'s ──
@@ -3522,3 +3544,67 @@ fn keyheld_due() -> bool {
     let (at, now) = (KEYHELD_AGAIN.load(Relaxed), crate::arch::ms() as u64);
     now >= at && KEYHELD_AGAIN.compare_exchange(at, now + UNREAD_CLAIM_MS, Relaxed, Relaxed).is_ok()
 }
+
+// ── TWINROOT (LEDGER SR11118): an installed disk and the stick it was installed from are twins: the same accounts, key and words,
+// and no id in the volume tells them apart. So the system volume is the one on the disk the computer was started from, which the
+// loader names by its start volume's serial, and never the first one a walk finds. ──────────────────────────────────────────
+
+/// After this long without the loader's disk (a stick can come late) the first system volume found is taken, as before.
+#[cfg(all(target_arch = "x86_64", feature = "unafs"))]
+const STARTER_WAIT_MS: u64 = 20_000;
+/// 0: no twin. 1: a disk was left out for the one the computer was started from, and the person is to be told. 2: told.
+#[cfg(all(target_arch = "x86_64", feature = "unafs"))]
+static TWIN: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(0);
+
+/// May the root be the system volume on `h`? `Some(false)`: the computer was started from another disk that has one of its own.
+/// `None`: not known yet; ask again.
+#[cfg(all(target_arch = "x86_64", feature = "unafs"))]
+pub fn may_be_root(h: crate::drivers::block::BlockHandle) -> Option<bool> {
+    use crate::fs::unafs::{locate_on, one_disk, store_absent};
+    let Some(serial) = loaders_serial() else { return Some(true) };
+    let mut unread = false;
+    let from = fat::live_sources().into_iter().find(|&s| match fat::volume_serials(s) {
+        Ok(v) => v.contains(&serial),
+        Err(_) => { unread = true; false }
+    });
+    let late = crate::arch::ms() >= STARTER_WAIT_MS;
+    let Some(from) = from.map(fat::handle_of) else {
+        let _ = unread;
+        return late.then_some(true);
+    };
+    if one_disk(from, h) {
+        return Some(true);
+    }
+    match locate_on(from) {
+        Ok(_) => {
+            if TWIN.compare_exchange(0, 1, core::sync::atomic::Ordering::AcqRel, core::sync::atomic::Ordering::Relaxed).is_ok() {
+                serial_println!("[bootdisk] twin: started from {:?}, which has a system volume; the one on {:?} is left alone (TWINROOT SR11118)", from, h);
+            }
+            Some(false)
+        }
+        Err(ref e) if store_absent(e) => Some(true),
+        Err(_) => late.then_some(true),
+    }
+}
+
+/// Is another disk's system volume left alone in this boot? Then its accounts are not asked for either.
+#[cfg(all(target_arch = "x86_64", feature = "unafs"))]
+pub fn has_twin() -> bool {
+    TWIN.load(core::sync::atomic::Ordering::Acquire) != 0
+}
+
+/// Tells the person who signed in, once.
+#[cfg(all(target_arch = "x86_64", feature = "unafs"))]
+pub fn twin_tell() {
+    use core::sync::atomic::Ordering::{AcqRel, Acquire, Relaxed, Release};
+    if TWIN.load(Acquire) != 1 || !crate::fs::sysdisk::session() || TWIN.compare_exchange(1, 2, AcqRel, Relaxed).is_err() {
+        return;
+    }
+    if !crate::fs::pathauth::notice(TWIN_TITLE, TWIN_TEXT) {
+        TWIN.store(1, Release);
+    }
+}
+#[cfg(all(target_arch = "x86_64", feature = "unafs"))]
+const TWIN_TITLE: &[u8] = b"Two disks with UnaOS";
+#[cfg(all(target_arch = "x86_64", feature = "unafs"))]
+const TWIN_TEXT: &[u8] = b"Only the disk this computer was started from\nis in use. The other is left as it is.\nTo use the other, start the computer from it.";

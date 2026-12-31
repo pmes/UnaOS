@@ -6420,6 +6420,7 @@ impl<D: BlockDevice> UnaFS<D> {
     /// refused = [`FileSystemError::OutOfMemory`]. On a v3–v5 volume the name walk ([`path_map`](Self::path_map))
     /// is still built once when a hit is named (sized by the volume's names, not by the hits).
     pub fn query_limited(&mut self, query_str: &str, limit: usize) -> Result<(Vec<QueryHit>, bool), FileSystemError> {
+        self.read_gate()?; // UNAFSCONTRACT2 (SR10246): the committed tree only
         let (matched, more) = self.query_matches_upto(query_str, limit)?;
         let mut names: Option<BTreeMap<u64, String>> = None;
         let mut out: Vec<QueryHit> = Vec::new();

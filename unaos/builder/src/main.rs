@@ -2131,15 +2131,18 @@ fn main() {
             if !canon.starts_with(&tgt) {
                 panic!("UNAOS_BOOT_DISK must be a file under {} (the leg's own copy); refused {}", tgt.display(), canon.display());
             }
-            println!("   UNAOS_BOOT_DISK: the boot disk is the WHOLE image {} on ide.0 at bootindex=0 (in place of the ESP directory)", canon.display());
+            println!("   UNAOS_BOOT_DISK: the boot disk is the WHOLE image {} at bootindex=0, on ide.0 or on USB with UNAOS_BOOT_DISK_USB (in place of the ESP directory)", canon.display());
             format!("if=none,id=esp,format=raw,file={}", canon.display())
         }
         Err(_) => format!("if=none,id=esp,format=raw,file=fat:rw:{}", esp_dir.display()),
     };
     cmd.arg("-drive").arg(esp_drive)
-       .arg("-device").arg("ide-hd,drive=esp,bootindex=0")
        .arg("-device").arg("isa-debug-exit,iobase=0xf4,iosize=0x04")
        .arg("-device").arg(xhci_dev);
+    // SR11002: UNAOS_BOOT_DISK_USB=1 puts that disk on USB, as a machine started from a stick has it. On SATA the running
+    // system's root holds the SATA grant and `install ssd --write` refuses, as it should.
+    let boot_usb = std::env::var("UNAOS_BOOT_DISK").is_ok() && std::env::var("UNAOS_BOOT_DISK_USB").is_ok();
+    cmd.arg("-device").arg(if boot_usb { "usb-storage,bus=xhci.0,drive=esp,bootindex=0" } else { "ide-hd,drive=esp,bootindex=0" });
     // HDA (B127) fixture: with UNAOS_HDA=1 (or UNAOS_HDATONE=1, which implies it) attach QEMU's
     // `intel-hda` controller with one `hda-duplex` codec on it and a NULL audio backend. This is
     // the one driver in this arc's neighbourhood that has a real emulator — unlike the BCM4331
@@ -2575,7 +2578,7 @@ fn main() {
         // the one this verb kept, because `arroyo` hands the pid to this builder and never holds
         // it. `qemu_test_wall` is that rule arriving here: it ends the run when the capture shows
         // the run FINISHED, and sleeps out the rest of `secs` in every other case.
-        qemu_test_wall(&workspace_dir, &log_path, secs);
+        qemu_test_wall(&workspace_dir, &log_path, secs, &mut child);
         let _ = child.kill();
         let _ = child.wait();
     } else {
@@ -2617,17 +2620,25 @@ fn main() {
 // anything and long before `arroyo` reads it — so a stale line from a previous run can never be
 // read as this run's: an absent file means "the fast path did not report", which `arroyo` renders
 // as `mode=full`. The stamp is never a verdict; `arroyo` re-reads the capture itself for that.
-fn qemu_test_wall(workspace_dir: &std::path::Path, log_path: &str, secs: u64) {
+fn qemu_test_wall(workspace_dir: &std::path::Path, log_path: &str, secs: u64, guest: &mut std::process::Child) {
     let t0 = std::time::Instant::now();
     let stamp = std::path::PathBuf::from(format!("{log_path}.await"));
     let _ = std::fs::remove_file(&stamp);
 
     // Pay whatever is left of `secs` since `t0`. Saturating: a waiter that came back AFTER the
     // cap (a loaded box, a slow interpreter) owes nothing, it must not wrap into a second wall.
-    let pay_the_rest = |why: &str| {
+    // A guest that has exited writes nothing more: the wall ends with it, and the reader is told so.
+    let mut pay_the_rest = |why: &str| {
         let left = std::time::Duration::from_secs(secs).saturating_sub(t0.elapsed());
         println!("   [test mode] {why} — paying the rest of the {secs}s wall ({:.1}s).", left.as_secs_f64());
-        std::thread::sleep(left);
+        let end = std::time::Instant::now() + left;
+        while std::time::Instant::now() < end {
+            if let Ok(Some(st)) = guest.try_wait() {
+                println!("   [test mode] the guest exited ({st}) at {:.1}s of the {secs}s wall — nothing more to wait for.", t0.elapsed().as_secs_f64());
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_secs(1).min(left));
+        }
     };
 
     if std::env::var("UNAOS_QEMU_FULL").ok().as_deref() == Some("1") {

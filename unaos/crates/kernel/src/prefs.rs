@@ -1141,6 +1141,8 @@ fn fixture_blocked() -> Option<String> {
 /// operator's own file is restored byte for byte. Prints `:: PREFS-FIXTURE: ... -> PASS ::`.
 #[cfg(feature = "witness")]
 pub fn selftest() {
+    use prefs_core::{files, wire};
+    use Ordering::Relaxed;
     if let Some(k) = crate::fs::vfs::home_unwritable(&crate::shell::vfs_mount_table(), &path()) { serial_println!(":: PREFS-FIXTURE: dir={} -> SKIP reason=home-not-writable({}) ::", path(), k); serial_println!(":: SETTINGSFILES: dir={} -> SKIP reason=home-not-writable({}) ::", path(), k); return; } ensure_loaded(); // QEMUSKIP (B613): every leg saves to <home>/settings — a refused volume is SKIP (the run's `[prefs] set … ok=0 why=Io`)
     if let Some(why) = fixture_blocked() {
         serial_println!(":: PREFS-FIXTURE: -> SKIP reason={} ::", why); // and the four preference fixtures chained below
@@ -1158,9 +1160,9 @@ pub fn selftest() {
     unread_set(Vec::new());
     *BY.lock() = Some("tests prefs");
     let tree0 = TREE.lock().clone();
-    let load_clamped0 = LOAD_CLAMPED.load(Ordering::Relaxed);
+    let load_clamped0 = LOAD_CLAMPED.load(Relaxed);
     let held0 = HELD.load(Ordering::Acquire);
-    let (loaded0, saved0) = (LOADED_N.load(Ordering::Relaxed), SAVED_N.load(Ordering::Relaxed));
+    let (loaded0, saved0) = (LOADED_N.load(Relaxed), SAVED_N.load(Relaxed));
     HELD.store(false, Ordering::Release);
     HELD_D.lock().clear();
     // Leg 1 — the four types, through set (which saves by the swap).
@@ -1178,7 +1180,7 @@ pub fn selftest() {
     let file = read_all(&fp);
     let reread = file.as_deref().and_then(|b| core::str::from_utf8(b).ok()).map(PrefTree::parse);
     let file_ok = match &reread {
-        Some(Ok(t)) => vals.iter().all(|(k, v)| t.get("fixturens", k) == Some(v)) && *t == prefs_core::files::part(&TREE.lock(), "fixturens"),
+        Some(Ok(t)) => vals.iter().all(|(k, v)| t.get("fixturens", k) == Some(v)) && *t == files::part(&TREE.lock(), "fixturens"),
         _ => false,
     };
     let no_temp = read_all(&alloc::format!("{}.new", fp)).is_none();
@@ -1195,17 +1197,17 @@ pub fn selftest() {
     // same clamped SET with the same status and the same bytes (`100` NUL `clamped=true`).
     let wire_body: &[u8] = b"system.power.lowbat_shutdown_pct\x00250";
     let mut kt = Vec::new();
-    #[cfg(any(feature = "aarch64_el0", target_arch = "x86_64", all(target_arch = "aarch64", feature = "desktop_firmware")))] let ks = bus_fulfil(prefs_core::wire::VERB_SET, wire_body, true, &mut kt); // ARMNOEL0: widened (with its twin) to the bus_fulfil cfg
-    #[cfg(not(any(feature = "aarch64_el0", target_arch = "x86_64", all(target_arch = "aarch64", feature = "desktop_firmware"))))] let ks = prefs_core::wire::fulfil(&mut KernelStore, prefs_core::wire::VERB_SET, wire_body, true, &mut kt);
+    #[cfg(any(feature = "aarch64_el0", target_arch = "x86_64", all(target_arch = "aarch64", feature = "desktop_firmware")))] let ks = bus_fulfil(wire::VERB_SET, wire_body, true, &mut kt); // ARMNOEL0: widened (with its twin) to the bus_fulfil cfg
+    #[cfg(not(any(feature = "aarch64_el0", target_arch = "x86_64", all(target_arch = "aarch64", feature = "desktop_firmware"))))] let ks = wire::fulfil(&mut KernelStore, wire::VERB_SET, wire_body, true, &mut kt);
     let mut rt = Vec::new();
-    let rs = prefs_core::wire::fulfil(&mut prefs_core::wire::TreeStore::default(), prefs_core::wire::VERB_SET, wire_body, true, &mut rt);
+    let rs = wire::fulfil(&mut wire::TreeStore::default(), wire::VERB_SET, wire_body, true, &mut rt);
     let wire_ok = ks == 0 && ks == rs && kt == rt && kt == b"100\x00clamped=true";
     // Leg L, the load clamp: a file holding an out-of-range value loads clamped, once, and is re-saved so.
     let _ = write_all(&p, b"[system]\npower.lowbat_shutdown_pct = 250\n");
     *LOADED_FOR.lock() = None; PREFS_SEEN.forget(); // SESSIONGEN (B462): after the clear
     ensure_loaded();
     let refile = read_all(&p).and_then(|b| String::from_utf8(b).ok()).and_then(|t| PrefTree::parse(&t).ok());
-    let loadclamp_ok = LOAD_CLAMPED.load(Ordering::Relaxed) == 1
+    let loadclamp_ok = LOAD_CLAMPED.load(Relaxed) == 1
         && get(NS, lk) == Some(PrefValue::Int(100))
         && refile.as_ref().and_then(|t| t.get(NS, lk).cloned()) == Some(PrefValue::Int(100));
     // Leg 3 — a malformed file: refused with its line, nothing adopted, defaults hold, saves held.
@@ -1228,15 +1230,21 @@ pub fn selftest() {
         }
     }
     let _ = mt.unlink(&fp, crate::fs::vfs::KERNEL_PRINCIPAL);
-    *TREE.lock() = tree0;
+    // Only the two domains this fixture wrote: a setting written meanwhile by another one stays (r45).
+    let mut t = TREE.lock();
+    for d in ["general", "fixturens"] {
+        files::clear(&mut t, d);
+        files::merge(&mut t, &files::part(&tree0, d));
+    }
+    drop(t);
     *HELD_D.lock() = held_d0;
     unread_set(unread0);
     *ON_DISK.lock() = on_disk0;
     *BY.lock() = None;
     HELD.store(held0, Ordering::Release);
-    LOADED_N.store(loaded0, Ordering::Relaxed);
-    LOAD_CLAMPED.store(load_clamped0, Ordering::Relaxed);
-    SAVED_N.store(saved0, Ordering::Relaxed);
+    LOADED_N.store(loaded0, Relaxed);
+    LOAD_CLAMPED.store(load_clamped0, Relaxed);
+    SAVED_N.store(saved0, Relaxed);
     let restored = read_all(&p) == original && read_all(&fp).is_none();
     let rows = prefs_core::schema::SCHEMA.len();
     let ok = codec && set_ok && file_ok && no_temp && refused && held && restored && loadclamp_ok && clamp_ok && wire_ok;

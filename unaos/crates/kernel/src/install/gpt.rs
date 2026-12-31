@@ -20,6 +20,7 @@
 // the table before returning — a half-edited GPT is worse than an unedited one.
 
 use super::{InstallError, InstallTarget};
+use amber_core::salt as core_salt;
 use amber_core::gpt::{self as core_gpt, GptError, Header};
 use amber_core::plan::{PartKind, PartReq, Plan, Size};
 
@@ -58,15 +59,43 @@ fn map(e: GptError) -> InstallError {
 /// `derive_guid` is the derivation this file always used).
 pub const INSTALL_DISK_SEED: &[u8] = b"UNAOS-INSTALL-DISK";
 
+/// The random bytes of a disk's and its partitions' GUIDs: `rand::fill`, which needs no seeding (the CPU's generator, or timing
+/// jitter where there is none). A plan's own GUIDs come from its seeds, the same on every machine; GPT wants each one unique.
+pub fn guid_draw() -> [u8; core_salt::DRAW] {
+    let mut draw = [0u8; core_salt::DRAW];
+    for part in draw.chunks_mut(32) {
+        let mut b = [0u8; 32];
+        crate::rand::fill(&mut b);
+        part.copy_from_slice(&b[..part.len()]);
+    }
+    draw
+}
+
+const ESP_TARGET: u64 = 64 * 1024 * 1024 / SECTOR as u64;
+
 /// Write a full GPT with an ESP and a data partition, then re-read and re-validate everything.
 pub fn write_gpt<T: InstallTarget>(t: &mut T) -> Result<GptLayout, InstallError> {
-    write_gpt_sized(t, 64 * 1024 * 1024 / SECTOR as u64, true)
+    write_gpt_sized(t, ESP_TARGET, true)
 }
 
 /// [`write_gpt`] with the ESP size and the data partition made parameters (the historical shape:
 /// ESP from LBA 2048, at least ~40 MiB of room, the data partition 1 MiB-aligned through the end).
 pub fn write_gpt_sized<T: InstallTarget>(t: &mut T, esp_target: u64, with_data: bool) -> Result<GptLayout, InstallError> {
     let total_sectors = t.capacity_sectors();
+    let mut plan = plan_sized(total_sectors, esp_target, with_data)?;
+    core_salt::plan(&mut plan, &guid_draw());
+    write_plan(t, &plan)?;
+    let e = plan.part(PartKind::Esp).ok_or(InstallError::VerifyFailed)?;
+    let (df, dl) = plan.part(PartKind::Data).map_or((0, 0), |d| (d.first, d.last));
+    Ok(GptLayout { esp_first_lba: e.first, esp_last_lba: e.last, data_first_lba: df, data_last_lba: dl, total_sectors })
+}
+
+/// The sectors of the ESP that [`write_gpt`] will lay on a disk of this size: what must fit is asked before it writes.
+pub fn esp_sectors(total_sectors: u64) -> Result<u64, InstallError> {
+    plan_sized(total_sectors, ESP_TARGET, true)?.part(PartKind::Esp).map(|e| e.sectors()).ok_or(InstallError::TooSmall)
+}
+
+fn plan_sized(total_sectors: u64, esp_target: u64, with_data: bool) -> Result<Plan, InstallError> {
     let last_usable = core_gpt::last_usable(total_sectors).ok_or(InstallError::TooSmall)?;
     if last_usable <= ESP_LBA_START {
         return Err(InstallError::TooSmall);
@@ -80,11 +109,7 @@ pub fn write_gpt_sized<T: InstallTarget>(t: &mut T, esp_target: u64, with_data: 
     let esp = PartReq { kind: PartKind::Esp, size: Size::Sectors(esp_sectors), name: "UNAOS-ESP", seed: b"UNAOS-INSTALL-ESP" };
     let data = PartReq { kind: PartKind::Data, size: Size::Rest, name: "UNAOS-DATA", seed: b"UNAOS-INSTALL-DATA" };
     let reqs: &[PartReq<'_>] = if with_data { &[esp, data] } else { &[esp] };
-    let plan = Plan::layout(total_sectors, INSTALL_DISK_SEED, reqs).map_err(|_| InstallError::TooSmall)?;
-    write_plan(t, &plan)?;
-    let e = plan.part(PartKind::Esp).ok_or(InstallError::VerifyFailed)?;
-    let (df, dl) = plan.part(PartKind::Data).map_or((0, 0), |d| (d.first, d.last));
-    Ok(GptLayout { esp_first_lba: e.first, esp_last_lba: e.last, data_first_lba: df, data_last_lba: dl, total_sectors })
+    Plan::layout(total_sectors, INSTALL_DISK_SEED, reqs).map_err(|_| InstallError::TooSmall)
 }
 
 /// SELFINSTALL2: lay the table an `amber_core::Plan` describes, then re-read and re-validate it.
@@ -293,6 +318,22 @@ impl RawTable {
         }
         out
     }
+    /// The same table with `slots` emptied.
+    pub fn without(&self, slots: &[u32]) -> RawTable {
+        let es = self.primary.entry_size as usize;
+        let mut raw = self.raw.clone();
+        for &s in slots {
+            raw[s as usize * es..][..es].fill(0);
+        }
+        let crc = amber_core::crc32(&raw[..self.primary.array_bytes()]);
+        RawTable {
+            primary: Header { entries_crc: crc, ..self.primary },
+            backup: Header { entries_crc: crc, ..self.backup },
+            raw,
+            entries: self.entries.iter().filter(|(s, _)| !slots.contains(s)).copied().collect(),
+            total_sectors: self.total_sectors,
+        }
+    }
 }
 
 /// INSTALL4: read and cross-check a whole existing table. `VerifyFailed` for anything this editor would
@@ -300,6 +341,16 @@ impl RawTable {
 /// usable ranges / disk GUID / entry geometry / array CRC, an entry size other than 128, an array that is
 /// not outside the usable range, or two arrays that are not byte-equal.
 pub fn read_raw_table<T: InstallTarget>(t: &T) -> Result<RawTable, InstallError> {
+    read_pair(t, true)
+}
+
+/// BESIDERERUN (SR10861): the table after an [`add_entries`] that was cut: both headers validate and agree on everything but the
+/// array, and one array is whole. That one is the table; the primary, when both are. The caller must know that the edit was ours.
+pub fn read_cut_table<T: InstallTarget>(t: &T) -> Result<RawTable, InstallError> {
+    read_pair(t, false)
+}
+
+fn read_pair<T: InstallTarget>(t: &T, whole: bool) -> Result<RawTable, InstallError> {
     let total = t.capacity_sectors();
     if total < 2 + 2 * GPT_ARRAY_SECTORS + 2 {
         return Err(InstallError::TooSmall);
@@ -320,7 +371,7 @@ pub fn read_raw_table<T: InstallTarget>(t: &T) -> Result<RawTable, InstallError>
         || b.disk_guid != p.disk_guid
         || b.num_entries != p.num_entries
         || b.entry_size != p.entry_size
-        || b.entries_crc != p.entries_crc
+        || (whole && b.entries_crc != p.entries_crc)
     {
         return Err(InstallError::VerifyFailed);
     }
@@ -328,27 +379,37 @@ pub fn read_raw_table<T: InstallTarget>(t: &T) -> Result<RawTable, InstallError>
     if p.entries_lba < 2 || p.entries_lba + n > p.first_usable || b.entries_lba <= p.last_usable || b.entries_lba + n > b.current_lba {
         return Err(InstallError::VerifyFailed);
     }
-    let mut raw = alloc::vec![0u8; (n as usize) * SECTOR];
+    let mut raw = core_gpt::zeros(n).map_err(map)?;
     t.read_sectors(p.entries_lba, &mut raw)?;
-    let entries = core_gpt::decode_array(&raw, &p).map_err(bad)?;
-    let mut braw = alloc::vec![0u8; (n as usize) * SECTOR];
+    let first = core_gpt::decode_array(&raw, &p);
+    let mut braw = core_gpt::zeros(n).map_err(map)?;
     t.read_sectors(b.entries_lba, &mut braw)?;
-    if braw[..p.array_bytes()] != raw[..p.array_bytes()] {
+    if whole && braw[..p.array_bytes()] != raw[..p.array_bytes()] {
         return Err(InstallError::VerifyFailed);
     }
-    Ok(RawTable { primary: p, backup: b, raw, entries, total_sectors: total })
+    let (raw, entries, entries_crc) = match first {
+        Ok(e) => (raw, e, p.entries_crc),
+        Err(e) if whole => return Err(bad(e)),
+        Err(_) => {
+            let e = core_gpt::decode_array(&braw, &b).map_err(bad)?;
+            (braw, e, b.entries_crc)
+        }
+    };
+    Ok(RawTable { primary: Header { entries_crc, ..p }, backup: Header { entries_crc, ..b }, raw, entries, total_sectors: total })
 }
 
 /// INSTALL4: add `add` = `(slot, entry)` to the table `rt` was read from, on `t` (which should admit
-/// writes to the two table extents only). See the section head for the order and the re-read.
-pub fn add_entries<T: InstallTarget>(t: &mut T, rt: &RawTable, add: &[(u32, core_gpt::Entry)]) -> Result<(), InstallError> {
+/// writes to the two table extents only). See the section head for the order and the re-read. `saved` is the disk's word that
+/// what was written is on it: asked for the backup pair before the primary is touched, so that a power cut leaves one of them.
+/// `Err(true)`: the table is as it was read, and the disk confirmed that. `Err(false)`: perhaps not ([`read_cut_table`]).
+pub fn add_entries<T: InstallTarget>(t: &mut T, rt: &RawTable, add: &[(u32, core_gpt::Entry)], saved: &dyn Fn() -> bool) -> Result<(), bool> {
     let es = rt.primary.entry_size as usize;
     let empty = rt.empty_slots();
     for (i, (slot, e)) in add.iter().enumerate() {
         let inside = e.first_lba <= e.last_lba && e.first_lba >= rt.primary.first_usable && e.last_lba <= rt.primary.last_usable;
         let clash = add[..i].iter().any(|(s2, e2)| s2 == slot || (e.first_lba <= e2.last_lba && e2.first_lba <= e.last_lba));
         if !empty.contains(slot) || !inside || clash || rt.overlaps(e.first_lba, e.last_lba) || e.type_guid == [0u8; 16] {
-            return Err(InstallError::BadArg);
+            return Err(true);
         }
     }
     let mut raw = rt.raw.clone();
@@ -362,8 +423,14 @@ pub fn add_entries<T: InstallTarget>(t: &mut T, rt: &RawTable, add: &[(u32, core
     let wrote = (|| -> Result<(), InstallError> {
         t.write_sectors(rt.backup.entries_lba, &raw)?;
         t.write_sectors(rt.backup.current_lba, &backup.encode())?;
+        if !saved() {
+            return Err(InstallError::Io);
+        }
         t.write_sectors(rt.primary.entries_lba, &raw)?;
         t.write_sectors(1, &primary.encode())?;
+        if !saved() {
+            return Err(InstallError::Io);
+        }
         let back = read_raw_table(t)?;
         let kept = rt.entries.iter().all(|(s, e)| back.entries.iter().any(|(s2, e2)| s2 == s && e2 == e));
         let added = add.iter().all(|(s, e)| back.entries.iter().any(|(s2, e2)| s2 == s && e2 == e));
@@ -373,13 +440,16 @@ pub fn add_entries<T: InstallTarget>(t: &mut T, rt: &RawTable, add: &[(u32, core
             Err(InstallError::VerifyFailed)
         }
     })();
-    if wrote.is_err() {
-        // Put the table back exactly as it was read (the original headers re-encode to their own bytes:
-        // same fields, recomputed CRC over the same 92 bytes).
-        let _ = t.write_sectors(rt.backup.entries_lba, &rt.raw);
-        let _ = t.write_sectors(rt.backup.current_lba, &rt.backup.encode());
-        let _ = t.write_sectors(rt.primary.entries_lba, &rt.raw);
-        let _ = t.write_sectors(1, &rt.primary.encode());
-    }
-    wrote
+    // Put the table back as it was read (the original headers re-encode to their own bytes: same fields, recomputed CRC over the
+    // same 92 bytes). The primary first: when it was touched, the backup is the whole one, and stays so until the primary is.
+    wrote.map_err(|e| {
+        let back = t.write_sectors(rt.primary.entries_lba, &rt.raw).is_ok()
+            && t.write_sectors(1, &rt.primary.encode()).is_ok()
+            && saved()
+            && t.write_sectors(rt.backup.entries_lba, &rt.raw).is_ok()
+            && t.write_sectors(rt.backup.current_lba, &rt.backup.encode()).is_ok()
+            && saved();
+        serial_println!("[install] table edit err={:?} put_back={}", e, if back { "ok" } else { "fail" });
+        back
+    })
 }

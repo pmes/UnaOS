@@ -3265,7 +3265,7 @@ struct WinEntry {
     /// THIS table is authoritative for allocation and ownership, while `wm` mints its own id out of its
     /// own table. Storing wm's id here IS the binding — every later `wm` call goes through this field,
     /// never through a coincidence of the two indices lining up (they do not: wm ids are `1..=MAX_WINDOWS`).
-    wm_id: crate::video::wm::WinId, /* BIGWIN: what backs the surface (`WIN_KIND_*`), and for a frames window its `wm::surface` runs, shown and pending (0 = none). A run pointer is used only under `WINDOWS` or by whoever took it out of the row. */ kind: u8, run: usize, pend: usize,
+    wm_id: crate::video::wm::WinId, wgen: u32, /* SR10996: which window of that number (`wm::winid_gen`). BIGWIN: what backs the surface (`WIN_KIND_*`), and for a frames window its `wm::surface` runs, shown and pending (0 = none). A run pointer is used only under `WINDOWS` or by whoever took it out of the row. */ kind: u8, run: usize, pend: usize,
 }
 
 /// WINX-1: the free-row sentinel. `usize::MAX` is not a reachable slot index (`USER_SLOTS` is 12).
@@ -3278,7 +3278,7 @@ impl WinEntry {
         pages: 0,
         w: 0,
         h: 0,
-        wm_id: crate::video::wm::WIN_NONE, kind: WIN_KIND_RECORD, run: 0, pend: 0,
+        wm_id: crate::video::wm::WIN_NONE, wgen: 0, kind: WIN_KIND_RECORD, run: 0, pend: 0,
     };
 }
 
@@ -3614,7 +3614,7 @@ fn sys_win_create(w: u64, h: u64) -> i64 {
         pages: pages as u8,
         w: w32 as u16,
         h: h32 as u16,
-        wm_id: crate::video::wm::WIN_NONE, kind: if rslot < mem::FB_WIN_SLOTS { WIN_KIND_RECORD } else { WIN_KIND_BAND }, run: 0, pend: 0,
+        kind: if rslot < mem::FB_WIN_SLOTS { WIN_KIND_RECORD } else { WIN_KIND_BAND }, ..WinEntry::FREE
     };
     // Map the info page (idempotent) and exactly the negotiated surface pages, under the table lock so
     // no concurrent teardown can edit the same leaves mid-sequence. The surface is ZEROED first, through
@@ -3651,6 +3651,7 @@ fn sys_win_create(w: u64, h: u64) -> i64 {
         w32 * 4,
         id,
     );
+    e.wgen = crate::video::wm::winid_gen(e.wm_id);
     t[id] = e;
     fb_info_write_win(slot, id, &e);
     // WINX-7: publish the process-flags word alongside the geometry. Idempotent across a process's
@@ -4767,21 +4768,21 @@ pub fn fb_present_count() -> u64 {
 /// lock-order rule the aarch64 twin states — `wm::close`/`close_owner` are the one pair that must NOT be
 /// called with the window table held.
 pub fn win_close_slot(s: usize) {
-    let mut doomed = alloc::vec![crate::video::wm::WIN_NONE; win_rows()]; // WINDOWCAP3: sized before the lock (no allocation under it); a row minted meanwhile is past it and not this slot's
+    let mut doomed = alloc::vec![WinEntry::FREE; win_rows()]; // WINDOWCAP3: sized before the lock (no allocation under it); a row minted meanwhile is past it and not this slot's
     {
         let _irq = IrqGuard::mask_save();
         let mut t = WINDOWS.lock();
         for i in 0..t.len().min(doomed.len()) {
             if t[i].owner == s {
-                doomed[i] = t[i].wm_id;
+                doomed[i] = t[i];
                 t[i] = WinEntry::FREE;
                 // VSYNC-PACE: retire the cadence with the row — a recycled id must not inherit a phase.
                 pace_reset(i);
             }
         }
     }
-    for id in doomed {
-        wc_shim::destroy(id);
+    for e in doomed {
+        wc_shim::destroy(&e);
     }
     crate::video::wm::close_owner(s as u64 + 1); // BIGWIN: any row of this owner no entry named any more: `sweep` frees what a row could still show
     crate::video::wm::surface::sweep(s); // BIGWIN (condition 1): the entries are out and the wm rows are clear; now every surface run the slot still names goes back, before `slot_end` reads its books
@@ -4851,9 +4852,11 @@ mod wc_shim {
     }
 
     /// `video::wm::close`. Runs a drain barrier, so every caller invokes it with `WINDOWS` RELEASED.
-    pub fn destroy(id: WinId) {
-        if id != WIN_NONE {
-            wm::close(id);
+    /// A Log Out closes a running program's windows by owner, and the next window (the sign-in screen's) may take the id:
+    /// only the very window the entry was made for is closed: its owner's, and of its generation (SR10996).
+    pub fn destroy(e: &super::WinEntry) {
+        if wm::owner_of(e.wm_id).is_some_and(|o| o == e.owner as u64 + 1) && wm::winid_gen(e.wm_id) == e.wgen {
+            wm::close(e.wm_id);
         }
     }
 }
@@ -5127,7 +5130,9 @@ fn vugres_present_outcome(slot: usize, id: usize, outcome: crate::video::wm::Pre
 fn vugres_backstop() {
     let now = crate::arch::ms();
     let act = VUGRES_ACTIVITY.load(Ordering::Relaxed);
-    for slot in 0..crate::arch::memory::user_slots() {
+    // The fixture's slot is past every live one (WINDOWCAP3).
+    let fix = VUGRES_FIX_SLOT.load(Ordering::Relaxed);
+    for slot in (0..crate::arch::memory::user_slots()).chain((fix != usize::MAX).then_some(fix)) {
         let t0 = VUGRES_RESUME_MS[slot].load(Ordering::Acquire);
         if t0 == 0 || now.saturating_sub(t0) < VUGRES_BOUND_MS {
             continue;
@@ -5249,7 +5254,7 @@ fn vugres_selftest(cpu: usize) {
     {
         let fb = *crate::video::WRITER.lock();
         if !fb.is_ready() {
-            serial_println!("[vugres] selftest -> SKIP (framebuffer not ready)");
+            serial_println!("[vugres] selftest -> SKIP reason=no-panel");
             return;
         }
     }
@@ -5360,17 +5365,10 @@ fn vugres_selftest(cpu: usize) {
     clear_input_parked(slot);
     clear_hidden(slot);
     vugres_clear(bslot);
-    if pos_ok && neg_ok {
-        serial_println!("[vugres] selftest pos={} neg={} -> PASS", pos_ok, neg_ok);
-    } else {
-        serial_println!(
-            "[vugres] selftest pos={} neg={} armed={} done={} -> FAIL",
-            pos_ok,
-            neg_ok,
-            armed,
-            VUGRES_FIX_DONE.load(Ordering::Acquire)
-        );
-    }
+    serial_println!(
+        "[vugres] selftest pos={} neg={} armed={} done={} -> {}",
+        pos_ok, neg_ok, armed, VUGRES_FIX_DONE.load(Ordering::Acquire), if pos_ok && neg_ok { "PASS" } else { "FAIL" }
+    );
 }
 
 /// VUGPAUSE-2/x86: the synthetic futex key for `slot`'s input ring.
@@ -17995,7 +17993,7 @@ fn winx_elf_image() -> alloc::vec::Vec<u8> {
 /// side. PASS requires the loader to have accepted a genuine two-segment ELF64, the program to have run
 /// correctly from its biased entry (its exit STATUS is the same 7-bit witness bitmask the inline fixture
 /// reports — so every window verb was exercised through the ELF path), and the row to reap clean.
-fn winx3_launcher(_demo_cpu: usize) {
+fn winx3_launcher(_c: usize) {
     static DONE: AtomicBool = AtomicBool::new(false);
     if DONE.swap(true, Ordering::Relaxed) {
         return;
@@ -18003,19 +18001,16 @@ fn winx3_launcher(_demo_cpu: usize) {
     let img = winx_elf_image();
     // Prove the VALIDATOR directly too, before the mapper ever sees it: this is the field-by-field
     // parse, and its plan is what the mapper trusts.
-    let plan_ok = match super::elf::validate_elf(&img, user_window_size()) {
-        Ok(p) => p.nsegs == 2 && p.min_vaddr == 0,
-        Err(_) => false,
-    };
+    let plan_ok = super::elf::validate_elf(&img, user_window_size()).is_ok_and(|p| p.nsegs == 2 && p.min_vaddr == 0);
     // And prove it REJECTS what it must — the same image with e_machine forged to aarch64's 183. A
     // validator that accepted this would map an aarch64 image into an x86 address space.
     let mut wrong_arch = img.clone();
     wrong_arch[18..20].copy_from_slice(&183u16.to_le_bytes());
-    let rejects_wrong_arch = super::elf::validate_elf(&wrong_arch, user_window_size()).is_err();
+    let rej_arch = super::elf::validate_elf(&wrong_arch, user_window_size()).is_err();
     // And a W+X segment — the W^X refusal, which is the one validation failure with security weight.
     let mut wx = img.clone();
     wx[64 + 4..64 + 8].copy_from_slice(&7u32.to_le_bytes()); // PF_R|PF_W|PF_X
-    let rejects_wx = super::elf::validate_elf(&wx, user_window_size()).is_err();
+    let rej_wx = super::elf::validate_elf(&wx, user_window_size()).is_err();
     // And the WINX-8 defence-in-depth refusal, BOTH polarities (validate-only — the mapper never
     // sees these images, so the text/data vaddr overlap the stretch creates is immaterial).
     // BROKEN shape: the text p_memsz stretched so the RX span crosses into the FINAL window page —
@@ -18025,21 +18020,22 @@ fn winx3_launcher(_demo_cpu: usize) {
     let mut rx_cross = img.clone();
     let cross = (user_window_size() - 0x1000 + 1) as u64; // one byte INTO the final page
     rx_cross[64 + 40..64 + 48].copy_from_slice(&cross.to_le_bytes()); // text p_memsz
-    let rejects_rx_cross = super::elf::validate_elf(&rx_cross, user_window_size()).is_err();
+    let rej_rxcross = super::elf::validate_elf(&rx_cross, user_window_size()).is_err();
     // FIXED shape: the RX span ending exactly AT the final-page boundary owns no byte of the final
     // page and MUST load — the refusal is `end > boundary`, not `>=`. This is the boundary the
     // repaired VUG-X86.ELF layout sits under (its RX memsz 0x1fe5 ends well below it).
     let mut rx_edge = img.clone();
     let edge = (user_window_size() - 0x1000) as u64;
     rx_edge[64 + 40..64 + 48].copy_from_slice(&edge.to_le_bytes()); // text p_memsz
-    let loads_rx_edge = super::elf::validate_elf(&rx_edge, user_window_size()).is_ok();
+    let edge_loads = super::elf::validate_elf(&rx_edge, user_window_size()).is_ok();
 
     serial_println!(
         ":: WINX-3: ELF loader — a synthesized two-segment ELF64 ({} bytes) through spawn_user_image_bg, the same path `bg` takes ::",
         img.len()
     );
 
-    let presents_before = fb_present_count();
+    let session = crate::fs::pathauth::session_gen();
+    let p0 = fb_present_count();
     WIN_EVER.store(0, Ordering::Release);
     let (pid, slot, entry) = match spawn_user_image_bg(&img) {
         Ok(v) => v,
@@ -18063,14 +18059,14 @@ fn winx3_launcher(_demo_cpu: usize) {
     // SR10443: the program ends by itself, perhaps before this task runs again after the spawn: the window it made is read
     // from the call that made it, not only from the looks above.
     windowed |= WIN_EVER.load(Ordering::Acquire) >> (slot & 63) & 1 != 0;
-    let presents = fb_present_count() - presents_before;
+    let presents = fb_present_count() - p0;
     let status = match bg_poll(pid, true) {
         BgPoll::Exited(s) => s,
         _ => -1,
     };
     let gone = matches!(bg_poll(pid, false), BgPoll::Gone);
-    let tdeadline = crate::arch::ticks() + 2_000;
-    while winx_slot_has_window(slot) && crate::arch::ticks() < tdeadline {
+    let end = crate::arch::ticks() + 2_000;
+    while winx_slot_has_window(slot) && crate::arch::ticks() < end {
         crate::arch::sched::yield_now();
     }
     let cleared = !winx_slot_has_window(slot);
@@ -18081,24 +18077,28 @@ fn winx3_launcher(_demo_cpu: usize) {
     }
 
     let ok = plan_ok
-        && rejects_wrong_arch
-        && rejects_wx
-        && rejects_rx_cross
-        && loads_rx_edge
+        && rej_arch
+        && rej_wx
+        && rej_rxcross
+        && edge_loads
         && status == WINX_WITNESS_ALL as i32
         && windowed
         && presents >= 2
         && gone
         && cleared;
-    if ok {
+    if !ok && crate::fs::pathauth::session_gen() != session {
+        // A sign-in fixture's Log Out took the program's window: run it again.
+        DONE.store(false, Ordering::Relaxed);
+        winx3_launcher(_c)
+    } else if ok {
         serial_println!(
             ":: WINX-3: ELF loader — 2 PT_LOADs mapped W^X, entry {:#x}, ring-3 witness {:#x} through the ELF path, {} presents, wrong-arch + W+X + rx-crosses-final-window-page images refused (edge loads), reap clean -> PASS ::",
             entry, status, presents
         );
     } else {
         serial_println!(
-            ":: WINX-3: ELF loader FAIL — plan={} rej_arch={} rej_wx={} rej_rxcross={} edge_loads={} status={:#x} windowed={} presents={} gone={} cleared={} (want true/true/true/true/true/{:#x}/true/>=2/true/true) ::",
-            plan_ok, rejects_wrong_arch, rejects_wx, rejects_rx_cross, loads_rx_edge, status,
+            ":: WINX-3: ELF loader FAIL — plan={} rej_arch={} rej_wx={} rej_rxcross={} edge_loads={} status={:#x} windowed={} presents={} gone={} cleared={} (want {:#x}) ::",
+            plan_ok, rej_arch, rej_wx, rej_rxcross, edge_loads, status,
             windowed, presents, gone, cleared, WINX_WITNESS_ALL
         );
     }
@@ -19225,14 +19225,14 @@ fn dmg_refuse_witness(demo_cpu: usize) {
     let (occ_entry, _) = dmg_win_masks(usize::MAX); const DMG_ROWS_NEEDED: u32 = 4; let free_entry = DMG_MASK_ROWS as u32 - occ_entry.count_ones(); // DMGYIELD: the fixture's WHOLE claim on the table, read off its own steps — 1 row the owner takes, 2 the prober takes, 1 that must stay FREE as `id_free`. An EMPTY table was never the need; it was the sufficient condition that came free of charge while nothing else had launched, and since STARTHOLD every metal boot launches the desktop app first.
     if free_entry < DMG_ROWS_NEEDED {
         serial_println!(
-            ":: DMG-REFUSE: only {} of {} window rows are free at entry, fewer than the {} this fixture needs (occupied={:#04x}) — refusal witness NOT RUN ::",
+            ":: DMG-REFUSE: only {} of {} window rows are free at entry, {} needed (occupied={:#04x}) — refusal witness NOT RUN ::",
             free_entry, DMG_MASK_ROWS, DMG_ROWS_NEEDED, occ_entry
         );
         return;
     }
 
     serial_println!(
-        ":: DMG-REFUSE: SYS_WIN_PRESENT_ROWS(33) refusal arms — two ring-3 slots, {} probes across -EBADF/-EACCES/-EINVAL and their accepting twins, yielding to occupied={:#04x} ({} of {} rows free) ::",
+        ":: DMG-REFUSE: SYS_WIN_PRESENT_ROWS(33) refusal arms — {} probes across -EBADF/-EACCES/-EINVAL, yielding to occupied={:#04x} ({} of {} rows free) ::",
         DMG_PROBES, occ_entry, free_entry, DMG_MASK_ROWS
     );
 
@@ -19254,7 +19254,7 @@ fn dmg_refuse_witness(demo_cpu: usize) {
     let (occ_a, own_a) = dmg_win_masks(owner.slot);
     if own_a.count_ones() != 1 {
         serial_println!(
-            ":: DMG-REFUSE: the owner half never created exactly one window within 5000ms (occupied={:#04x} owned={:#04x}) — refusal witness NOT RUN ::",
+            ":: DMG-REFUSE: the owner half opened no window in 5000ms (occupied={:#04x} owned={:#04x}) — refusal witness NOT RUN ::",
             occ_a, own_a
         );
         dmg_release_go(owner.slot);
@@ -19263,9 +19263,9 @@ fn dmg_refuse_witness(demo_cpu: usize) {
     let id_a = own_a.trailing_zeros() as u64;
     // The HIGHEST free row. `sys_win_create` scans lowest-first, so this row cannot be allocated to the
     // prober's two windows while lower rows remain free — it is free at plant time and provably stays so.
-    let Some(id_free) = (0..win_rows().min(DMG_MASK_ROWS)).rev().find(|&i| occ_a & (1 << i) == 0).map(|i| i as u64).filter(|_| DMG_MASK_ROWS as u32 - occ_a.count_ones() >= 3) else { // DMGYIELD: and the lowest-first argument needs THREE free rows here, not one — the prober's two plus this one strictly above them. Re-derived on `occ_a` rather than inherited from the entry count, because a co-tenant may have created a window while the owner was coming up.
+    let Some(id_free) = (0..DMG_MASK_ROWS).rev().find(|&i| occ_a & (1 << i) == 0).map(|i| i as u64).filter(|_| DMG_MASK_ROWS as u32 - occ_a.count_ones() >= 3) else { // DMGYIELD: and the lowest-first argument needs THREE free rows here, not one — the prober's two plus this one strictly above them. Re-derived on `occ_a` rather than inherited from the entry count, because a co-tenant may have created a window while the owner was coming up.
         serial_println!(
-            ":: DMG-REFUSE: fewer than 3 free window rows once the owner has its own — the prober's two plus a free row to probe -EBADF with do not fit (occupied={:#04x}) — refusal witness NOT RUN ::",
+            ":: DMG-REFUSE: fewer than 3 free window rows left (occupied={:#04x}) — refusal witness NOT RUN ::",
             occ_a
         );
         dmg_release_go(owner.slot);
@@ -21511,7 +21511,9 @@ fn zeolite_launcher(demo_cpu: usize) {
     );
     crate::arch::sched::spawn_user_in_space("zeolite-resolver", fix.entry, fix.sp, fixture_cpu("zeolite-resolver", demo_cpu), fix.cr3); // STOR1MV (SR10247): placed from one pool snapshot apart from the launcher (was demo_cpu, captured before a pump re-home; after it c2 is the SERVICE core). ⚠ SAME-LINE fold.
 
-    let vdeadline = crate::arch::ticks() + 40_000;
+    // The program's end is waited for: with nobody asking it on :53 it serves its whole window, 30 waits of the socket's own
+    // budget, which on a busy machine is over 40 s.
+    let vdeadline = crate::arch::ticks() + 120000;
     while ZEOLITE_DONE.load(Ordering::Acquire) < 1 && crate::arch::ticks() < vdeadline {
         crate::arch::sched::yield_now();
     }
@@ -29619,7 +29621,7 @@ fn lfnmv_launcher() {
     if DONE.swap(true, Ordering::Relaxed) {
         return;
     }
-    let _k = crate::fs::pathauth::FixtureMark::typed(); // r44: nobody is signed in at the ladder
+    let _k = crate::fs::pathauth::FixtureMark::leg(true); // the ladder is a fixture's body, whoever a sign-in fixture has at the glass
     crate::shell::lfnmv_witness("x86_64", LFNMV_SYSRC.load(Ordering::Acquire), ENOENT);
 }
 
@@ -33039,7 +33041,7 @@ fn win_create2(w: u64, h: u64, flags: u64, layer: Option<(u64, i32, i32)>) -> i6
                     Some((band, x, y)) => crate::video::wm::layers::create((slot as u64) + 1, run, rslot, band, x, y),
                     _ => surface::create((slot as u64) + 1, run, &title, flags & una_abi::WIN_F_RESIZABLE != 0),
                 };
-                t[id] = WinEntry { owner: slot, rslot: rslot as u8, pages: 0, w: w32 as u16, h: h32 as u16, wm_id, kind: WIN_KIND_FRAMES, run, pend: 0 };
+                t[id] = WinEntry { owner: slot, rslot: rslot as u8, w: w32 as u16, h: h32 as u16, wm_id, wgen: crate::video::wm::winid_gen(wm_id), kind: WIN_KIND_FRAMES, run, ..WinEntry::FREE };
                 (Ok(id), wm_id, rslot)
             }
         }
@@ -33202,7 +33204,7 @@ fn sys_win_close(win: u64) -> i64 {
         pace_reset(id);
         e
     };
-    wc_shim::destroy(e.wm_id);
+    wc_shim::destroy(&e);
     if e.kind == WIN_KIND_FRAMES {
         surface::free_run(e.run);
         surface::free_run(e.pend);
@@ -33357,15 +33359,19 @@ pub fn bigwin_selftest() {
     let (sw, sh) = (ew * 15 / 16, eh * 7 / 8); // BIG's second window, which the kernel asks to grow to the edge
     let mut titled = false; // BIG's second window reads `<name> - big.txt`, asked while it is up
     let mut edge = "fail(unseen)"; // the largest CREATE2 window's box against the work area, read while it is up
+    let mut edge_ms = 0; // from the program's start to that reading
     let (mut bits, mut reuse, mut sizes, mut swaps, mut stuck_kb) = (0u64, "0", [(0u32, 0u32); 3], 0, 0);
-    for round in 0..2 {
+    for _ in 0..2 {
         surface::test_record(true);
         let swaps0 = surface::SWAPS.load(Ordering::Acquire);
         let mut asked = false;
+        let (t0, mut read) = (crate::arch::ms(), false);
         let (end, slot) = bigwin_run(&bytes, &["big", "win"], 60_000, |owner| {
             if !asked {
-                if let Some(id) = surface::test_shown(owner, ew, eh) {
+                if !read && let Some(id) = surface::test_shown(owner, ew, eh) {
                     edge = if surface::test_inside(id) { "ok" } else { "fail" };
+                    (read, edge_ms) = (true, crate::arch::ms().saturating_sub(t0));
+                    surface::test_seen(id, owner);
                 }
                 asked = surface::test_shown(owner, sw, sh).is_some_and(|id| {
                     titled |= crate::video::wm::caption_reads(id, b"big.txt");
@@ -33389,7 +33395,8 @@ pub fn bigwin_selftest() {
         sizes = [(e.w, e.h), (g.w, g.h), (b.w, b.h)];
         let ours = runs.iter().filter(|r| r.before >= a.freed && r.before < b.before).count() as u64;
         reuse = if a.freed > b.before { "0" } else if b.before - a.freed != ours { "raced" } else if a.pa == b.pa { "1" } else { "0" };
-        if reuse != "raced" || round == 1 {
+        // An equal count says no net change, not that nobody took and gave a run in between: one more round is asked.
+        if reuse == "1" {
             break;
         }
     }
@@ -33410,8 +33417,8 @@ pub fn bigwin_selftest() {
     let ok = |b: bool| if b { "ok" } else { "fail" };
     let pass = bits == 0xFFF && titled && reuse == "1" && swaps >= 1 && pacer >= 1 && refuse && guard && leaked == 0 && [kzero, quiet, inflight, edge].iter().all(|v| *v == "ok");
     serial_println!(
-        ":: BIGWIN: wc=1 grant={}x{} grow={}x{} back={}x{} bits={:#x} title={} kzero={} reuse={} retired_at_present={} pacer={} refuse={} guard={} quiet={} inflight={} edge={} leaked_kb={} -> {} ::",
-        sizes[0].0, sizes[0].1, sizes[1].0, sizes[1].1, sizes[2].0, sizes[2].1, bits, ok(titled), kzero, reuse, swaps, pacer, ok(refuse), ok(guard), quiet, inflight, edge, leaked >> 10, if pass { "PASS" } else { "FAIL" }
+        ":: BIGWIN: wc=1 grant={}x{} grow={}x{} back={}x{} bits={:#x} title={} kzero={} reuse={} retired_at_present={} pacer={} refuse={} guard={} quiet={} inflight={} edge={} edge_ms={} leaked_kb={} -> {} ::",
+        sizes[0].0, sizes[0].1, sizes[1].0, sizes[1].1, sizes[2].0, sizes[2].1, bits, ok(titled), kzero, reuse, swaps, pacer, ok(refuse), ok(guard), quiet, inflight, edge, edge_ms, leaked >> 10, if pass { "PASS" } else { "FAIL" }
     );
 }
 

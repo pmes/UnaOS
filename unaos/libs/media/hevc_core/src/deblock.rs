@@ -196,8 +196,13 @@ fn chroma_tc(f: &EdgeFacts, offset: i32, bd: u32, chroma_array_type: u32) -> i32
     TC_TABLE[(qpc + 2 * (BS_INTRA - 1) + (f.tc_offset_div2 << 1)).clamp(0, 53) as usize] as i32 * (1 << (bd - 8))
 }
 
+/// [`deblock_within`] for a caller with one picture in hand, whose work is that picture's size; the decoder asks its meter.
+pub fn deblock_picture(pic: &mut Picture, geo: &Geometry, sps: &Sps, pps: &Pps) {
+    let _ = deblock_within(&limits::one_picture(), pic, geo, sps, pps); // that meter refuses nothing
+}
+
 /// 8.7.2 over the whole picture.
-pub fn deblock_picture(m: &Meter, pic: &mut Picture, geo: &Geometry, sps: &Sps, pps: &Pps) -> Result<()> {
+pub(crate) fn deblock_within(m: &Meter, pic: &mut Picture, geo: &Geometry, sps: &Sps, pps: &Pps) -> Result<()> {
     let pcm_lf_off = sps.pcm.is_some_and(|p| p.loop_filter_disabled);
     let (w, h) = (pic.width, pic.height);
     let (bdy, bdc) = (sps.bit_depth_luma, sps.bit_depth_chroma);

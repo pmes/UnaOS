@@ -643,3 +643,12 @@ Who has the name index (by reading, stage tip 09d974936):
   the installed disk: the volume is copied sector by sector (install/unafsmirror.rs clone_span), then grown; the grow changes the block map and block 0, not the catalog. No boot looked at for it.
   Every later sign-in of the same start builds it again without the cure: r44 native-2 and native-4, 4,905 to 4,915 names in 46 to 51 s each time. Unlocking the screen does not (Job::Unlock only
   asks the password), and a new start asks again.
+
+== Merges of 2026-12-31: exec-linuxmem 2b549b9dc (no conflict), then exec-join-stage 01894d84a (12 files in conflict)
+  Corrected: "Every later sign-in ... r44 native-2 and native-4" above is the stage BEFORE its own cure of the name index (e76078424); native-5 and native-6, after it, build nothing.
+  Host suite linuxmem-host after the first merge: 147 passed, 6 failed (a03 a04 a05 a07 a11 b04, the known six).
+  fs/unafs.rs, the one merge by hand: my "a reader that lost the race for the commit ticket waits again under one bound and is not counted" (SR10885) and the stage's "wait for the mount before the mask, one bound
+    for the drawing task" (SR10860) both stand: TicketWait::wait asks the drawing task's bound too; Attempt has Taken (mine) and Held (the stage's), neither counts as a try.
+  keys.rs, linuxabi/mod.rs, main.rs (key route), activity.rs: this branch's (the stage has the older keys). linuxabi/linuxmem.rs: the program's own slot, usermem::last_begun() is gone on the stage.
+  Dropped: nothing of behaviour. LEDGER SR10840, SR10866: the stage's newer rows. The wall's registry is joined and not counted again. This merge brings exec-storage dd5ff79b2 in, which was to wait before.
+  Type check x86_64 rc=0; not booted.

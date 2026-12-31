@@ -15,8 +15,11 @@
 
 use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
-/// Inodes one service pass indexes (one commit).
-const CHUNK: usize = 512;
+/// Inodes the next step indexes (one commit). The volume's lock is held with interrupts masked for the length of a step,
+/// so a step is sized by what the last one took: about 30 ms, whatever the disk.
+static CHUNK: AtomicU32 = AtomicU32::new(8);
+/// A step runs on a worker.
+static BUSY: AtomicBool = AtomicBool::new(false);
 
 static OWED: AtomicBool = AtomicBool::new(false);
 static STARTED: AtomicBool = AtomicBool::new(false);
@@ -41,25 +44,42 @@ pub fn post_login() {
 }
 
 /// The login task's pass — chained from the desktop's service tick (`settings::service`). Idle: one load.
-/// One chunk per pass; the volume's own creates/renames keep their facts meanwhile (the build is idempotent).
+/// The steps run on a worker core, never on the one that draws; the volume's own creates/renames keep their facts
+/// meanwhile (the build is idempotent).
 pub fn service() {
-    if !OWED.load(Ordering::Acquire) {
+    if !OWED.load(Ordering::Acquire) || BUSY.swap(true, Ordering::AcqRel) {
         return;
     }
+    #[cfg(feature = "login")]
+    if crate::fs::heldhome::post(alloc::boxed::Box::new(|| {
+        while step() {
+            crate::arch::sched::yield_now();
+        }
+        BUSY.store(false, Ordering::Release);
+    })).is_ok() {
+        return;
+    }
+    step(); // no worker core, or its last job is not taken yet
+    BUSY.store(false, Ordering::Release);
+}
+
+/// Did it index some, and is there more?
+fn step() -> bool {
     match native_root() {
         Some(true) => {}
         Some(false) => {
             OWED.store(false, Ordering::Release);
-            return;
+            return false;
         }
-        None => return, // ask again next pass
+        None => return false, // ask again next pass
     }
     if !STARTED.swap(true, Ordering::AcqRel) {
         match crate::fs::unafs::with_unafs_read(|fs| fs.name_index_ready()) {
             Ok(Ok(true)) => {
                 serial_println!("[unafs] name-index ready (marked)");
+                STARTED.store(false, Ordering::Release); // the next login asks again: it would index the whole volume anew
                 OWED.store(false, Ordering::Release);
-                return;
+                return false;
             }
             Ok(Ok(false)) => {
                 T0.store(crate::arch::ms(), Ordering::Release);
@@ -69,25 +89,32 @@ pub fn service() {
             }
             Ok(Err(e)) => {
                 serial_println!("[unafs] name-index check FAILED err={:?}", e);
+                STARTED.store(false, Ordering::Release);
                 OWED.store(false, Ordering::Release);
-                return;
+                return false;
             }
             Err(_) => {
                 STARTED.store(false, Ordering::Release); // busy or unmounted: ask again next pass
-                return;
+                return false;
             }
         }
     }
     let from = NEXT.load(Ordering::Acquire);
-    match crate::fs::unafs::with_unafs(|fs| fs.name_index_build_step(from, CHUNK).and_then(|r| if r.2 { fs.name_index_mark().map(|_| r) } else { Ok(r) })) {
+    let chunk = CHUNK.load(Ordering::Relaxed);
+    let t0 = crate::arch::ms();
+    match crate::fs::unafs::with_unafs(|fs| fs.name_index_build_step(from, chunk as usize).and_then(|r| if r.2 { fs.name_index_mark().map(|_| r) } else { Ok(r) })) {
         Ok(Ok((next, names, done))) => {
             NEXT.store(next, Ordering::Release);
+            let ms = crate::arch::ms().saturating_sub(t0);
+            CHUNK.store(if ms > 40 { (chunk / 2).max(1) } else if ms < 20 { (chunk * 2).min(512) } else { chunk }, Ordering::Relaxed);
             let total = NAMES.fetch_add(names as u64, Ordering::AcqRel) + names as u64;
             let chunks = CHUNKS.fetch_add(1, Ordering::AcqRel) + 1;
             if done {
                 serial_println!("[unafs] name-index built names={} ms={} chunks={}", total, crate::arch::ms().saturating_sub(T0.load(Ordering::Acquire)), chunks);
+                STARTED.store(false, Ordering::Release);
                 OWED.store(false, Ordering::Release);
             }
+            return !done;
         }
         Ok(Err(e)) => {
             serial_println!("[unafs] name-index build FAILED at={} err={:?}", from, e);
@@ -95,6 +122,7 @@ pub fn service() {
         }
         Err(_) => {} // busy: the next pass retries this chunk
     }
+    false
 }
 
 /// `tests nameindex` registration, once (rides `filetype::ensure_tests`).

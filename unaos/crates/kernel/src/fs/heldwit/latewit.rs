@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 The Architect & Una
 //
-//! CHARTER: App - Elessar
+//! CHARTER: Kernel — fs-core
 //!
 //! r44 (LEDGER SR10711). The legs a test image drives over the login screen. Compiled into test images only.
 //!
@@ -26,7 +26,13 @@ use core::sync::atomic::{AtomicBool, Ordering};
 /// The lane's own account.
 const ME: (&[u8], &[u8]) = (b"una", b"correct-horse");
 /// The fixtures that need a person signed in and the desktop built.
-const SEATED: [&str; 6] = ["settings", "settingsmap", "prefs", "dockpins", "memline", "power"];
+const SEATED: [&str; 17] = [
+    "settings", "settingsmap", "prefs", "dockpins", "memline", "power", "uninstall", "appmenu", "firstuser", "loginwindow", "updateui",
+    // a sign-in reads the person's settings, and the look with them, so these two take their turn as well
+    "softy", "softydots",
+    // these ask for an administrator's authority over the startup partition
+    "abimage", "rootdisk", "bootfat", "bootfatseam",
+];
 
 /// Register the legs once (`tests heldhome`'s registration calls it).
 pub fn ensure() {

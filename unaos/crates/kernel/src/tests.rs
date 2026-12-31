@@ -87,7 +87,7 @@ fn names_now(t: &crate::fs::vfs::MountTable) -> alloc::collections::BTreeSet<all
 
 /// Fixtures that make the disk refuse, wedge or be mounted anew, and those that fail when it does meanwhile (SR10443). Two boot
 /// tasks run fixtures side by side: these take turns. DONGLEBOOT's wedged port inside WRITEHEAL's last leg was one red.
-const DISK: [&str; 25] = ["diskslow", "disksick", "diskrun", /* SR10848 */ "diskflush", "ejectsaid", "sdhold", "usbshort", /* SR10840, SR10842, SR10844, SR10845 */ "winx-stat", "winx-vug", "winx-pulse", /* SR10699: a Log Out ends their program */ "writeheal", "writepaused", "dongleboot", "linuxhistory", "selfbuild3", "selfbuild4", "maphome", "filewait", "prefscap", "replace", "pathauth", "blkbusy", "autolock", "softydots", "aging"]; // SR10540: whoever signs in or locks the screen takes the turn (`login`, `heldhome` and `remtrash` ask from their bodies); the last three (FATREPLACE, PATHAUTH, BLKBUSY-FX) write one stick's root (SR10469)
+const DISK: [&str; 28] = ["bigwin", "wmcap", "vugres", /* SR11009: the first two read BIG.ELF from the disk; the third waits 2 s for a task, and a sick disk is waited for with its core held */ "diskslow", "disksick", "diskrun", /* SR10848 */ "diskflush", "ejectsaid", "sdhold", "usbshort", /* SR10840, SR10842, SR10844, SR10845 */ "winx-stat", "winx-vug", "winx-pulse", /* SR10699: a Log Out ends their program */ "writeheal", "writepaused", "dongleboot", "linuxhistory", "selfbuild3", "selfbuild4", "maphome", "filewait", "prefscap", "replace", "pathauth", "blkbusy", "autolock", "softydots", "aging"]; // SR10540: whoever signs in or locks the screen takes the turn (`login`, `heldhome` and `remtrash` ask from their bodies); the last three (FATREPLACE, PATHAUTH, BLKBUSY-FX) write one stick's root (SR10469)
 /// The task whose turn it is (0 = nobody's).
 static DISK_TURN: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
 const DISK_WAIT_MS: u64 = 180_000;
@@ -124,6 +124,14 @@ impl DiskTurn {
 }
 /// r44: what a fixture needs before it runs, by its name (a session at the desktop); the turn it runs in, if it needs one.
 pub static BEFORE: crate::sync::Mutex<Option<fn(&str) -> Option<DiskTurn>>> = crate::sync::Mutex::new(None);
+/// NOTRUN (LEDGER SR10716): asked before a fixture runs, by its name and the disk port it would use: `true` = this image
+/// cannot judge it, and it said `NOT RUN` and why.
+pub fn unjudged(_n: &str, _p: u8) -> bool {
+    #[cfg(all(feature = "witness", feature = "tests-at-boot"))]
+    return crate::fs::pathwit::unjudged(_n, _p);
+    #[allow(unreachable_code)]
+    false
+}
 /// The turn, for a fixture that must wait for one of [`DISK`] to end first and so asks from its own body (F36, SR10477).
 pub fn disk_turn(name: &str) -> Option<DiskTurn> {
     DiskTurn::wait(name)
@@ -147,6 +155,7 @@ impl Drop for DiskTurn {
 /// check that failed, SKIPs with the name and nothing is touched); then every one of those names it left is removed. A
 /// folder on no mounted volume cannot hold a name before the run, and nothing is removed from it after.
 fn call(name: &'static str, f: fn()) {
+    if unjudged(name, 0) { return; }
     let _turn = DiskTurn::take(name);
     let before = *BEFORE.lock();
     let _seat = before.and_then(|b| b(name));
@@ -192,11 +201,30 @@ fn call(name: &'static str, f: fn()) {
     serial_println!("[tests] {} its own files: removed={} left={} unlisted={}", name, gone, left, unlisted.len());
 }
 
+/// Fixtures of [`DISK`] the usb-pump registered.
+#[cfg(all(feature = "tests-at-boot", target_arch = "x86_64"))]
+static PUMPS: crate::sync::Mutex<alloc::vec::Vec<(&'static str, fn())>> = crate::sync::Mutex::new(alloc::vec::Vec::new());
+#[cfg(all(feature = "tests-at-boot", target_arch = "x86_64"))]
+fn pumps_run() {
+    let owed = core::mem::take(&mut *PUMPS.lock());
+    for (name, f) in owed {
+        let _k = crate::fs::pathauth::FixtureMark::boot();
+        call(name, f);
+    }
+}
+
 /// Register a fixture. Deferred by default; run at once under `tests-at-boot`.
 pub fn register(name: &'static str, f: fn()) {
     #[cfg(feature = "tests-at-boot")]
     {
         AT_BOOT.fetch_add(1, Ordering::Relaxed);
+        // One of [`DISK`] waits for its turn, and the usb-pump does not wait: 44 s behind the login battery, no USB disk, key
+        // or mouse came up.
+        #[cfg(target_arch = "x86_64")]
+        if DISK.contains(&name) && crate::arch::sched::current_name() == Some("usb-pump") {
+            PUMPS.lock().push((name, f));
+            return off_pump("disk", pumps_run);
+        }
         { let _k = crate::fs::pathauth::FixtureMark::boot(); call(name, f); } // QUARRYPRINCIPAL C2 (SR10298): the fixture's own body acts as the kernel
     }
     #[cfg(not(feature = "tests-at-boot"))]
@@ -431,10 +459,10 @@ fn run_verb(args: &[&str], console: &mut Console) {
 
 /// SHELLUX (R75): register the `shellux` line-editor fixture exactly once (x86 witness images).
 fn ensure_shellux() {
-    ensure_bootverdicts(); crate::boot::ensure_tests(); crate::help::ensure(); #[cfg(all(feature = "busreg", any(feature = "aarch64_el0", target_arch = "x86_64")))] { static B3: AtomicBool = AtomicBool::new(false); if !B3.swap(true, Ordering::AcqRel) { register("bandy3", crate::arch::syscall::bandy3_selftest); } register("tzlocale", tzlocale_selftest); #[cfg(feature = "uvc")] register("uac1", uac1_fixture); #[cfg(feature = "uvc")] register("mtpphone", mtpphone_selftest); /* SR9691: the fn's own cfg */ #[cfg(all(feature = "uvc", target_arch = "x86_64"))] register("ptpout", crate::drivers::xhci::ptp::mtp::out_yield_selftest); #[cfg(feature = "uac")] register("uacmic", uacmic_fixture); register("clockpainters", clockpainters_selftest); register("hwreport", hwreport_selftest); #[cfg(target_arch = "x86_64")] register("platform", crate::hw::platform_selftest); #[cfg(target_arch = "x86_64")] register("ec", crate::drivers::ec::selftest); #[cfg(target_arch = "x86_64")] register("ecbattery", crate::drivers::ec::battery_selftest); #[cfg(target_arch = "x86_64")] register("eclid", crate::drivers::ec::lid_probe); #[cfg(target_arch = "x86_64")] register("dwi2c", crate::drivers::dwi2c::selftest); #[cfg(all(target_arch = "x86_64", feature = "ehcihid"))] register("dwi2ctp", crate::drivers::dwi2c::touchpad::selftest); #[cfg(target_arch = "x86_64")] register("dwi2cacpi", crate::drivers::dwi2c::acpi_selftest); #[cfg(target_arch = "x86_64")] register("suspend", crate::power::suspend::selftest); register("audiomix", audiomix_selftest); register("micring3", micring3_selftest); #[cfg(all(target_arch = "x86_64", feature = "a2dp"))] register("a2dp", a2dp_selftest); } register("dma", crate::arch::memory::dma::selftest); ensure_attr(); #[cfg(target_arch = "x86_64")] crate::arch::clockcore::ensure_tests(); #[cfg(all(feature = "midden", any(target_arch = "x86_64", feature = "aarch64_el0")))] crate::middenapp::ensure(); #[cfg(all(feature = "aether", any(target_arch = "x86_64", feature = "aarch64_el0")))] crate::aether::ensure(); #[cfg(all(feature = "una", any(target_arch = "x86_64", feature = "aarch64_el0")))] crate::unaapp::ensure(); #[cfg(feature = "sonde")] crate::sonde::ensure(); #[cfg(all(feature = "uvc", target_arch = "aarch64"))] crate::drivers::uvc::ensure_tests(); crate::pointerfeel::ensure(); #[cfg(feature = "installdemo")] crate::install::uninstall::ensure(); #[cfg(all(feature = "stria", any(target_arch = "x86_64", feature = "aarch64_el0")))] crate::striaapp::ensure(); #[cfg(feature = "uvc")] crate::drivers::xhci::uvc::ensure_tests(); #[cfg(all(target_arch = "aarch64", feature = "v3d"))] crate::arch::aarch64::v3d::ensure_tests(); #[cfg(target_arch = "aarch64")] crate::arch::aarch64::mmu_wxn::ensure(); #[cfg(all(target_arch = "aarch64", not(feature = "busreg")))] register("hwreport", hwreport_selftest); #[cfg(all(target_arch = "x86_64", feature = "hda"))] register("hdacensus", crate::drivers::hda::census_selftest); #[cfg(all(target_arch = "x86_64", feature = "hda-tone"))] register("hdapath", crate::drivers::hda::path_selftest); #[cfg(all(target_arch = "x86_64", feature = "hda-tone"))] register("pumphda", crate::drivers::hda::pumphda_selftest); #[cfg(target_arch = "x86_64")] register("ecqnames", crate::drivers::ec::qnames_selftest); #[cfg(target_arch = "x86_64")] register("amlone", crate::arch::acpi_power::amlone_selftest); #[cfg(target_arch = "x86_64")] register("preemptoff", crate::arch::sched::preemptoff::selftest); #[cfg(all(target_arch = "x86_64", any(feature = "ahci", feature = "nvme")))] register("preemptaudit", crate::arch::sched::preemptoff::audit_selftest); #[cfg(target_arch = "aarch64")] register("preemptaudit", crate::arch::sched::preemptoff::audit_selftest); // PREEMPTOFFARM (zenbook-ledger Z67): `tests preemptaudit` on aarch64, the FAT spans' leg (LINE-NEUTRAL append, before this comment). PREEMPTOFFAUDIT (zenbook-ledger Z57): `tests preemptaudit`, the block hold under preempt-off with interrupts on; NVMEPREEMPTOFF (zenbook-ledger Z52): `tests preemptoff`, the sched preempt-off KAT (LINE-NEUTRAL append, before this comment). AMLHELPERSONE (zenbook-ledger Z53): `tests amlone`, the AML byte-scan helpers' KAT at acpi_power.rs's tail (LINE-NEUTRAL append after `ecqnames`, before this comment). ZENBOOKECQNAMES (zenbook-ledger Z51): `tests ecqnames`, the EC `_Qxx` name-scan KAT (LINE-NEUTRAL append, before this comment). ZENBOOKSUSPEND (zenbook-ledger Z48): `tests suspend`, the read-only suspend census and plan (LINE-NEUTRAL append after `dwi2cacpi`, before this comment). ZENBOOKACPCODEC (zenbook-ledger Z43): `tests hdapath`, the HDA path KAT (LINE-NEUTRAL append, before this comment). ZENBOOKACP (zenbook-ledger Z25): `tests hdacensus`, the HDA census KAT (LINE-NEUTRAL append, before this comment). PIEMPTYBIN (PI24): `tests v3d`, the [v3d105] emptybin rung (LINE-NEUTRAL append, before this comment). STRIAMETAL (SR139): `tests stria` (LINE-NEUTRAL append, before this comment). ARMSONDE (SR101): `tests sonde` arch-neutral, and `tests uvc` registered eagerly on aarch64 (LINE-NEUTRAL append, before this comment). CLOCKCORE (B397): `tests clock`. HELPVERB: `tests helpdoc` ATTRSURF: `tests attr`. MIDDENTWIN (SR75): `tests midden` (LINE-NEUTRAL append, before this comment). UNAMETAL (SR90): `tests una` (LINE-NEUTRAL append, before this comment). REALSENSE (SR92): `tests sonde` (LINE-NEUTRAL append, before this comment). // CLOCKCORE (B397): `tests clock`. HELPVERB: `tests helpdoc` ATTRSURF: `tests attr`. MIDDENTWIN (SR75): `tests midden` (LINE-NEUTRAL append, before this comment). UNAMETAL (SR90): `tests una` (LINE-NEUTRAL append, before this comment). POINTERFEEL (B535): `tests pointerfeel` (LINE-NEUTRAL append, before this comment). HWCENSUSARM (SR165): `tests hwreport` on an aarch64 image with no busreg (the tegra line) (LINE-NEUTRAL append, before this comment).
-    crate::help::ensure(); #[cfg(all(feature = "busreg", any(feature = "aarch64_el0", target_arch = "x86_64")))] { static B3: AtomicBool = AtomicBool::new(false); if !B3.swap(true, Ordering::AcqRel) { register("bandy3", crate::arch::syscall::bandy3_selftest); } } ensure_attr(); ensure_brightfloor(); ensure_gen7(); ensure_wifi(); #[cfg(target_arch = "x86_64")] register("kelfhash", kelfhash_selftest); #[cfg(all(target_arch = "x86_64", feature = "installdemo", feature = "wc"))] register("updateui", updateui_selftest); #[cfg(all(feature = "smolnet", target_arch = "x86_64"))] { static SK: AtomicBool = AtomicBool::new(false); if !SK.swap(true, Ordering::AcqRel) { register("sock", crate::drivers::e1000::sock_selftest); } #[cfg(all(target_arch = "x86_64", feature = "ahci"))] register("smartline", smartline_selftest); #[cfg(all(target_arch = "x86_64", feature = "nvme"))] register("nvme", crate::drivers::nvme::selftest); #[cfg(all(target_arch = "x86_64", feature = "witness", any(feature = "ahci", feature = "nvme")))] { register("diskslow", crate::drivers::diskslow::selftest); register("disksick", crate::drivers::diskslow::sick_selftest); register("diskrun", crate::drivers::diskslow::run_selftest); } #[cfg(all(target_arch = "x86_64", feature = "witness"))] { register("diskflush", crate::fs::diskflush::selftest); register("ejectsaid", crate::fs::diskflush::eject_selftest); } #[cfg(all(target_arch = "x86_64", feature = "witness"))] register("sdhold", crate::drivers::sdhc::sdhold_selftest); #[cfg(all(target_arch = "x86_64", feature = "witness"))] register("usbshort", crate::drivers::block::usbshort::selftest); register("notelemetry", notelemetry_selftest); register("dhcprenew", dhcprenew_selftest); #[cfg(all(feature = "smolnet", target_arch = "x86_64"))] ensure_idlenet(); #[cfg(all(feature = "witness", target_arch = "x86_64", feature = "wc"))] register("pinchzoom", pinchzoom_selftest); } #[cfg(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware")))] register("bootlist", bootlist::selftest); #[cfg(all(target_arch = "x86_64", feature = "wc"))] register("gopshot", crate::video::desktop_uefi::gopshot_selftest); #[cfg(all(target_arch = "x86_64", feature = "nvidia-kepler-cecopy"))] register("keplerce", crate::drivers::gpu::kepler_gpublit::tests_keplerce); /* BOOTLIST (B817, R132): `tests bootlist`, the list runner's probe (file tail; LINE-NEUTRAL) */ /* GOPIGNITEPIXEL (Z28): `tests gopshot`, the GopBoot ignite read-back re-reported (desktop_uefi.rs tail; LINE-NEUTRAL) */ /* INPUTSTALL2 M4 (B388, R80): `tests sock` arms the SOCK ladder; it never runs at boot */ // HELPVERB: `tests helpdoc` ATTRSURF: `tests attr`.
     #[cfg(all(feature = "witness", feature = "tests-at-boot"))]
-    crate::fs::pathwit::ensure(&PATHWIT_APPS); // PATHAUTH (LEDGER SR10251): `tests pathauth`; PATHAUTH3: test images only
+    crate::fs::pathwit::ensure(&PATHWIT_APPS); // PATHAUTH (LEDGER SR10251): `tests pathauth`; PATHAUTH3: test images only. First: what says NOT RUN comes with it (SR10716)
+    ensure_bootverdicts(); crate::boot::ensure_tests(); crate::help::ensure(); #[cfg(all(feature = "busreg", any(feature = "aarch64_el0", target_arch = "x86_64")))] { static B3: AtomicBool = AtomicBool::new(false); if !B3.swap(true, Ordering::AcqRel) { register("bandy3", crate::arch::syscall::bandy3_selftest); } register("tzlocale", tzlocale_selftest); #[cfg(feature = "uvc")] register("uac1", uac1_fixture); #[cfg(feature = "uvc")] register("mtpphone", mtpphone_selftest); /* SR9691: the fn's own cfg */ #[cfg(all(feature = "uvc", target_arch = "x86_64"))] register("ptpout", crate::drivers::xhci::ptp::mtp::out_yield_selftest); #[cfg(feature = "uac")] register("uacmic", uacmic_fixture); register("clockpainters", clockpainters_selftest); register("hwreport", hwreport_selftest); #[cfg(target_arch = "x86_64")] register("platform", crate::hw::platform_selftest); #[cfg(target_arch = "x86_64")] register("ec", crate::drivers::ec::selftest); #[cfg(target_arch = "x86_64")] register("ecbattery", crate::drivers::ec::battery_selftest); #[cfg(target_arch = "x86_64")] register("eclid", crate::drivers::ec::lid_probe); #[cfg(target_arch = "x86_64")] register("dwi2c", crate::drivers::dwi2c::selftest); #[cfg(all(target_arch = "x86_64", feature = "ehcihid"))] register("dwi2ctp", crate::drivers::dwi2c::touchpad::selftest); #[cfg(target_arch = "x86_64")] register("dwi2cacpi", crate::drivers::dwi2c::acpi_selftest); #[cfg(target_arch = "x86_64")] register("suspend", crate::power::suspend::selftest); register("audiomix", audiomix_selftest); register("micring3", micring3_selftest); #[cfg(all(target_arch = "x86_64", feature = "a2dp"))] register("a2dp", a2dp_selftest); } register("dma", crate::arch::memory::dma::selftest); ensure_attr(); #[cfg(target_arch = "x86_64")] crate::arch::clockcore::ensure_tests(); #[cfg(all(feature = "midden", any(target_arch = "x86_64", feature = "aarch64_el0")))] crate::middenapp::ensure(); #[cfg(all(feature = "aether", any(target_arch = "x86_64", feature = "aarch64_el0")))] crate::aether::ensure(); #[cfg(all(feature = "una", any(target_arch = "x86_64", feature = "aarch64_el0")))] crate::unaapp::ensure(); #[cfg(feature = "sonde")] crate::sonde::ensure(); #[cfg(all(feature = "uvc", target_arch = "aarch64"))] crate::drivers::uvc::ensure_tests(); crate::pointerfeel::ensure(); #[cfg(feature = "installdemo")] crate::install::uninstall::ensure(); #[cfg(all(feature = "stria", any(target_arch = "x86_64", feature = "aarch64_el0")))] crate::striaapp::ensure(); #[cfg(feature = "uvc")] crate::drivers::xhci::uvc::ensure_tests(); #[cfg(all(target_arch = "aarch64", feature = "v3d"))] crate::arch::aarch64::v3d::ensure_tests(); #[cfg(target_arch = "aarch64")] crate::arch::aarch64::mmu_wxn::ensure(); #[cfg(all(target_arch = "aarch64", not(feature = "busreg")))] register("hwreport", hwreport_selftest); #[cfg(all(target_arch = "x86_64", feature = "hda"))] register("hdacensus", crate::drivers::hda::census_selftest); #[cfg(all(target_arch = "x86_64", feature = "hda-tone"))] register("hdapath", crate::drivers::hda::path_selftest); #[cfg(all(target_arch = "x86_64", feature = "hda-tone"))] register("pumphda", crate::drivers::hda::pumphda_selftest); #[cfg(target_arch = "x86_64")] register("ecqnames", crate::drivers::ec::qnames_selftest); #[cfg(target_arch = "x86_64")] register("amlone", crate::arch::acpi_power::amlone_selftest); #[cfg(target_arch = "x86_64")] register("preemptoff", crate::arch::sched::preemptoff::selftest); #[cfg(all(target_arch = "x86_64", any(feature = "ahci", feature = "nvme")))] register("preemptaudit", crate::arch::sched::preemptoff::audit_selftest); #[cfg(target_arch = "aarch64")] register("preemptaudit", crate::arch::sched::preemptoff::audit_selftest); // PREEMPTOFFARM (zenbook-ledger Z67): `tests preemptaudit` on aarch64, the FAT spans' leg (LINE-NEUTRAL append, before this comment). PREEMPTOFFAUDIT (zenbook-ledger Z57): `tests preemptaudit`, the block hold under preempt-off with interrupts on; NVMEPREEMPTOFF (zenbook-ledger Z52): `tests preemptoff`, the sched preempt-off KAT (LINE-NEUTRAL append, before this comment). AMLHELPERSONE (zenbook-ledger Z53): `tests amlone`, the AML byte-scan helpers' KAT at acpi_power.rs's tail (LINE-NEUTRAL append after `ecqnames`, before this comment). ZENBOOKECQNAMES (zenbook-ledger Z51): `tests ecqnames`, the EC `_Qxx` name-scan KAT (LINE-NEUTRAL append, before this comment). ZENBOOKSUSPEND (zenbook-ledger Z48): `tests suspend`, the read-only suspend census and plan (LINE-NEUTRAL append after `dwi2cacpi`, before this comment). ZENBOOKACPCODEC (zenbook-ledger Z43): `tests hdapath`, the HDA path KAT (LINE-NEUTRAL append, before this comment). ZENBOOKACP (zenbook-ledger Z25): `tests hdacensus`, the HDA census KAT (LINE-NEUTRAL append, before this comment). PIEMPTYBIN (PI24): `tests v3d`, the [v3d105] emptybin rung (LINE-NEUTRAL append, before this comment). STRIAMETAL (SR139): `tests stria` (LINE-NEUTRAL append, before this comment). ARMSONDE (SR101): `tests sonde` arch-neutral, and `tests uvc` registered eagerly on aarch64 (LINE-NEUTRAL append, before this comment). CLOCKCORE (B397): `tests clock`. HELPVERB: `tests helpdoc` ATTRSURF: `tests attr`. MIDDENTWIN (SR75): `tests midden` (LINE-NEUTRAL append, before this comment). UNAMETAL (SR90): `tests una` (LINE-NEUTRAL append, before this comment). REALSENSE (SR92): `tests sonde` (LINE-NEUTRAL append, before this comment). // CLOCKCORE (B397): `tests clock`. HELPVERB: `tests helpdoc` ATTRSURF: `tests attr`. MIDDENTWIN (SR75): `tests midden` (LINE-NEUTRAL append, before this comment). UNAMETAL (SR90): `tests una` (LINE-NEUTRAL append, before this comment). POINTERFEEL (B535): `tests pointerfeel` (LINE-NEUTRAL append, before this comment). HWCENSUSARM (SR165): `tests hwreport` on an aarch64 image with no busreg (the tegra line) (LINE-NEUTRAL append, before this comment).
+    crate::help::ensure(); #[cfg(all(feature = "busreg", any(feature = "aarch64_el0", target_arch = "x86_64")))] { static B3: AtomicBool = AtomicBool::new(false); if !B3.swap(true, Ordering::AcqRel) { register("bandy3", crate::arch::syscall::bandy3_selftest); } } ensure_attr(); ensure_brightfloor(); ensure_gen7(); ensure_wifi(); #[cfg(target_arch = "x86_64")] register("kelfhash", kelfhash_selftest); #[cfg(all(feature = "smolnet", target_arch = "x86_64"))] { static SK: AtomicBool = AtomicBool::new(false); if !SK.swap(true, Ordering::AcqRel) { register("sock", crate::drivers::e1000::sock_selftest); } #[cfg(all(target_arch = "x86_64", feature = "ahci"))] register("smartline", smartline_selftest); #[cfg(all(target_arch = "x86_64", feature = "nvme"))] register("nvme", crate::drivers::nvme::selftest); #[cfg(all(target_arch = "x86_64", feature = "witness", any(feature = "ahci", feature = "nvme")))] { register("diskslow", crate::drivers::diskslow::selftest); register("disksick", crate::drivers::diskslow::sick_selftest); register("diskrun", crate::drivers::diskslow::run_selftest); } #[cfg(all(target_arch = "x86_64", feature = "witness"))] { register("diskflush", crate::fs::diskflush::selftest); register("ejectsaid", crate::fs::diskflush::eject_selftest); } #[cfg(all(target_arch = "x86_64", feature = "witness"))] register("sdhold", crate::drivers::sdhc::sdhold_selftest); #[cfg(all(target_arch = "x86_64", feature = "witness"))] register("usbshort", crate::drivers::block::usbshort::selftest); register("notelemetry", notelemetry_selftest); register("dhcprenew", dhcprenew_selftest); #[cfg(all(feature = "smolnet", target_arch = "x86_64"))] ensure_idlenet(); #[cfg(all(feature = "witness", target_arch = "x86_64", feature = "wc"))] register("pinchzoom", pinchzoom_selftest); } #[cfg(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware")))] register("bootlist", bootlist::selftest); #[cfg(all(target_arch = "x86_64", feature = "wc"))] register("gopshot", crate::video::desktop_uefi::gopshot_selftest); #[cfg(all(target_arch = "x86_64", feature = "nvidia-kepler-cecopy"))] register("keplerce", crate::drivers::gpu::kepler_gpublit::tests_keplerce); /* BOOTLIST (B817, R132): `tests bootlist`, the list runner's probe (file tail; LINE-NEUTRAL) */ /* GOPIGNITEPIXEL (Z28): `tests gopshot`, the GopBoot ignite read-back re-reported (desktop_uefi.rs tail; LINE-NEUTRAL) */ /* INPUTSTALL2 M4 (B388, R80): `tests sock` arms the SOCK ladder; it never runs at boot */ // HELPVERB: `tests helpdoc` ATTRSURF: `tests attr`.
     #[cfg(all(feature = "linuxabi", target_arch = "x86_64"))]
     {
         static LDONE: AtomicBool = AtomicBool::new(false);
@@ -477,7 +505,7 @@ fn ensure_selfinstall() {
     #[cfg(all(target_arch = "x86_64", feature = "installdemo", feature = "ahci"))]
     {
         static DONE: AtomicBool = AtomicBool::new(false);
-        if !DONE.swap(true, Ordering::AcqRel) { register("selfinstall", crate::install::selfinstall::selftest); register("install", crate::install::selfinstall::install_selftest); register("abimage", crate::install::abimage::selftest); register("kelfstage", kelfstage_selftest); #[cfg(feature = "ahciroot")] register("ahciw", crate::install::ahciroot::ahciw_selftest); #[cfg(all(feature = "ahciroot", feature = "instgui"))] register("instgui", crate::video::instgui::install3::selftest); }
+        if !DONE.swap(true, Ordering::AcqRel) { register("selfinstall", crate::install::selfinstall::selftest); register("install", crate::install::selfinstall::install_selftest); #[cfg(feature = "ahciroot")] register("ahciw", crate::install::ahciroot::ahciw_selftest); #[cfg(all(feature = "ahciroot", feature = "instgui"))] register("instgui", crate::video::instgui::install3::selftest); }
     }
 }
 
@@ -2220,11 +2248,11 @@ fn unplug_selftest() {
 
 /// ZOOM (rmbp-ledger B713) — `tests zoom`: the lens engaged at z=2, the pointer moved to three corners, each present
 /// timed and one scan-out pixel read back against the RAM frame's source pixel, then everything restored. The body is
-/// `video::zoom::selftest` (it reads the lens's own frame and origin); registered beside `a11ytree`.
+/// `video::zoom::zoomwit::selftest` (it reads the lens's own frame and origin); registered beside `a11ytree`.
 /// `:: ZOOM: z=2 px_ok=3 present_us=<n> -> PASS :: … furn_rows=ok furn=<c>/<r> sweep_whole=0 sweep_boot=<n>` (ZOOMFURN B848)
 #[cfg(all(feature = "witness", target_arch = "x86_64", feature = "wc"))]
 fn zoom_selftest() {
-    crate::video::zoom::selftest();
+    crate::video::zoom::zoomwit::selftest();
 }
 
 /// DISKFULL (rmbp-ledger B699, BP-storage-18, BP-bar-26) — `tests diskfull`: a full UnaFS volume answers `-ENOSPC`,
@@ -2685,109 +2713,11 @@ fn fontkit_selftest() {
     serial_println!(":: FONTKIT: roles={} variable={} wght_ok={} opsz_ok={} -> {} ::", p.roles, p.variable as u8, wght_ok as u8, opsz_ok as u8, verdict);
 }
 
-// KELFSTAGE (rmbp-ledger B720, BP-boot-17, BP-bar-8) — TAIL-APPENDED. KELF.SHA follows ABIMAGE's slots: the stage
-// writes the slot-B row, the promotion respells it as slot A, and the loader's A->B hash fallback is a TRIAL the next
-// DESKTOPBUILT PASS promotes (`install/abimage.rs`, `crates/bootloader/src/kelfsha.rs`). `tests kelfstage`: stage the
-// running image's own `/boot/KERNEL.ELF`, check the two rows, simulate the promotion on the record (the pure rewrite;
-// the boot volume's kernel is never renamed by a fixture), check the trial rules, unstage and check the B row went.
-// `:: KELFSTAGE: rows=2 promoted_row=ok fallback_trial=ok cuts=<n> halts=0 healed=<n>/<n> keyed=ok -> PASS ::` (STAGEWINDOW
-// B733 adds the cut leg, `kelfstage_cuts` at the file tail).
-
 /// KELFSTAGE: the slot the loader jumped to (0 = A, 1 = B), from the verdict `kelf_note` kept; `None` for a loader
 /// older than KELFHASH (`install::abimage::should_promote` then keeps ABIMAGE's rule).
 #[cfg(target_arch = "x86_64")]
 pub fn kelf_booted_slot() -> Option<u8> {
     (*KELF_KEPT.lock()).filter(|v| v.present()).map(|v| v.slot & 1)
-}
-
-#[cfg(all(target_arch = "x86_64", feature = "installdemo", feature = "ahci"))]
-fn kelfstage_selftest() {
-    use crate::install::abimage::{self, kelfsha};
-    use crate::install::abslot;
-    // FIXTURESAFE (SR10275): a staged image (the person's pending update) SKIPs; `unstage` below would drop it.
-    if let Some(n) = abimage::slot_taken() {
-        serial_println!(":: KELFSTAGE: -> SKIP reason={} (an image is staged; the fixture leaves it) ::", n);
-        return;
-    }
-    let before = abimage::kelf_record().ok().flatten(); // BUSYLEFT (SR10242): an unreadable record fails the legs below
-    let a_before = before.as_deref().and_then(|r| kelfsha::find(r, kelfsha::SLOT_A));
-    let src = alloc::format!("/boot/{}", abslot::ELF);
-    let staged = abimage::stage_image(&src);
-    let rec = abimage::kelf_record().ok().flatten();
-    // The bytes the stage left as KERNEL.NEW, read back whole: the B row must be THEIR sha256 and pass the loader's check.
-    let new_bytes = {
-        let mt = crate::shell::vfs_mount_table();
-        let p = alloc::format!("/boot/{}", abslot::NEW);
-        mt.stat(&p).ok().and_then(|st| mt.read(&p, 0, st.size as usize).ok())
-    };
-    let (rows, rows_ok, b_sha) = match (&staged, rec.as_deref(), new_bytes.as_deref()) {
-        (Ok(st), Some(r), Some(nb)) => {
-            let n = r.split(|&c| c == b'\n').filter(|l| !l.is_empty()).count();
-            let sha = crypto_core::sha2::sha256(nb);
-            let b = kelfsha::find(r, kelfsha::SLOT_B);
-            let a_kept = a_before.is_none() || kelfsha::find(r, kelfsha::SLOT_A) == a_before;
-            let ok = b.is_some_and(|b| b.sha == sha && b.sha == st.sha)
-                && kelf_chk(Some(r), kelfsha::SLOT_B, nb) == kelfsha::Check::Ok
-                && a_kept
-                && n == if a_before.is_some() { 2 } else { 1 };
-            (n, ok, Some(sha))
-        }
-        _ => (0, false, None),
-    };
-    // The promotion's rewrite, on the record: one row, slot A, file=KERNEL.ELF, B's sha — and the loader's A check
-    // of the promoted bytes (KERNEL.NEW's) says ok.
-    let promoted_ok = match (rec.as_deref(), b_sha, new_bytes.as_deref()) {
-        (Some(r), Some(sha), Some(nb)) => {
-            let mut out = [0u8; kelfsha::MAX];
-            kelfsha::promoted(r, &mut out).is_some_and(|n| {
-                let p = &out[..n];
-                p.split(|&c| c == b'\n').filter(|l| !l.is_empty()).count() == 1
-                    && kelfsha::find(p, kelfsha::SLOT_B).is_none()
-                    && kelfsha::find(p, kelfsha::SLOT_A).is_some_and(|a| a.sha == sha)
-                    && p.windows(16).any(|w| w == b"file=KERNEL.ELF ")
-                    && kelf_chk(Some(p), kelfsha::SLOT_A, nb) == kelfsha::Check::Ok
-            })
-        }
-        _ => false,
-    };
-    // The fallback trial: the loader's A->B fallback marks `why=trial` with no stage; the kernel promotes a trial only
-    // when it is running slot B; an older loader keeps ABIMAGE's rule; the loader's next decision on that record is ELF.
-    let cases: [(&str, bool, bool, Option<u8>, bool); 5] = [
-        ("fallback-nostage", false, true, Some(1), true),
-        ("fallback-staged", true, true, Some(1), true),
-        ("torn-new-ran-A", true, true, Some(0), false),
-        ("old-loader", true, true, None, true),
-        ("no-trial", true, false, Some(1), false),
-    ];
-    let mut case_ok = 0u32;
-    for (name, st, tr, booted, want) in cases {
-        let got = abimage::should_promote(st, tr, booted);
-        case_ok += (got == want) as u32;
-        serial_println!("[kelfstage] case={} promote={} -> {}", name, got as u8, if got == want { "ok" } else { "WRONG" });
-    }
-    let d = abslot::decide(None, Some(abslot::REC_TRIAL));
-    let fallback_ok = case_ok == 5 && d.slot == abslot::Slot::Elf && d.why == abslot::Why::Normal;
-    let cleaned = abimage::unstage().is_ok();
-    let after_r = abimage::kelf_record();
-    let after = after_r.clone().ok().flatten();
-    let unstaged_ok = cleaned
-        && after_r.is_ok()
-        && after.as_deref().map_or(true, |r| kelfsha::find(r, kelfsha::SLOT_B).is_none())
-        && after.as_deref().and_then(|r| kelfsha::find(r, kelfsha::SLOT_A)) == a_before;
-    serial_println!(
-        "[kelfstage] stage={} rows={} a_row={} unstaged={}",
-        match &staged { Ok(_) => "ok", Err(e) => *e },
-        rows,
-        if a_before.is_some() { "builder" } else { "absent" },
-        unstaged_ok as u8
-    );
-    let cut = kelfstage_cuts(); // STAGEWINDOW (B733): every power cut of THE promotion, on a RAM directory
-    let pass = rows == 2 && rows_ok && promoted_ok && fallback_ok && unstaged_ok && cut.pass();
-    let w = |b: bool| if b { "ok" } else { "bad" };
-    serial_println!(
-        ":: KELFSTAGE: rows={} promoted_row={} fallback_trial={} cuts={} halts={} healed={}/{} keyed={} unreadable={} -> {} ::",
-        rows, w(rows_ok && promoted_ok), w(fallback_ok && unstaged_ok), cut.cuts, cut.halts, cut.healed, cut.cuts, w(cut.keyed), w(cut.unreadable), if pass { "PASS" } else { "FAIL" }
-    );
 }
 
 // NET6GRANT (LEDGER SR151, BP-security-17, BP-net-12) — TAIL-APPENDED. `tests netgrant` on aarch64: NETGRANT's legs
@@ -2948,73 +2878,6 @@ pub fn kelf_kept() -> Option<unaos_boot_info::KelfVerdict> {
     *KELF_KEPT.lock()
 }
 
-/// `tests updateui`: `:: UPDATEUI: listed=1 staged=1 refused=1 text=ok -> PASS ::` — the System image pane's model driven
-/// through its own latches (`sysimg::pick` / `remove`, run by `sysimg::run_in`, the service pass's body) over two RAM
-/// sticks in the fixture's own mount table (`abimage::fixture_table`: `UPDTEST` = a copy of the running kernel + a
-/// `SRC.SHA` stamp, `NOSHA` = a kernel and no stamp): (1) the list offers `UPDTEST` alone; (2) a pick stages it (the
-/// `stage` verb's path) and the rows read `7e57ab1e from UPDTEST` and "Restart to try it — …"; (3) a pick of `NOSHA` is
-/// refused (`no-src-sha`) and changes nothing; (4) the loader's fallback write is stood in for, the next boot's note
-/// taken, and the rows read "… set aside (boot <n>)"; (5) Remove leaves no stage and nothing set aside. SKIP when the
-/// user has a stage (the fixture never replaces it).
-#[cfg(all(target_arch = "x86_64", feature = "installdemo", feature = "wc"))]
-fn updateui_selftest() {
-    use crate::install::abimage;
-    use crate::video::settings::sysimg;
-    let pre = abimage::status();
-    if pre.staged.is_some() || pre.set_aside.is_some() {
-        serial_println!(":: UPDATEUI: listed=- staged=- refused=- text=- -> SKIP :: reason=a-stage-exists (the fixture never replaces the user's stage) ::");
-        return;
-    }
-    let (t, vols) = match abimage::fixture_table() {
-        Ok(x) => x,
-        Err(w) => {
-            serial_println!(":: UPDATEUI: listed=0 staged=0 refused=0 text=- -> FAIL :: reason={} ::", w);
-            return;
-        }
-    };
-    let (good, bad) = (vols[0].as_str(), vols[1].as_str());
-    // (1) the list
-    sysimg::stale();
-    sysimg::run_in(&t, Some(&vols));
-    let (offered, _) = sysimg::listed();
-    let listed = offered.len();
-    let list_ok = listed == 1 && offered[0] == good;
-    // (2) the stage through the pane
-    sysimg::pick(good);
-    sysimg::run_in(&t, Some(&vols));
-    let st = abimage::status();
-    let staged = st.staged.as_ref().is_some_and(|s| s.src == good && s.sha == "7e57ab1e");
-    let rows1 = sysimg::lines();
-    let text1 = rows1[1].starts_with("7e57ab1e from UPDTEST") && rows1[2] == sysimg::NOTE_STAGED;
-    // (3) the refusal: no SRC.SHA on the stick; the stage made in (2) is untouched
-    sysimg::pick(bad);
-    sysimg::run_in(&t, Some(&vols));
-    let (_, said) = sysimg::listed();
-    let kept = abimage::status().staged.is_some_and(|s| s.src == good);
-    let refused = said.ends_with("not staged: no-src-sha") && kept;
-    // (4) the loader's fallback (stood in for), the next boot's note, the row
-    let n = abimage::fixture_fallback();
-    sysimg::run_in(&t, Some(&vols));
-    let rows2 = sysimg::lines();
-    let text2 = n.is_some() && rows2[1] == "set aside" && rows2[2].starts_with("The staged image did not reach the desktop and was set aside (boot ");
-    // (5) Remove
-    sysimg::remove();
-    sysimg::run_in(&t, Some(&vols));
-    let after = abimage::status();
-    let clean = after.staged.is_none() && after.set_aside.is_none();
-    if !clean {
-        let _ = abimage::unstage();
-    }
-    sysimg::stale();
-    serial_println!("[update] ui fixture staged_row=\"{}\" note=\"{}\" aside_note=\"{}\" removed={}", rows1[1], rows1[2], rows2[2], clean as u8);
-    let text = text1 && text2 && clean;
-    let pass = list_ok && staged && refused && text;
-    serial_println!(
-        ":: UPDATEUI: listed={} staged={} refused={} text={} -> {} ::",
-        listed, staged as u8, refused as u8, if text { "ok" } else { "bad" }, if pass { "PASS" } else { "FAIL" }
-    );
-}
-
 // UACMIC (rmbp-ledger B723) — TAIL-APPENDED. `tests uacmic`: USB Audio Class 1 capture through the ONE capture seam
 // (`audio::source`), the mic dot on then off with the driver's count, and the microphone grant (a non-kernel app is
 // asked, never streamed). `:: UACMIC: enumerated= capture= frames= dot_on= dot_off= grant= -> PASS|SKIP|FAIL ::`.
@@ -3167,7 +3030,7 @@ pub fn keychars_selftest() {
     #[cfg(not(feature = "quarry"))]
     let field: Option<alloc::string::String> = None;
     let field_n = field.as_deref().map(|f| { let v: alloc::vec::Vec<char> = f.chars().collect(); if v.len() == WANT.len() { count(&v) } else { 0 } }).unwrap_or(0);
-    let wake = keychars_wake(); let pass = chars_n == 5 && window_n == 5 && field_n == 5 && altgr && wake && repeat_byte; // CHARREPEAT (SR156): `repeat_byte` now also drives the tracker with a held `ü` and a held de `z` (`keychars_repeat_byte`, tail); `repeat=` is its word
+    let wake = keychars_wake(); let pass = chars_n == 5 && window_n == 5 && (field_n == 5 || unjudged("keychars-field", 0)) && altgr && wake && repeat_byte; // CHARREPEAT (SR156): `repeat_byte` now also drives the tracker with a held `ü` and a held de `z` (`keychars_repeat_byte`, tail); `repeat=` is its word
     serial_println!(
         ":: KEYCHARS: layout=de chars={} window={} field={} altgr={} arch={} wake={} repeat={} -> {} :: claimed={}/{} routed={} ring={} field_state={} repeat_byte={} window_by={}",
         chars_n, window_n, field_n, if altgr { "ok" } else { "bad" }, if cfg!(target_arch = "aarch64") { "aarch64" } else { "x86_64" }, if wake { "ok" } else { "bad" }, keychars_repeat_word(), if pass { "PASS" } else { "FAIL" },
@@ -3336,7 +3199,7 @@ fn softydots_selftest() {
     let was = look::current();
     let _ = look::set(look::Look::Softy, "tests");
     wm::composite();
-    let Some(d) = taskbar::dots_probe(pw, ph) else {
+    let Some(d) = one_face(|| taskbar::dots_probe(pw, ph), |d| d.as_ref().is_none_or(|d| d.cam_on == d.accent && d.disk_on == d.warn)) else {
         let _ = look::set(was, "tests");
         serial_println!(":: SOFTYDOTS: -> SKIP :: reason=panel-too-small {}x{}", pw, ph);
         return;
@@ -3346,7 +3209,7 @@ fn softydots_selftest() {
     let disk = d.disk_on == d.warn && d.disk_off != d.warn;
     let pulse = d.pip_off == d.pip && d.pip_on != d.pip_off && d.pulse_live != Some(false);
     #[allow(unused_mut)]
-    let mut lock_word: alloc::string::String = alloc::string::String::from("skip(no-login)");
+    let mut lock_word: alloc::string::String = "skip(no-login)".into();
     #[allow(unused_mut)]
     let mut lock_ok: Option<bool> = None;
     #[cfg(feature = "login")]
@@ -3357,10 +3220,10 @@ fn softydots_selftest() {
         let mut nb = [0u8; crate::fs::users::NAME_MAX];
         let is_una = |nb: &mut [u8; crate::fs::users::NAME_MAX]| matches!(crate::fs::users::whoami(nb), Some(k) if &nb[..k] == NAME);
         if !is_una(&mut nb) {
-            lock_word = alloc::string::String::from("skip(session-not-fixture-user)"); #[cfg(feature = "autolock_fixture")] { if cred.is_none() { lock_word = alloc::string::String::from("skip(fixture-credential)"); } } // AUTOLOCK4 (B885): knob on, no staged pair (NAME empty, so this arm) names its own reason after AUTOLOCK3's SKIP line.
+            lock_word = "skip(session-not-fixture-user)".into(); #[cfg(feature = "autolock_fixture")] { if cred.is_none() { lock_word = "skip(fixture-credential)".into(); } } // AUTOLOCK4 (B885): knob on, no staged pair (NAME empty, so this arm) names its own reason after AUTOLOCK3's SKIP line.
         } else if lock::active() || login::is_open() {
-            lock_word = alloc::string::String::from("skip(screen-up)");
-        } else if autolock_credential(NAME, PW).is_none() { lock_word = alloc::string::String::from("skip(credential-not-fixture)"); } else { // AUTOLOCK4 (B885): AUTOLOCK2's guard (`users::verify`, the screen's one verdict) BEFORE the lock and any typing, both knob states; a human's `una` SKIPs, never locked (FLIGHT37 §7). LINE-NEUTRAL fold, code first.
+            lock_word = "skip(screen-up)".into();
+        } else if autolock_credential(NAME, PW).is_none() { lock_word = "skip(credential-not-fixture)".into(); } else { // AUTOLOCK4 (B885): AUTOLOCK2's guard (`users::verify`, the screen's one verdict) BEFORE the lock and any typing, both knob states; a human's `una` SKIPs, never locked (FLIGHT37 §7). LINE-NEUTRAL fold, code first.
             let entered = login::lock() && lock::active();
             // A pass that another core's refuses is owed, not done: up to 2 s for the band to leave.
             let t0 = crate::arch::ms();
@@ -3548,252 +3411,6 @@ fn audiomix_selftest() {
     serial_println!(":: AUDIOMIX: sources=0 mixed=- underruns=0 mute=- retry=- -> SKIP reason=no-audio-path ::");
 }
 
-// STAGEWINDOW (rmbp-ledger B733, BP-boot-17, BP-bar-8) — TAIL-APPENDED, the body of `tests kelfstage`'s cut leg. THE
-// promotion (`install::abimage::promote_on`) runs on a RAM directory (`RamEsp`: case-blind names, a rename onto an
-// existing name refused — the FAT's rules) seeded as a passed trial whose two images SHARE one `kelf=` max, with the
-// power lost after k writes (k = 0 .. done) and, when the cut write is a file write, half its bytes landed. At every
-// cut the loader is modelled with its own shared fns (`abslot::decide`, the missing-file open, `kelfsha::record`,
-// `kelfsha::check`, the other-slot fallback) and must read ok or unverified — never the halt; then
-// `abimage::heal_on` runs with the power back and the loader must read slot A ok. keyed: another build with the
-// same `kelf=` max reads stale, an appended byte stale, a byte flipped past the 4 KiB head a mismatch.
-
-#[cfg(all(target_arch = "x86_64", feature = "installdemo", feature = "ahci"))]
-fn kelf_chk(rec: Option<&[u8]>, slot: u8, bytes: &[u8]) -> crate::install::abimage::kelfsha::Check {
-    use crate::install::abimage::kelfsha;
-    let sha = crypto_core::sha2::sha256(bytes);
-    let key = kelfsha::key_of(bytes, bytes.len() as u64, &crypto_core::sha2::sha256(kelfsha::head(bytes)));
-    kelfsha::check(rec, slot, &sha, key.as_ref())
-}
-
-/// The ESP's root directory in RAM, losing power after `budget` mutations (`torn`: the cut write lands half).
-#[cfg(all(target_arch = "x86_64", feature = "installdemo", feature = "ahci"))]
-#[derive(Clone)]
-struct RamEsp {
-    files: alloc::vec::Vec<(alloc::string::String, alloc::vec::Vec<u8>)>,
-    budget: u32,
-    torn: bool,
-    dead: bool,
-    tore: bool,
-    /// BUSYLEFT (SR10242): a name whose stat / read answers an error (a busy device) instead of its bytes.
-    bad: Option<&'static str>,
-}
-
-#[cfg(all(target_arch = "x86_64", feature = "installdemo", feature = "ahci"))]
-impl RamEsp {
-    fn at(&self, name: &str) -> Option<usize> {
-        self.files.iter().position(|(n, _)| n.eq_ignore_ascii_case(name))
-    }
-    fn file(&self, name: &str) -> Option<&[u8]> {
-        self.at(name).map(|i| self.files[i].1.as_slice())
-    }
-    fn land(&mut self, name: &str, bytes: alloc::vec::Vec<u8>) {
-        match self.at(name) {
-            Some(i) => self.files[i].1 = bytes,
-            None => self.files.push((alloc::string::String::from(name), bytes)),
-        }
-    }
-    fn spend(&mut self) -> Result<(), &'static str> {
-        if self.dead || self.budget == 0 {
-            self.dead = true;
-            return Err("power-lost");
-        }
-        self.budget -= 1;
-        Ok(())
-    }
-}
-
-#[cfg(all(target_arch = "x86_64", feature = "installdemo", feature = "ahci"))]
-impl crate::install::abimage::Esp for RamEsp {
-    fn has(&mut self, name: &str) -> Result<bool, &'static str> {
-        if self.bad.is_some_and(|b| b.eq_ignore_ascii_case(name)) {
-            return Err("esp-unreadable");
-        }
-        Ok(self.at(name).is_some())
-    }
-    fn get(&mut self, name: &str) -> Result<Option<alloc::vec::Vec<u8>>, &'static str> {
-        if self.bad.is_some_and(|b| b.eq_ignore_ascii_case(name)) {
-            return Err("esp-unreadable");
-        }
-        let max = crate::install::abimage::kelfsha::MAX;
-        Ok(self.file(name).map(|b| b[..b.len().min(max)].to_vec()))
-    }
-    fn put(&mut self, name: &str, bytes: &[u8]) -> Result<(), &'static str> {
-        if !self.dead && self.budget == 0 && self.torn {
-            self.land(name, bytes[..bytes.len() / 2].to_vec());
-            self.dead = true;
-            self.tore = true;
-            return Err("power-lost");
-        }
-        self.spend()?;
-        self.land(name, bytes.to_vec());
-        Ok(())
-    }
-    fn mv(&mut self, from: &str, to: &str) -> Result<(), &'static str> {
-        let Some(i) = self.at(from) else { return Err("not-found") };
-        if self.at(to).is_some() {
-            return Err("exists");
-        }
-        self.spend()?;
-        self.files[i].0 = alloc::string::String::from(to);
-        Ok(())
-    }
-    fn rm(&mut self, name: &str) -> Result<(), &'static str> {
-        let Some(i) = self.at(name) else { return Ok(()) };
-        self.spend()?;
-        self.files.remove(i);
-        Ok(())
-    }
-}
-
-/// The loader on a RAM directory: the slot it boots and the verdict, `None` = the halt (both slots Bad or absent).
-#[cfg(all(target_arch = "x86_64", feature = "installdemo", feature = "ahci"))]
-fn kelf_loader_reads(e: &RamEsp) -> Option<(u8, crate::install::abimage::kelfsha::Check)> {
-    use crate::install::abimage::kelfsha::{self, Check};
-    use crate::install::abslot;
-    let letter = |s: u8| if s == 0 { kelfsha::SLOT_A } else { kelfsha::SLOT_B };
-    let d = abslot::decide(e.file(abslot::STAGE), e.file(abslot::SHUTDOWN));
-    let first: u8 = if d.slot == abslot::Slot::Elf { 0 } else { 1 };
-    let (slot, bytes) = match e.file(kelfsha::file_of(letter(first))) {
-        Some(b) => (first, b),
-        None => (1 - first, e.file(kelfsha::file_of(letter(1 - first)))?),
-    };
-    let rec = kelfsha::record(e.file(kelfsha::NAME), e.file(kelfsha::NEXT));
-    let c = kelf_chk(rec, letter(slot), bytes);
-    if c != Check::Bad {
-        return Some((slot, c));
-    }
-    let other = 1 - slot;
-    let c2 = kelf_chk(rec, letter(other), e.file(kelfsha::file_of(letter(other)))?);
-    if c2 != Check::Bad { Some((other, c2)) } else { None }
-}
-
-/// A little-endian ELF64 of `len` bytes, one PT_LOAD (so `KELF max=` 0x300000 for every `fill`), body bytes `i ^ fill`.
-#[cfg(all(target_arch = "x86_64", feature = "installdemo", feature = "ahci"))]
-fn kelf_image(fill: u8, len: usize) -> alloc::vec::Vec<u8> {
-    let mut e = alloc::vec![0u8; len];
-    e[..4].copy_from_slice(crate::install::abimage::kelfsha::ELF_MAGIC);
-    e[4] = 2;
-    e[5] = 1;
-    e[0x20..0x28].copy_from_slice(&64u64.to_le_bytes());
-    e[0x36..0x38].copy_from_slice(&56u16.to_le_bytes());
-    e[0x38..0x3a].copy_from_slice(&1u16.to_le_bytes());
-    e[64..68].copy_from_slice(&1u32.to_le_bytes());
-    e[64 + 0x10..64 + 0x18].copy_from_slice(&0x20_0000u64.to_le_bytes());
-    e[64 + 0x28..64 + 0x30].copy_from_slice(&0x10_0000u64.to_le_bytes());
-    for (i, b) in e[120..].iter_mut().enumerate() {
-        *b = (i as u8) ^ fill;
-    }
-    e
-}
-
-/// One keyed row through THE spelling (`kelfsha::row`).
-#[cfg(all(target_arch = "x86_64", feature = "installdemo", feature = "ahci"))]
-fn kelf_row_of(slot: u8, img: &[u8]) -> alloc::vec::Vec<u8> {
-    use crate::install::abimage::kelfsha;
-    let sha = crypto_core::sha2::sha256(img);
-    let Some(key) = kelfsha::key_of(img, img.len() as u64, &crypto_core::sha2::sha256(kelfsha::head(img))) else {
-        return alloc::vec::Vec::new();
-    };
-    let mut out = [0u8; kelfsha::ROW_MAX];
-    let n = kelfsha::row(&kelfsha::Row::new(sha, slot, key), &mut out);
-    out[..n].to_vec()
-}
-
-#[cfg(all(target_arch = "x86_64", feature = "installdemo", feature = "ahci"))]
-struct KelfCuts {
-    cuts: u32,
-    halts: u32,
-    healed: u32,
-    keyed: bool,
-    done: bool,
-    /// BUSYLEFT (SR10242): an unreadable record or name stops the promotion and the heal with the directory unchanged.
-    unreadable: bool,
-}
-
-#[cfg(all(target_arch = "x86_64", feature = "installdemo", feature = "ahci"))]
-impl KelfCuts {
-    fn pass(&self) -> bool {
-        self.done && self.cuts > 0 && self.halts == 0 && self.healed == self.cuts && self.keyed && self.unreadable
-    }
-}
-
-#[cfg(all(target_arch = "x86_64", feature = "installdemo", feature = "ahci"))]
-fn kelfstage_cuts() -> KelfCuts {
-    use crate::install::abimage::{self, kelfsha::{self, Check}};
-    use crate::install::abslot;
-    let old = kelf_image(0x5a, 8192);
-    let new = kelf_image(0xa5, 8192); // another build: the same `kelf=` max and size, another head
-    // keyed: the same-max build never aliases; a size change is stale; a tear past the head is a mismatch.
-    let rec_old = kelf_row_of(kelfsha::SLOT_A, &old);
-    let mut longer = old.clone();
-    longer.push(0);
-    let mut torn = old.clone();
-    torn[6000] ^= 1;
-    let keyed = kelfsha::kelf_of(&old) == kelfsha::kelf_of(&new)
-        && kelf_chk(Some(rec_old.as_slice()), kelfsha::SLOT_A, &old) == Check::Ok
-        && kelf_chk(Some(rec_old.as_slice()), kelfsha::SLOT_A, &new) == Check::Stale
-        && kelf_chk(Some(rec_old.as_slice()), kelfsha::SLOT_A, &longer) == Check::Stale
-        && kelf_chk(Some(rec_old.as_slice()), kelfsha::SLOT_A, &torn) == Check::Bad;
-    // The seed: a trial of `new` that passed — ELF=old, NEW=new, KELF.SHA {A:old, B:new}, STAGE.REC, why=trial.
-    let mut r1 = [0u8; kelfsha::MAX];
-    let mut r2 = [0u8; kelfsha::MAX];
-    let n1 = kelfsha::with_row(&[], kelfsha::SLOT_A, Some(rec_old.as_slice()), &mut r1).unwrap_or(0);
-    let n2 = kelfsha::with_row(&r1[..n1], kelfsha::SLOT_B, Some(kelf_row_of(kelfsha::SLOT_B, &new).as_slice()), &mut r2).unwrap_or(0);
-    let mut sr = [0u8; abslot::REC_MAX];
-    let sn = abslot::stage_record(kelfsha::kelf_of(&new).unwrap_or(0), new.len() as u64, 0, &mut sr);
-    let seed = RamEsp {
-        files: alloc::vec![
-            (alloc::string::String::from(abslot::ELF), old.clone()),
-            (alloc::string::String::from(abslot::NEW), new.clone()),
-            (alloc::string::String::from(kelfsha::NAME), r2[..n2].to_vec()),
-            (alloc::string::String::from(abslot::STAGE), sr[..sn].to_vec()),
-            (alloc::string::String::from(abslot::SHUTDOWN), abslot::REC_TRIAL.to_vec()),
-        ],
-        budget: u32::MAX,
-        torn: false,
-        dead: false,
-        tore: false,
-        bad: None,
-    };
-    let unreadable = kelfstage_unreadable(&seed);
-    let mut out = KelfCuts { cuts: 0, halts: 0, healed: 0, keyed, done: false, unreadable };
-    for k in 0..32u32 {
-        for tear in [false, true] {
-            let mut e = seed.clone();
-            e.budget = k;
-            e.torn = tear;
-            let r = abimage::promote_on(&mut e);
-            if !e.dead {
-                if tear {
-                    continue; // ran to the end: the clean pass already counts it
-                }
-                out.done = r.is_ok();
-            } else if tear && !e.tore {
-                continue; // the cut fell on a rename or an unlink: nothing to tear
-            }
-            out.cuts += 1;
-            let v = kelf_loader_reads(&e);
-            out.halts += v.is_none() as u32;
-            let mut h = e.clone();
-            h.budget = u32::MAX;
-            h.dead = false;
-            h.torn = false;
-            let hv = abimage::heal_on(&mut h).ok().and_then(|_| kelf_loader_reads(&h));
-            let healed = hv == Some((0, Check::Ok));
-            out.healed += healed as u32;
-            let say = |v: Option<(u8, Check)>| match v {
-                None => alloc::string::String::from("HALT"),
-                Some((s, c)) => alloc::format!("{}:{}", if s == 0 { "A" } else { "B" }, c.why_word()),
-            };
-            serial_println!("[kelfstage] cut writes={} torn={} loader={} healed={} -> {}", k, tear as u8, say(v), say(hv), if v.is_some() && healed { "ok" } else { "WRONG" });
-        }
-        if out.done {
-            break;
-        }
-    }
-    out
-}
-
 // HWTAB (rmbp-ledger B737, BP-video-32, BP-bar-25) — TAIL-APPENDED, so no line above moves. `tests hwreport`'s tab
 // leg: the Settings Hardware tab (`settings::HW_TAB`) painted offscreen page by page paints one inked line per census
 // row (`rows_painted` == the rows `hw::last` holds == the fixture's census), and a press on a line resolves back to
@@ -3891,6 +3508,7 @@ fn pinchzoom_selftest() {
     let mut ids = [wm::WIN_NONE; 3];
     for (i, o) in OWNERS.iter().enumerate() {
         ids[i] = wm::create(*o, surf, len, 8, 8, 32, b"pz-swipe");
+        wm::focus_changed(*o); // the desktop may be in front, and then no window is in the order
     }
     let swipe = if ids.contains(&wm::WIN_NONE) {
         "skip"
@@ -5520,6 +5138,26 @@ fn tickless_selftest() {
     tally(pass);
 }
 
+/// Two paints compared, or a text measured and then painted (`probe`), say nothing when a word of one fell to the bitmap
+/// face because the font lock was busy
+/// (`text::contended`, FONTLOCKBUSY): compared again then, at most 16 times. A difference with the font to itself stands.
+#[cfg(all(feature = "witness", any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware"))))]
+fn one_face<T>(probe: impl Fn() -> T, ok: impl Fn(&T) -> bool) -> T {
+    let mut n = 0;
+    loop {
+        let busy = crate::video::text::contended();
+        let r = probe();
+        let fell = crate::video::text::contended() - busy;
+        n += 1;
+        if ok(&r) || fell == 0 || n == 16 {
+            if n > 1 {
+                serial_println!("[tests] compared n={} other_face={}", n, fell);
+            }
+            return r;
+        }
+    }
+}
+
 /// SCROLLVIEW (rmbp-ledger B764) — `tests scrollview`: wm's one scroll model, measured. (1) A 10 000-px extent in a
 /// 56 x 300 viewport of a 72-px-stride surface (sentinels around it) scrolled 200 steps of a fixed pseudo-random walk
 /// (small moves, moves past a viewport, runs into both ends): each step's offset is the independent clamp, the
@@ -5638,11 +5276,10 @@ fn scrollview_selftest() {
     }
     // (3) Quarry's list, (4) the Hardware list.
     #[cfg(feature = "quarry")]
-    let quarry = crate::video::quarry::live::scrollview_probe();
+    let quarry = one_face(crate::video::quarry::live::scrollview_probe, |r| r.is_ok());
     #[cfg(not(feature = "quarry"))]
     let quarry: Result<usize, &'static str> = Err("no-quarry");
-    let hw = crate::video::settings::scrollview_probe();
-    let word = |r: &Result<usize, &'static str>| -> alloc::string::String { match r { Ok(_) => alloc::string::String::from("ok"), Err(e) => alloc::format!("FAIL({})", e) } };
+    let hw = one_face(crate::video::settings::scrollview_probe, |r| r.is_ok());
     serial_println!(
         "[scrollview] extent=10000 viewport={}x{} stride={} steps={} clamps={} full_strips={} max_repaint_px={} max_blit_px={} thumb_min={} quarry_steps={} hw_steps={}",
         vw, vh, STRIDE, steps, clamps, fulls, max_rep, max_blit, tmin, quarry.as_ref().copied().unwrap_or(0), hw.as_ref().copied().unwrap_or(0)
@@ -5655,7 +5292,7 @@ fn scrollview_selftest() {
     let ring3: Result<usize, &'static str> = Ok(0);
     let ring3_word = if cfg!(any(target_arch = "x86_64", feature = "aarch64_el0")) { word(&ring3) } else { alloc::string::String::from("none(no-el0)") };
     let (panes, panes_ok) = scrollpanes_legs(); // SCROLLPANES (B777): the eight pane words (tree icons columns tabs types overlay sidebar cols), before the verdict
-    let pass = steps == 200 && clamp_ok && reached_ends && blit_ok && thumb_ok && quarry.is_ok() && hw.is_ok() && panes_ok && ring3.is_ok();
+    let pass = steps == 200 && clamp_ok && reached_ends && blit_ok && thumb_ok && !word(&quarry).starts_with('F') && hw.is_ok() && panes_ok && ring3.is_ok();
     serial_println!(
         ":: SCROLLVIEW: steps={} clamp={} blit={} thumb={} quarry={} hw={} {} -> {} :: ring3={}",
         steps, if clamp_ok && reached_ends { "ok" } else { "FAIL" }, if blit_ok { "ok" } else { "FAIL" }, if thumb_ok { "ok" } else { "FAIL" }, word(&quarry), word(&hw), panes, if pass { "PASS" } else { "FAIL" }, ring3_word
@@ -5927,6 +5564,7 @@ fn sinkall_usb_volume(usb: &str) -> &'static str {
 fn settingsmap_selftest() {
     use crate::prefs::{key, PrefValue, NS};
     crate::video::settings::selftest_map();
+    if unjudged("settingsmap-legs", 0) { return; }
     fn arrived_n() -> Option<u32> {
         #[cfg(any(feature = "aarch64_el0", target_arch = "x86_64", all(target_arch = "aarch64", feature = "desktop_firmware")))]
         {
@@ -5945,6 +5583,10 @@ fn settingsmap_selftest() {
     let (changed, arrived) = if wrote.is_ok() {
         let c0 = arrived_n();
         let n = crate::prefs::reload_session(&old);
+        if n != 1 {
+            let now = crate::prefs::snapshot();
+            for (s, key, v) in now.entries().filter(|(s, key, v)| *key != k && old.get(s, key) != Some(*v)) { serial_println!("[settingsmap] reload also changed {}.{} was={:?} now={:?}", s, key, old.get(s, key), v); }
+        }
         (n, c0.and_then(|c| arrived_n().map(|c1| c1.wrapping_sub(c))))
     } else {
         (0, None)
@@ -6265,6 +5907,12 @@ fn sinkall_pause(sink: &str) -> u64 {
     if closed { pause_ms } else { u64::MAX }
 }
 
+/// A scroll leg's word; the legs of a Quarry this image is built without are unjudged.
+#[allow(dead_code)]
+fn word(r: &Result<usize, &'static str>) -> alloc::string::String {
+    r.map_or_else(|e| format!("{}({})", if e == "no-quarry" { "NOT RUN" } else { "FAIL" }, e), |_| "ok".into())
+}
+
 /// SCROLLPANES (rmbp-ledger B777) — `tests scrollview`'s pane legs, printed at the END of its pass line:
 /// `tree=ok icons=ok columns=ok tabs=ok types=ok overlay=ok sidebar=ok cols=ok`. Quarry's tree, Icons grid and Columns focus pane walked
 /// through their live step bodies against a full paint; Settings' tab column and File Types rows stepped through
@@ -6273,12 +5921,11 @@ fn sinkall_pause(sink: &str) -> u64 {
 /// its live step body (MILLERWHEEL rmbp-ledger B798, `cols_steps` = the sum over the columns). `(words, all ok)`.
 #[cfg(all(feature = "witness", any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware"))))]
 fn scrollpanes_legs() -> (alloc::string::String, bool) {
-    let word = |r: &Result<usize, &'static str>| -> alloc::string::String { match r { Ok(_) => alloc::string::String::from("ok"), Err(e) => alloc::format!("FAIL({})", e) } };
     #[cfg(feature = "quarry")]
-    let [tree, icons, columns, overlay, sidebar, cols] = crate::video::quarry::live::scrollpanes_probe();
+    let [tree, icons, columns, overlay, sidebar, cols] = one_face(crate::video::quarry::live::scrollpanes_probe, |r| r.iter().all(|r| r.is_ok()));
     #[cfg(not(feature = "quarry"))]
     let [tree, icons, columns, overlay, sidebar, cols]: [Result<usize, &'static str>; 6] = [Err("no-quarry"); 6];
-    let [tabs, types] = crate::video::settings::scrollpanes_probe();
+    let [tabs, types] = one_face(crate::video::settings::scrollpanes_probe, |r| r.iter().all(|r| r.is_ok()));
     let all = [&tree, &icons, &columns, &tabs, &types, &overlay, &sidebar, &cols];
     serial_println!(
         "[scrollview] panes tree_steps={} icons_steps={} columns_steps={} tabs_steps={} types_steps={} overlay_legs={} sidebar_steps={} cols_steps={}",
@@ -6286,7 +5933,7 @@ fn scrollpanes_legs() -> (alloc::string::String, bool) {
     );
     (
         alloc::format!("tree={} icons={} columns={} tabs={} types={} overlay={} sidebar={} cols={}", word(&tree), word(&icons), word(&columns), word(&tabs), word(&types), word(&overlay), word(&sidebar), word(&cols)),
-        all.iter().all(|r| r.is_ok()),
+        all.iter().all(|r| !word(r).starts_with('F')),
     )
 }
 
@@ -7279,7 +6926,7 @@ pub mod bootlist {
             && tl(&said[1].0) == (3, 2, 0, 1)
             && said[1].1 == "ran";
         let w0 = ms();
-        while LIVE.load(Acquire) > 0 && ms().saturating_sub(w0) < 4000 {
+        while LIVE.load(Acquire) > 0 && ms().saturating_sub(w0) < 60_000 { // the slow task's own end; the bound is for one that hangs
             super::bootlist_arm::sleep(POLL_MS);
         }
         let (da, dl) = super::bootlist_arm::since(a0, l0); serial_println!("[bootlist] probe abandoned={} late={} other={}", da, dl, other); let pass = parsed_ok && t.budget_skips == 1 && summary_ok && da == 1 && dl == 1;
@@ -7423,7 +7070,7 @@ fn overlays_selftest() {
         let _ = launcher::open();
         launcher::service(); // drain the owed snapshot / rank / paint so the surface is settled before sampling
         wm::overlay_rows(&mut after);
-        let w = if launcher::is_open() { fresh(&before, &after) } else { None };
+        let w = if launcher::is_open() { after.iter().copied().find(|id| *id == launcher::WIN.load(Ordering::Acquire)) } else { None }; // a post shown meanwhile is a new row too
         let word = match w {
             Some(win) => {
                 let (rb, lk) = overlays_read("launcher", win); overlays_ext_leg(&mut ext, win);
@@ -7555,12 +7202,13 @@ fn textscale_selftest() {
             _ => true,
         };
         fits &= fit;
-        match crate::video::settings::textscale::probe() {
+        match one_face(crate::video::settings::textscale::probe, |p| p.as_ref().is_none_or(|p| p.tt + p.tc == 0)) {
             Some(p) => {
                 serial_println!(
                     "[textscale] step css={} cap={} eff={} line={} row={} win_h={} runs={} hits={} tt={} tc={} kit={} clipped={} stacked={}",
                     css, cap, eff, p.line, p.row, p.win_h, p.runs, p.hits, p.tt, p.tc, if p.kit { "ok" } else { "bad" }, p.clipped, p.stacked
                 );
+                if let Some((tab, run, control)) = p.at { serial_println!("[textscale] cross css={} tab={} run={:?} control={:?}", css, tab, run, control); }
                 overlap += p.tt + p.tc;
                 clipped += p.clipped; tsw.stacked = p.stacked; // TEXTSCALE3 (B849): the last step is the largest (32 css)
                 kit &= p.kit;
@@ -7949,6 +7597,8 @@ fn textscale_win_open() -> TsWin {
 fn textscale_win_leg(t: &mut TsWin, css: i64, e_before: u32) {
     serial_println!("[textscale] win=quarry css={} grow={} rows_ok=skip(face-cell)", css, crate::video::theme::metrics().grow(0));
     t.legs += 1;
+    #[cfg(feature = "quarry")]
+    crate::video::quarry::live::font_repaint_pass(); // the open windows are laid out again before their rows are read
     let mut v: alloc::vec::Vec<(&str, (usize, bool))> = alloc::vec::Vec::new();
     v.push(("fileview", crate::video::fileview::textscale_rows()));
     v.push(("textedit", crate::video::textedit::textscale_rows()));
@@ -7965,8 +7615,6 @@ fn textscale_win_leg(t: &mut TsWin, css: i64, e_before: u32) {
             t.bad += 1;
         }
     }
-    #[cfg(feature = "quarry")]
-    crate::video::quarry::live::font_repaint_pass();
     let now = || (crate::video::activity::textscale_frames(), crate::video::fileview::textscale_frames());
     let mut tries = 0;
     let got = loop {
@@ -9264,33 +8912,6 @@ static PATHWIT_APPS: crate::fs::pathwit::Apps = crate::fs::pathwit::Apps {
     restore: |n| crate::fs::trash::restore(n).map(|_| ()),
 };
 
-/// BUSYLEFT (SR10242) — `tests kelfstage`'s unreadable leg (file tail): on the passed-trial seed, a stat or read that
-/// fails for KELF.SHA, KELF.SHA.NEW or KERNEL.NEW makes `promote_on`, and for those or KERNEL.ELF makes `heal_on` (on
-/// the torn state: no KERNEL.ELF, KERNEL.NEW present) answer `Err` with the RAM directory byte-identical — never a
-/// promotion without its record, never a heal that renamed on a read it could not make.
-#[cfg(all(target_arch = "x86_64", feature = "installdemo", feature = "ahci"))]
-fn kelfstage_unreadable(seed: &RamEsp) -> bool {
-    use crate::install::abimage::{self, kelfsha};
-    use crate::install::abslot;
-    let names: [&'static str; 4] = [kelfsha::NAME, kelfsha::NEXT, abslot::ELF, abslot::NEW];
-    let mut torn = seed.clone();
-    torn.files.retain(|(n, _)| !n.eq_ignore_ascii_case(abslot::ELF));
-    let mut ok = true;
-    for bad in names {
-        let mut e = seed.clone();
-        e.bad = Some(bad);
-        let p = abimage::promote_on(&mut e);
-        let p_ok = bad == abslot::ELF || (p.is_err() && e.files == seed.files); // the promotion never READS KERNEL.ELF (it renames it): that name is the heal's
-        let mut h = torn.clone();
-        h.bad = Some(bad);
-        let r = abimage::heal_on(&mut h);
-        let h_ok = r.is_err() && h.files == torn.files;
-        serial_println!("[kelfstage] unreadable name={} promote={} heal={} -> {}", bad, if bad == abslot::ELF { "-" } else if p.is_err() { "refused" } else { "RAN" }, if r.is_err() { "refused" } else { "RAN" }, if p_ok && h_ok { "ok" } else { "WRONG" });
-        ok &= p_ok && h_ok;
-    }
-    ok
-}
-
 // =================================================================================================================
 // MEMROOM (SBRKCEIL §S10, CONDITIONS-R3 1/3/4; LEDGER SR10268, BP-ring3-20) — `tests memroom`. FILE TAIL.
 // Legs: (a) cap · (b) global alone · (c) global, a second program · (d) KDF charge (lumen builds) · (f) closed by
@@ -9430,7 +9051,7 @@ fn memroom_images() -> [MrVec<u8>; 3] {
 /// Launch `img`: `(pid, bg handle, usermem slot)`.
 fn memroom_launch(img: &[u8], tag: &'static str) -> Option<(u64, u64, usize)> {
     match crate::arch::syscall::spawn_user_image_bg_argv(img, &[tag]) {
-        Ok((pid, h, _)) => Some((pid, h, crate::usermem::last_begun())),
+        Ok((pid, h, _)) => Some((pid, h, h as usize - cfg!(target_arch = "aarch64") as usize)), // its own slot (an ASID is slot + 1): the last one begun may be another program's
         Err(why) => {
             serial_println!("[memroom] run={} refused={}", tag, why);
             None

@@ -56,6 +56,11 @@ unsafe impl GlobalAlloc for Capped {
     }
 }
 
+/// The bytes asked of the allocator and not given back.
+pub fn live() -> usize {
+    LIVE.load(Relaxed)
+}
+
 /// Runs `make` (the file's bytes, outside the ceiling) then `read` over them in a child holding at most `mb` MiB more, for at
 /// most `secs` seconds. `read` returning is the pass: what it must answer it asserts itself.
 pub fn within(test: &str, secs: u64, mb: usize, make: impl FnOnce() -> Vec<u8>, read: impl FnOnce(&[u8])) {

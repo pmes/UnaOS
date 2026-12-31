@@ -72,6 +72,8 @@ use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use crate::video::draw::{self, Ink, Radii, Rect, Surf};
 use crate::video::text::{self, Face};
 use crate::video::theme;
+#[cfg(feature = "facet")]
+use crate::video::wallpaper as paper;
 
 use super::{Ctrl, Window};
 
@@ -216,7 +218,7 @@ impl Back<'_> {
 #[cfg(feature = "facet")]
 #[inline]
 pub fn live_back() -> Option<Back<'static>> {
-    crate::video::wallpaper::back()
+    paper::back()
 }
 #[cfg(not(feature = "facet"))]
 #[inline]
@@ -2522,7 +2524,7 @@ static SHIM_TICK_PX: AtomicU64 = AtomicU64::new(0);
 /// cursor bracket).
 #[cfg(feature = "facet")]
 fn shimmer_live(occ: &[(usize, usize, usize, usize)], pw: usize, ph: usize) {
-    if super::DEFER_N.load(Ordering::Relaxed) != 0 || !crate::video::wallpaper::owns_backdrop() || crate::video::settings::reduce_motion() || !crate::video::settings::shimmer_on() { // SHIMMERPREF (B1108): the Settings row holds the stars still on its own. SHIMMERMOTION (B1099): the live seat honours reduce motion like the idle seat (DESIGN-LANGUAGE §2.6). STARTSCENE (B662): the scene owns the backdrop from the splash on (x86 never sets the REALDESK latch)
+    if super::DEFER_N.load(Ordering::Relaxed) != 0 || !paper::owns_backdrop() || crate::video::settings::reduce_motion() || !crate::video::settings::shimmer_on() { // SHIMMERPREF (B1108): the Settings row holds the stars still on its own. SHIMMERMOTION (B1099): the live seat honours reduce motion like the idle seat (DESIGN-LANGUAGE §2.6). STARTSCENE (B662): the scene owns the backdrop from the splash on (x86 never sets the REALDESK latch)
         return;
     }
     let now = crate::arch::ms();
@@ -2532,7 +2534,7 @@ fn shimmer_live(occ: &[(usize, usize, usize, usize)], pw: usize, ph: usize) {
     SHIM_LAST.store(now, Ordering::Relaxed);
     let cur = SHIM_CURSOR.load(Ordering::Relaxed); let mut occb = [(0usize, 0usize, 0usize, 0usize); SHIM_OCC + 2]; // SHIMMERBEAM (B1099): the occluders plus the raster's hazard band(s), filled by `shim_beam_occ` (file tail). LINE-NEUTRAL fold
     let t0 = now_ns().0;
-    let next = crate::video::wallpaper::shimmer_with(|s, buf, w, h| {
+    let next = paper::shimmer_with(|s, buf, w, h| {
         if w != pw || h != ph || s.w != w || s.h != h {
             return (cur, 0, 0, 0);
         }
@@ -2628,7 +2630,7 @@ pub fn shimmer_idle() {
     if now.wrapping_sub(SHIM_LAST.load(Ordering::Relaxed)) < SHIMMER_MS || now.wrapping_sub(SHIM_IDLE_LAST.load(Ordering::Relaxed)) < floor {
         return;
     }
-    let _in = ShimIn::enter(); if crate::video::settings::reduce_motion() || !crate::video::settings::shimmer_on() || SHIM_RM_FORCE.load(Ordering::SeqCst) || crate::splash::holding() || !crate::video::wallpaper::owns_backdrop() {
+    let _in = ShimIn::enter(); if crate::video::settings::reduce_motion() || !crate::video::settings::shimmer_on() || SHIM_RM_FORCE.load(Ordering::SeqCst) || crate::splash::holding() || !paper::owns_backdrop() {
         return;
     }
     SHIM_IDLE_LAST.store(now, Ordering::Relaxed);
@@ -2700,7 +2702,7 @@ pub fn shimmeridle_selftest() {
     shim_wire();
     serial_println!(
         ":: SHIMMERIDLE: detail idle_ticks={} pass_max_us={} skips={} backdrop={} why={} carried={} settle_ms={} present={} pass_us={} panned={} ::",
-        idle_ticks, pass_us, SHIM_IDLE_SKIPS.load(Ordering::Relaxed).wrapping_sub(skip0), crate::video::wallpaper::owns_backdrop() as u8,
+        idle_ticks, pass_us, SHIM_IDLE_SKIPS.load(Ordering::Relaxed).wrapping_sub(skip0), paper::owns_backdrop() as u8,
         WhyLabel(SHIM_IDLE_WHY.load(Ordering::Relaxed)), SHIM_IDLE_CARRIED.load(Ordering::Relaxed).wrapping_sub(carried0), settle_ms, shim_present_label(), SHIM_PRESENT_US.load(Ordering::Relaxed), shim_panned()
     );
     serial_println!(
@@ -2967,15 +2969,13 @@ struct FixWin {
 }
 
 /// WINEDGE2 (B668) — which base each desktop painter lays on THIS boot, `(desk, fill)`: true = the wallpaper
-/// picture, false = the flat `DESKTOP_BG`. The fill under a shadow (`wm::stage_fill` → `bg_row`) lays the picture
-/// whenever one is installed (`wallpaper::active`); the desktop layer beside it (`Screen`'s back buffer, through
-/// `wm::wp_paint`) only while the scene owns the backdrop (`video::desktop_scene_owns_backdrop`). Flight 36 (x86,
-/// no `[realdesk]` line) ran `(false, true)`: the margin was the only place the picture reached the glass. With no
-/// picture installed both are read over the generated one (the design case).
+/// picture, false = the flat `DESKTOP_BG`. Each is the painter's own question: the desktop layer's (`wm::wp_paint`)
+/// and the fill's under a shadow (`wm::bg_row`). Flight 36 ran `(false, true)`: the margin was the only place the
+/// picture reached the glass. With no picture installed both are read over the generated one (the design case).
 fn live_bases() -> (bool, bool) {
     #[cfg(feature = "facet")]
-    if crate::video::wallpaper::active() {
-        return (crate::video::desktop_scene_owns_backdrop(), true);
+    if paper::active() {
+        return (paper::owns_backdrop(), super::wp_active());
     }
     (true, true)
 }

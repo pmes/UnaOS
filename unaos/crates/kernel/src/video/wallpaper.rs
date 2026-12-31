@@ -186,6 +186,11 @@ pub fn active() -> bool {
     }
 }
 
+/// Is the picture the desktop's backdrop now? The one question for the desktop layer and for the fill round a window.
+pub fn shown() -> bool {
+    owns_backdrop() && active()
+}
+
 /// Compose the wallpaper row `py`, columns `x..x+w`, into `layer` (a one-row staging framebuffer,
 /// row 0). Columns the buffer cannot cover keep the flat colour already in the row.
 pub fn row(layer: &FrameBuffer, py: usize, x: usize, w: usize) {
@@ -549,8 +554,8 @@ fn load_as(a: &Actor, path: &str) -> Result<(), String> {
         Err(e) => {
             let why = e.reason();
             serial_println!(
-                ":: WALLPAPER: src={} WxH=0x0 scaled=0x0 letterbox=0 ms={} reason={} -> FAIL ::",
-                path, crate::arch::ms().saturating_sub(t0), why
+                ":: WALLPAPER: src={} WxH=0x0 scaled=0x0 letterbox=0 ms={} reason={} -> {} ::",
+                path, crate::arch::ms().saturating_sub(t0), why, if why == "vfs-eacces" { "REFUSED" } else { "FAIL" } // a file this person may not read is not a fault
             );
             return Err(e.says());
         }
@@ -783,7 +788,7 @@ pub fn startscene_selftest() {
         }
     }
     let gop_ok = ns == 16 && lit == ns;
-    let backdrop = owns_backdrop() && active();
+    let backdrop = shown();
     let ok = gen_ok && splash_scene && ticks_ok && gop_ok && backdrop;
     serial_println!(":: STARTSCENE: detail installed={} held_ms={} lit={}/{} surface={}x{} ::", installed as u8, held_ms, lit, ns, w, h);
     serial_println!(

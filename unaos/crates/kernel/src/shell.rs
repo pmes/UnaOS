@@ -2021,7 +2021,7 @@ pub(crate) fn vfs_ls_collect_as(a: &crate::fs::pathauth::Actor, path: &str) -> R
                 })
                 .collect();
             rows.sort_by(|a, b| a.name.cmp(&b.name));
-            return Ok((true, rows));
+            return Ok((true, crate::fs::volumes::publish(path, rows))); // `/volumes` itself: no backend has it (SR10719)
         }
     };
     if !matches!(st.kind, NodeKind::Dir) {
@@ -5095,7 +5095,7 @@ pub fn fatverb_storage_witness() {
     let veto_src = crate::fs::fat::mount_program_source().ok().and_then(|fs| fs.write_veto());
     // ONE sample of the walk, so the handle this leg PRINTS and the veto it COMPARES cannot drift.
     let (root_src, veto_root) = match crate::fs::bootdisk::locate() {
-        crate::fs::bootdisk::Verdict::Bound(f) => (bind::of_name(f.source.name()), f.source.write_veto()),
+        crate::fs::bootdisk::Verdict::Bound(f) => (bind::of_name(f.source.name()), vfs_mount_table().write_veto("/").ok().flatten()),
         // No root: nothing is mounted at `/`, so `vfs_write_open` reaches no volume to veto and
         // stamps DECLINED — which the `None` arm below already admits. An absent volume, not a veto.
         crate::fs::bootdisk::Verdict::None_(_) => (bind::NONE, None),
@@ -5114,21 +5114,21 @@ pub fn fatverb_storage_witness() {
         Some(_) => gate == bind::REFUSED_RO,
         None => gate == bind::ADMITTED || gate == bind::DECLINED,
     };
+    let said = alloc::format!(
+        "gate_ran={} gate={} root={} veto_src={} veto_root={} handles={}",
+        gate_ran, bind::name(gate), bind::name(root_src),
+        veto_src.unwrap_or("none"), veto_root.unwrap_or("none"), census
+    );
     verdict(
         "fatverb.writegate",
         gate_ran && gate_agrees,
-        &alloc::format!(
-            "gate_ran={} gate={} root={} veto_src={} veto_root={} handles={}",
-            gate_ran, bind::name(gate), bind::name(root_src),
-            veto_src.unwrap_or("none"), veto_root.unwrap_or("none"), census
-        ),
+        &said,
     );
     // The census, on its own line and printed on every boot — a PASS must show the disagreement too
     // (`veto_same=false` is exactly what the AHCI-install lane now reads while passing).
     serial_println!(
-        ":: [fatverb] writegate census: root={} veto_same={} gate={} gate_ran={} veto_src={} veto_root={} handles={} ::",
-        bind::name(root_src), veto_src.is_some() == veto_root.is_some(),
-        bind::name(gate), gate_ran, veto_src.unwrap_or("none"), veto_root.unwrap_or("none"), census
+        ":: [fatverb] writegate census: veto_same={} {} ::",
+        veto_src.is_some() == veto_root.is_some(), said
     );
 
     // `waited` is the MEASUREMENT, not the threshold: a reader can tell "storage was there on the
@@ -5754,7 +5754,7 @@ pub fn dispatch_command(cmd_line: &str, console: &mut Console, pal: &mut TargetP
         // is, which is what `df` answers and what `df`/`mount` already print. A bare `fdisk` is a
         // usage line, not a listing — there is no partition EDITOR here, and a verb that silently
         // did the read-only half of an interactive tool would be teaching the wrong reflex.
-        #[cfg(feature = "installdemo")] "install" => { if args.first().copied() == Some("ssd") { #[cfg(all(target_arch = "x86_64", feature = "ahci"))] crate::install::selfinstall::verb(&mut |s: &str| console.println(s), &args[1..]); #[cfg(not(all(target_arch = "x86_64", feature = "ahci")))] console.println("install ssd: this build has no SATA driver (UNAOS_AHCI=1)"); } else { install_verb(console, &args); } } #[cfg(feature = "installdemo")] "uninstall" => crate::install::uninstall::verb(&mut |s: &str| console.println(s), &args), #[cfg(all(target_arch = "x86_64", feature = "installdemo"))] "stage" => { #[cfg(feature = "login")] let auth = crate::fs::users::admin_authority("stage"); #[cfg(not(feature = "login"))] let auth: Result<(), &str> = Ok(()); match auth { Ok(()) => match args.first().map(|p| line_actor("stage", p).and_then(|a| a.stat(p).map_err(|e| alloc::format!("stage: {}: {}", p, Actor::words(&e))))) { Some(Err(l)) => console.println(&l), _ => crate::install::abimage::verb(&mut |s: &str| console.println(s), &args) }, /* S15 (SR10298): the image is one this person may see */ Err(w) => console.println(&alloc::format!("stage: refused ({}) — the administrator stages a kernel image (R100); nothing staged", w)) } } "fdisk" => { // INSTALLVERB (rmbp-ledger B89 fourth rung, B91): the OPERATOR path to PARTINSTALL. `install` alone is a read-only census over every registered disk carrying the refusal each partition would give; `install <disk> <slot> [--as-esp]` installs into that ONE partition through `install::partition::install_into_partition`. There is NO whole-disk spelling — the block at this file's tail says why the grammar refuses to admit one (R25). ⚠ SAME-LINE fold, LINE-NEUTRAL: `shell.rs` is compiled into every image and one added source line would move every `panic::Location` record below it (LEDGER P7); the body is a FILE-TAIL append, where nothing below it can move. Knob-off (`installdemo` absent) this arm is `cfg`-erased and `midden_core::HOST_VERBS` does not carry the word either, so the image is byte-identical.
+        #[cfg(feature = "installdemo")] "install" => { if args.first().copied() == Some("ssd") { #[cfg(all(target_arch = "x86_64", feature = "ahci"))] crate::install::selfinstall::verb(&mut |s: &str| { console.println(s); if !console.is_task_out() { console.draw(pal); crate::pal::GneissPal::render(pal); } /* INSTALLSAYS: this task draws, and it is here until the verb ends */ }, &args[1..]); #[cfg(not(all(target_arch = "x86_64", feature = "ahci")))] console.println("install ssd: this build has no SATA driver (UNAOS_AHCI=1)"); } else { install_verb(console, &args); } } #[cfg(feature = "installdemo")] "uninstall" => crate::install::uninstall::verb(&mut |s: &str| console.println(s), &args), #[cfg(all(target_arch = "x86_64", feature = "installdemo"))] "stage" => { #[cfg(feature = "login")] let auth = crate::fs::users::admin_authority("stage"); #[cfg(not(feature = "login"))] let auth: Result<(), &str> = Ok(()); match auth { Ok(()) => match args.first().map(|p| line_actor("stage", p).and_then(|a| a.stat(p).map_err(|e| alloc::format!("stage: {}: {}", p, Actor::words(&e))))) { Some(Err(l)) => console.println(&l), _ => crate::install::abimage::verb(&mut |s: &str| console.println(s), &args) }, /* S15 (SR10298): the image is one this person may see */ Err(w) => console.println(&alloc::format!("stage: refused ({}) — the administrator stages a kernel image (R100); nothing staged", w)) } } "fdisk" => { // INSTALLVERB (rmbp-ledger B89 fourth rung, B91): the OPERATOR path to PARTINSTALL. `install` alone is a read-only census over every registered disk carrying the refusal each partition would give; `install <disk> <slot> [--as-esp]` installs into that ONE partition through `install::partition::install_into_partition`. There is NO whole-disk spelling — the block at this file's tail says why the grammar refuses to admit one (R25). ⚠ SAME-LINE fold, LINE-NEUTRAL: `shell.rs` is compiled into every image and one added source line would move every `panic::Location` record below it (LEDGER P7); the body is a FILE-TAIL append, where nothing below it can move. Knob-off (`installdemo` absent) this arm is `cfg`-erased and `midden_core::HOST_VERBS` does not carry the word either, so the image is byte-identical.
             if args.first().copied() != Some("-l") {
                 console.println_styled(crate::video::theme::TERM_RED, "usage: fdisk -l  (list block devices; no partition editor here)");
                 return took_screen;
@@ -8217,7 +8217,7 @@ fn x86bind_witness(mt: &crate::fs::vfs::MountTable, settled: bool) {
     }
     let prefixes = mt.prefixes();
     let has = |p: &str| prefixes.iter().any(|q| *q == p);
-    let layout = has("/") && has("/boot") && has("/apps");
+    let layout = has("/") && has("/boot") && (has("/apps") || mt.stat("/apps").is_ok());
     let bootinfo = crate::drivers::block::boot_volume_serial();
     match verdict {
         crate::fs::bootdisk::Verdict::Bound(f) => {

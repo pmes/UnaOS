@@ -462,9 +462,12 @@ impl core::fmt::Display for Hex<'_> {
 
 /// The whole image, charged to the launcher while it is held; the word for what went wrong.
 pub fn image() -> Result<(crate::usermem::Held, alloc::vec::Vec<u8>), &'static str> {
+    use crate::fs::{fat, vfs};
+    // SR10999: a volume at work is not a bad file, and is asked again.
+    let word = |e, or| if vfs::is_busy(&e) { "busy" } else { or };
     let mt = crate::shell::vfs_mount_table();
-    let st = mt.stat(PATH).map_err(|_| "absent")?;
-    if st.size == 0 || st.kind == crate::fs::vfs::NodeKind::Dir {
+    let st = mt.stat(PATH).map_err(|e| word(e, "absent"))?;
+    if st.size == 0 || st.kind == vfs::NodeKind::Dir {
         return Err("unreadable");
     }
     if st.size > crate::video::wmcap::arch::user_image_cap() as u64 {
@@ -472,7 +475,7 @@ pub fn image() -> Result<(crate::usermem::Held, alloc::vec::Vec<u8>), &'static s
     }
     let copy = crate::usermem::image_copy_charge(PATH, st.size).map_err(|(_, why)| why)?;
     // PIXELSIZE (SR10624): no room to read it now is not a bad file: it is tried again.
-    let b = mt.read(PATH, 0, st.size as usize).map_err(|e| if e == crate::fs::vfs::VfsError::Backend(crate::fs::fat::fat_reason(crate::fs::fat::FatError::NoMemory)) { "memory" } else { "unreadable" })?;
+    let b = mt.read(PATH, 0, st.size as usize).map_err(|e| if e == vfs::VfsError::Backend(fat::fat_reason(fat::FatError::NoMemory)) { "memory" } else { word(e, "unreadable") })?;
     if b.len() as u64 == st.size { Ok((copy, b)) } else { Err("unreadable") }
 }
 
@@ -483,11 +486,12 @@ fn apps_bound() -> bool {
 
 /// `false` = nothing was started.
 fn start(n: u32, delay: u64) -> bool {
+    use crate::arch::ms;
     let epoch = {
         let mut l = LIFE.lock();
         if holder().is_some() {
             l.held += 1;
-            l.due = crate::arch::ms() + HELD_ASK_MS;
+            l.due = ms() + HELD_ASK_MS;
             if l.held == 1 {
                 serial_println!("[elessar] start waits reason=held");
             } else if l.held > HELD_ASKS {
@@ -512,17 +516,17 @@ fn start(n: u32, delay: u64) -> bool {
         Ok(g) => g,
         Err("memory") => {
             // an exit toward the three: memory may be back at the next try
-            l.born = crate::arch::ms();
+            l.born = ms();
             READY_AT.store(0, Relaxed);
-            exited(&mut l, "no-memory", crate::arch::ms());
+            exited(&mut l, "no-memory", ms());
             return false;
         }
-        Err("absent") if !apps_bound() && crate::arch::ms().saturating_sub(l.opened) < VOLUME_WAIT_MS => {
+        Err(why) if (why == "busy" || why == "absent" && !apps_bound()) && ms() < l.opened + VOLUME_WAIT_MS => {
             if delay != VOLUME_ASK_MS {
-                serial_println!("[elessar] start waits reason=no-volume");
+                serial_println!("[elessar] start waits reason={}", why);
             }
             l.delay = VOLUME_ASK_MS;
-            l.due = crate::arch::ms() + VOLUME_ASK_MS;
+            l.due = ms() + l.delay;
             return false;
         }
         Err(why) => {
@@ -531,7 +535,7 @@ fn start(n: u32, delay: u64) -> bool {
             }
             let what = match why {
                 "absent" => "missing",
-                "unreadable" => "unreadable",
+                "unreadable" | "busy" => "unreadable",
                 _ => "not the one this system was built with",
             };
             let line = alloc::format!("The desktop program is {}. They are kept and will show when it runs again, after the system is repaired.", what);
@@ -542,7 +546,7 @@ fn start(n: u32, delay: u64) -> bool {
     drop(l);
     READY_AT.store(0, Relaxed);
     let r = crate::video::wmcap::arch::spawn_desktop(&bytes);
-    let now = crate::arch::ms();
+    let now = ms();
     let mut l = LIFE.lock();
     if !l.open || l.epoch != epoch || epoch != session_now() {
         // Log Out crossed the start: the program is ended, and nothing of it is the next session's.

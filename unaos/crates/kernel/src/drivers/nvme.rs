@@ -194,6 +194,34 @@ struct Ctrl {
     until: diskcmd::Until,
     /// The I/O command a call left behind on the queue.
     lost: Option<u16>,
+    /// Where the reset under way stands, and its admin command that has no answer yet.
+    step: Step,
+    asked: Option<u16>,
+}
+
+/// The steps of a controller reset ([`come_back`]); each has the time the controller asks for, across calls (DISKBOUND, SR10860).
+#[derive(Clone, Copy, PartialEq)]
+enum Step {
+    /// None is under way.
+    Rest,
+    /// `CC.EN` was cleared.
+    Stop,
+    /// `CC.EN` was set.
+    Start,
+    /// IDENTIFY, and the two I/O queues.
+    Name,
+    Cq,
+    Sq,
+}
+
+/// Why the controller is not back.
+enum Back {
+    /// Its own time is not over: the next caller goes on with the same reset.
+    Later(&'static str),
+    /// It is over: the next caller begins another.
+    Failed(&'static str),
+    /// This disk is not to be used again.
+    Never(&'static str),
 }
 
 /// THE controller. Held only through [`with_ctrl`].
@@ -331,7 +359,13 @@ fn submit(c: &mut Ctrl, cmd: &mut [u32; 16], bytes: usize) -> Result<u32, NvmeEr
                 return Err(if kind == Kind::Read { NvmeErr::Busy } else { NvmeErr::Io });
             }
             h.missed();
-            done = recovered(c, Some(cid), hide != 0)?;
+            done = match recovered(c, Some(cid), hide != 0) {
+                Err(NvmeErr::Busy) if kind != Kind::Read => return Err(NvmeErr::Io), // it was sent: not Busy
+                r => r?,
+            };
+        }
+        if kind == Kind::Flush && diskcmd::inject::refuses() {
+            done = Done::Answered(0, 0x06); // generic status: internal error
         }
         match done {
             Done::Ok(dw0) => {
@@ -343,6 +377,9 @@ fn submit(c: &mut Ctrl, cmd: &mut [u32; 16], bytes: usize) -> Result<u32, NvmeEr
             }
             Done::Answered(sct, sc) => {
                 h.answered();
+                if kind == Kind::Flush {
+                    h.lose(); // FLUSHDOUBT (SR10861)
+                }
                 serial_println!("[nvme] cmd error opcode={:#04x} qid={} sct={} sc={:#04x}", opc, c.io.qid, sct, sc);
                 return Err(NvmeErr::Io);
             }
@@ -351,9 +388,6 @@ fn submit(c: &mut Ctrl, cmd: &mut [u32; 16], bytes: usize) -> Result<u32, NvmeEr
         }
     }
     serial_println!("[nvme] opcode={:#04x} given up: no answer; the disk stays open", opc);
-    if h.strike() {
-        close("it answers resets and no commands");
-    }
     Err(NvmeErr::Io)
 }
 
@@ -370,15 +404,24 @@ fn recovered(c: &mut Ctrl, lost: Option<u16>, deaf: bool) -> Result<Done, NvmeEr
             serial_println!("[nvme] recovered: {}", how);
             c.lost = None;
             h.quiet();
+            h.answered();
             Ok(late)
         }
-        Err((why, last)) => {
-            c.lost = None; // its queue is gone, or half gone: the next caller starts with the reset
-            serial_println!("[nvme] not back yet: {}", why);
-            if last || h.strike() {
-                close(why);
+        Err(back) => {
+            c.lost = None; // its queue is gone, or half gone: the next caller goes on with the reset
+            match back {
+                Back::Later(_) if diskcmd::turning() => {}
+                Back::Later(why) => serial_println!("[nvme] not back yet: {} (own_left_ms={})", why, h.reset_left()),
+                Back::Failed(why) => {
+                    serial_println!("[nvme] did not come back: {}", why);
+                    if h.strike() {
+                        close(why);
+                    }
+                }
+                Back::Never(why) => close(why),
             }
-            Err(NvmeErr::Io)
+            // Inside the reset's own time that is Busy: it says nothing against the disk.
+            Err(if h.resetting() { NvmeErr::Busy } else { NvmeErr::Io })
         }
     }
 }
@@ -389,7 +432,11 @@ fn settle(c: &mut Ctrl) -> Result<(), NvmeErr> {
     let render = diskcmd::on_render();
     if let Some(cid) = c.lost {
         let wait = if render { 0 } else { diskcmd::attempt_ms(Kind::Read, 0, c.until.left()) };
-        if !matches!(reap(c, false, cid, wait, 0), Done::Missed) {
+        let late = reap(c, false, cid, wait, 0);
+        if !matches!(late, Done::Missed) {
+            if matches!(late, Done::Answered(..)) {
+                health().lose(); // FLUSHDOUBT (SR10861): it may be the flush of the task that draws
+            }
             c.lost = None;
             health().quiet();
             return Ok(());
@@ -414,15 +461,15 @@ const SC_ABORTED: (u32, u32) = (0, 0x07);
 /// it counts only if the command's own completion then arrives, and that completion may be its real answer (the second
 /// value; `Done::Missed` = the command has to be issued again). Else the controller is disabled, which ends every
 /// command and all its DMA, and is brought up again with new queues; it must show the same namespace.
-/// `deaf`: a fixture hides the completion, so the Abort is not asked. `Err((why, true))`: the disk is not to be used again;
-/// `Err((why, false))`: it is not back inside [`diskcmd::RECOVER_MS`], and the next caller goes on.
-fn recover(c: &mut Ctrl, lost: Option<u16>, deaf: bool) -> Result<(&'static str, Done), (&'static str, bool)> {
+/// `deaf`: a fixture hides the completion, so the Abort is not asked. A call waits at most [`diskcmd::RESET_SHARE_MS`]; the
+/// controller has `CAP.TO`, across as many calls as that takes, and the next caller goes on where this one left the reset.
+fn recover(c: &mut Ctrl, lost: Option<u16>, deaf: bool) -> Result<(&'static str, Done), Back> {
     if diskcmd::inject::recovery_fails() {
-        return Err(("a fixture refuses it", true));
+        return Err(Back::Never("a fixture refuses it"));
     }
-    // It has its own share of the call, and every wait below is inside it.
-    c.until = c.until.first(diskcmd::RECOVER_MS);
-    if let Some(cid) = lost.filter(|_| !deaf) {
+    // Every wait below is inside the call's share.
+    c.until = c.until.first(diskcmd::reset_share());
+    if let Some(cid) = lost.filter(|_| !deaf && c.step == Step::Rest) {
         let mut cmd = [0u32; 16];
         cmd[0] = ADM_ABORT;
         cmd[10] = ((cid as u32) << 16) | IO_QID as u32;
@@ -436,16 +483,76 @@ fn recover(c: &mut Ctrl, lost: Option<u16>, deaf: bool) -> Result<(&'static str,
             }
         }
     }
-    health().reset();
-    if !enable(c) {
-        return Err(("the controller does not come back from its reset", false));
+    if c.step == Step::Rest {
+        health().reset(c.to_ms);
+        stop(c);
+        c.step = Step::Stop;
     }
-    let (nsze, shift) = identify_ns(c, c.idpage).ok_or(("no answer to IDENTIFY after the reset", false))?;
-    if (nsze, shift) != (c.nsze, c.lba_shift) {
-        return Err(("another namespace answers", true));
+    let r = come_back(c);
+    if !matches!(r, Err(Back::Later(_))) {
+        c.step = Step::Rest;
+        health().reset_over();
     }
-    create_io(c).ok_or(("the I/O queues were refused after the reset", false))?;
-    Ok(("controller reset, same namespace", Done::Missed))
+    r.map(|()| ("controller reset, same namespace", Done::Missed))
+}
+
+/// The reset under way, from the step it is at, as far as the call has time.
+fn come_back(c: &mut Ctrl) -> Result<(), Back> {
+    let (h, bar0) = (health(), c.bar0);
+    let late = |why| if h.reset_left() == 0 { Back::Failed(why) } else { Back::Later(why) };
+    if c.step == Step::Stop {
+        if !wait_ms(c.until.of(h.reset_left()), || r32(bar0, REG_CSTS) & CSTS_RDY == 0) {
+            return Err(late("the controller does not stop"));
+        }
+        h.reset_step(c.to_ms);
+        start(c);
+        c.step = Step::Start;
+    }
+    if c.step == Step::Start {
+        let up = || r32(bar0, REG_CSTS) & (CSTS_RDY | CSTS_CFS) != 0 && diskcmd::inject::reset_ready(h.reset_age());
+        if !wait_ms(c.until.of(h.reset_left()), up) {
+            return Err(late("the controller is not ready after its reset"));
+        }
+        if r32(bar0, REG_CSTS) & CSTS_CFS != 0 {
+            return Err(Back::Failed("the controller reports a fatal error"));
+        }
+        c.step = Step::Name;
+    }
+    if c.step == Step::Name {
+        ask(c, identify_cmd(c.idpage), "IDENTIFY after the reset")?;
+        if ns_at(c.idpage) != (c.nsze, c.lba_shift) {
+            return Err(Back::Never("another namespace answers"));
+        }
+        c.step = Step::Cq;
+    }
+    if c.step == Step::Cq {
+        ask(c, cq_cmd(c), "the I/O queues after the reset")?;
+        c.step = Step::Sq;
+    }
+    ask(c, sq_cmd(c), "the I/O queues after the reset")
+}
+
+/// One admin command of [`come_back`]; an earlier call may have sent it.
+fn ask(c: &mut Ctrl, mut cmd: [u32; 16], what: &'static str) -> Result<(), Back> {
+    let h = health();
+    let cid = match c.asked {
+        Some(cid) => cid,
+        None => {
+            h.reset_step(ADMIN_MS);
+            post(c, true, &mut cmd)
+        }
+    };
+    c.asked = Some(cid);
+    let bound = c.until.of(h.reset_left());
+    match reap(c, true, cid, bound, 0) {
+        Done::Missed if h.reset_left() != 0 => return Err(Back::Later(what)),
+        Done::Ok(_) => c.asked = None,
+        _ => {
+            c.asked = None;
+            return Err(Back::Failed(what));
+        }
+    }
+    Ok(())
 }
 
 /// `diskcmd::task_dead`: a controller that task `tid` had out comes back.
@@ -484,6 +591,11 @@ pub enum NvmeErr {
     Io,
 }
 
+/// One look at the reset under way (`diskcmd::reset_waited`).
+pub fn reset_turn() {
+    let _ = with_ctrl(0, 0, |_| Ok(()));
+}
+
 /// The ONE way [`CTRL`] is had: on loan, preemption off, a bounded try, never an unbounded spin. `f` runs on a disk that is
 /// open and a queue that is quiet: nothing touches the bounce before (BUFFEROWNED, SR10862).
 fn with_ctrl<R>(lba: u64, bytes: usize, f: impl FnOnce(&mut Ctrl) -> Result<R, NvmeErr>) -> Result<R, NvmeErr> {
@@ -492,12 +604,20 @@ fn with_ctrl<R>(lba: u64, bytes: usize, f: impl FnOnce(&mut Ctrl) -> Result<R, N
     // CPU while it holds `CTRL`: the yield and the at-once refusal are retired; the busy line's bounded path stays.
     let open = !crate::arch::irqs_masked();
     // if open { irqwait_yield(); }   (NVMEIRQWAIT Z49; retired by NVMEPREEMPTOFF Z52)
-    let at_once = diskcmd::on_render(); // SDHOLD (SR10844): the task that draws never waits for a held disk
+    let at_once = diskcmd::on_render() || diskcmd::turning(); // SDHOLD (SR10844): the task that draws never waits for a held disk
+    if diskcmd::save_over() {
+        return Err(if diskcmd::on_render() { NvmeErr::Busy } else { NvmeErr::Io }); // SAVEBOUND (SR10860): nothing is sent
+    }
+    let t0 = crate::arch::now_cycles();
     crate::drivers::block::hold::with(
         T_HOLD_MS,
         at_once,
         || CTRL.try_take(),
         |spun| {
+            if diskcmd::turning() {
+                return Err(NvmeErr::Busy);
+            }
+            diskcmd::queued(t0);
             let n = BUSY_REFUSED.fetch_add(1, Ordering::Relaxed) + 1;
             if n <= 4 {
                 serial_println!("[nvme] busy refused lba={} waited_ms={} bound_ms={} n={}", lba, spun / cycles_ms(1).max(1), T_HOLD_MS, n);
@@ -514,16 +634,17 @@ fn with_ctrl<R>(lba: u64, bytes: usize, f: impl FnOnce(&mut Ctrl) -> Result<R, N
                 }
                 c.sleep_ok = open;
                 let h = health();
+                diskcmd::queued(t0);
                 let until = h.out(bytes);
                 c.until = until;
                 if core::mem::take(&mut lent.stale) {
-                    c.lost = None; // the last holder's task died, and its queue indexes with it
-                    h.leave();
+                    (c.lost, c.asked, c.step) = (None, None, Step::Rest); // the last holder's task died, and its queue indexes with it
+                    h.holder_died();
                 }
                 let r = if h.is_left() { settle(c) } else { Ok(()) };
                 c.until = until;
                 let r = r.and_then(|()| f(c));
-                h.back();
+                h.done(bytes);
                 r
             }
             None => Err(NvmeErr::Io),
@@ -739,6 +860,8 @@ fn bring_up(bus: u8, slot: u8, func: u8, vend: u16, devid: u16, bar0: u64) -> Op
         sleep_ok: false,
         until: diskcmd::Until::never(),
         lost: None,
+        step: Step::Rest,
+        asked: None,
     };
 
     if !enable(&mut c) {
@@ -773,18 +896,36 @@ fn bring_up(bus: u8, slot: u8, func: u8, vend: u16, devid: u16, bar0: u64) -> Op
     Some(c)
 }
 
-/// Disable the controller (its firmware driver usually leaves it enabled; a recovery finds it so), give it empty admin
-/// and I/O rings, enable it. Both waits are `CAP.TO`'s, inside the call's bound. Once `CSTS.RDY` is 0 it touches no host memory.
-fn enable(c: &mut Ctrl) -> bool {
-    let (bar0, to_ms) = (c.bar0, c.until.of(c.to_ms));
-    let cc = r32(bar0, REG_CC);
+fn stop(c: &Ctrl) {
+    let cc = r32(c.bar0, REG_CC);
     if cc & CC_EN != 0 {
-        w32(bar0, REG_CC, cc & !CC_EN);
+        w32(c.bar0, REG_CC, cc & !CC_EN);
     }
+}
+
+/// The bring-up's: disable the controller (its firmware driver usually leaves it enabled), give it empty rings, enable it. Both
+/// waits are `CAP.TO`'s. Once `CSTS.RDY` is 0 it touches no host memory.
+fn enable(c: &mut Ctrl) -> bool {
+    let (bar0, to_ms) = (c.bar0, c.to_ms);
+    stop(c);
     if !wait_ms(to_ms, || r32(bar0, REG_CSTS) & CSTS_RDY == 0) {
         serial_println!("[nvme] disable timeout csts={:#010x} to_ms={}", r32(bar0, REG_CSTS), to_ms);
         return false;
     }
+    start(c);
+    let ready = wait_ms(to_ms, || r32(bar0, REG_CSTS) & (CSTS_RDY | CSTS_CFS) != 0);
+    let csts = r32(bar0, REG_CSTS);
+    if !ready || csts & CSTS_CFS != 0 || csts & CSTS_RDY == 0 {
+        serial_println!("[nvme] enable timeout csts={:#010x} to_ms={}", csts, to_ms);
+        return false;
+    }
+    true
+}
+
+/// Empty admin and I/O rings for a controller that has stopped, and `CC.EN`.
+fn start(c: &mut Ctrl) {
+    let bar0 = c.bar0;
+    c.asked = None;
     for q in [&mut c.admin, &mut c.io] {
         // SAFETY: the two rings are this driver's own pages, never freed, and the controller is disabled.
         unsafe {
@@ -800,52 +941,58 @@ fn enable(c: &mut Ctrl) -> bool {
     w64(bar0, REG_ACQ, c.admin.cq);
     w32(bar0, REG_CC, CC_IOCQES | CC_IOSQES);
     w32(bar0, REG_CC, CC_IOCQES | CC_IOSQES | CC_EN);
-    let ready = wait_ms(c.until.of(c.to_ms), || r32(bar0, REG_CSTS) & (CSTS_RDY | CSTS_CFS) != 0);
-    let csts = r32(bar0, REG_CSTS);
-    if !ready || csts & CSTS_CFS != 0 || csts & CSTS_RDY == 0 {
-        serial_println!("[nvme] enable timeout csts={:#010x} to_ms={}", csts, to_ms);
-        return false;
-    }
-    true
 }
 
-/// IDENTIFY namespace 1 (CNS 0) into the DMA page `at`: its size in blocks, and log2 of its block size.
-fn identify_ns(c: &mut Ctrl, at: u64) -> Option<(u64, u32)> {
+/// IDENTIFY namespace 1 (CNS 0) into the DMA page `at`.
+fn identify_cmd(at: u64) -> [u32; 16] {
     let mut cmd = [0u32; 16];
     cmd[0] = ADM_IDENTIFY;
     cmd[1] = 1;
     cmd[6] = at as u32;
     cmd[7] = (at >> 32) as u32;
-    let bound = c.until.of(ADMIN_MS);
-    admin(c, &mut cmd, bound).ok()?;
+    cmd
+}
+
+fn identify_ns(c: &mut Ctrl, at: u64) -> Option<(u64, u32)> {
+    admin(c, &mut identify_cmd(at), ADMIN_MS).ok()?;
+    Some(ns_at(at))
+}
+
+/// What [`identify_cmd`] brought: the namespace's size in blocks, and log2 of its block size.
+fn ns_at(at: u64) -> (u64, u32) {
     // SAFETY: `at` is one of this driver's own DMA pages and the command that wrote it has completed.
     let ns = unsafe { core::slice::from_raw_parts(at as *const u8, PAGE) };
     let mut nsze_b = [0u8; 8];
     nsze_b.copy_from_slice(&ns[0..8]);
     let lbaf_at = 128 + 4 * (ns[26] & 0x0F) as usize;
     let lbaf = u32::from_le_bytes([ns[lbaf_at], ns[lbaf_at + 1], ns[lbaf_at + 2], ns[lbaf_at + 3]]);
-    Some((u64::from_le_bytes(nsze_b), (lbaf >> 16) & 0xFF))
+    (u64::from_le_bytes(nsze_b), (lbaf >> 16) & 0xFF)
 }
 
 /// CREATE I/O CQ (qid 1, physically contiguous, interrupts on at vector 0 — NVMEMSIX, Z45), then CREATE I/O SQ on it.
 fn create_io(c: &mut Ctrl) -> Option<()> {
-    let bound = c.until.of(ADMIN_MS);
-    let qsz = ((c.io.depth - 1) as u32) << 16;
+    admin(c, &mut cq_cmd(c), ADMIN_MS).ok()?;
+    admin(c, &mut sq_cmd(c), ADMIN_MS).ok().map(|_| ())
+}
+
+fn cq_cmd(c: &Ctrl) -> [u32; 16] {
     let mut cmd = [0u32; 16];
     cmd[0] = ADM_CREATE_IO_CQ;
     cmd[6] = c.io.cq as u32;
     cmd[7] = (c.io.cq >> 32) as u32;
-    cmd[10] = qsz | IO_QID as u32;
+    cmd[10] = ((c.io.depth - 1) as u32) << 16 | IO_QID as u32;
     cmd[11] = 0b11; // PC=1, IEN=1, IV=0 (NVMEMSIX, Z45: MSI-X entry 0 / the one MSI message, shared with the idle admin CQ)
-    admin(c, &mut cmd, bound).ok()?;
+    cmd
+}
+
+fn sq_cmd(c: &Ctrl) -> [u32; 16] {
     let mut cmd = [0u32; 16];
     cmd[0] = ADM_CREATE_IO_SQ;
     cmd[6] = c.io.sq as u32;
     cmd[7] = (c.io.sq >> 32) as u32;
-    cmd[10] = qsz | IO_QID as u32;
+    cmd[10] = ((c.io.depth - 1) as u32) << 16 | IO_QID as u32;
     cmd[11] = ((IO_QID as u32) << 16) | 1; // CQID 1, PC=1
-    admin(c, &mut cmd, bound).ok()?;
-    Some(())
+    cmd
 }
 
 /// The one entry point. Called once from `arch::x86_64::pci::init`, behind the `nvme` feature.
@@ -1200,12 +1347,12 @@ pub fn buffer_word() -> u64 {
 /// scratch blocks of [`scratch_rw`], which are put back. `""` = right.
 #[cfg(feature = "witness")]
 pub fn retry_write_leg() -> &'static str {
-    let Some(dev) = crate::drivers::block::nvme_info() else { return "skip(no-disk)" };
+    let Some(dev) = crate::drivers::block::nvme_info() else { return "NOT-RUN(no-disk)" };
     let mn = with_ctrl(0, 0, |c| Ok(c.mn)).unwrap_or([0; 40]);
     let lba = dev.num_blocks.saturating_sub(SCRATCH_FROM_END);
     let rooted = crate::drivers::block::nvme_root_grant().is_some_and(|(a, b)| lba <= b && lba + SCRATCH_BLOCKS > a);
     if !mn.starts_with(QEMU_MN) || rooted || dev.num_blocks < SCRATCH_FROM_END * 2 {
-        return "skip(no-scratch)";
+        return "NOT-RUN(no-scratch)";
     }
     let mut orig = alloc::vec![0u8; dev.block_size as usize];
     if read_at(lba, &mut orig).is_err() {

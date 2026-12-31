@@ -44,6 +44,7 @@ pub const ROUTED: &[&str] = &[
 /// `true` when `line`'s verb runs on the shell task (a `<verb> --help` / `help` line is answered inline either way).
 pub fn routed(line: &str) -> bool {
     match line.split_whitespace().next() {
+        Some("install") => line.split_whitespace().nth(1) == Some("ssd"), // INSTALLSAYS: minutes long, and it only prints
         Some(v) => ROUTED.contains(&v) || crate::shell::program_word(v), // SHELLTASK2 (B474): a program word execs on the task
         None => false,
     }
@@ -515,6 +516,12 @@ mod imp {
     pub fn interrupt(console: &mut Console) -> bool {
         if !console.is_in_window() || LIVE.load(Acquire) == 0 {
             return false;
+        }
+        #[cfg(feature = "ahci-write")]
+        if crate::drivers::diskcmd::is_patient(TID.load(Acquire)) {
+            // INSTALLSAYS: a task killed between two writes leaves the write grant held and the disk half installed.
+            console.println("The install cannot be stopped halfway. It goes on.");
+            return true;
         }
         console.println("^C");
         if ABORT_TID.load(Acquire) != 0 {

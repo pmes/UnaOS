@@ -197,7 +197,7 @@ pub mod gap {
     }
 }
 
-fn session() -> bool {
+pub fn session() -> bool {
     #[cfg(feature = "login")]
     return OPEN.load(Ordering::Acquire) || crate::fs::users::session_uid().is_some();
     #[cfg(not(feature = "login"))]

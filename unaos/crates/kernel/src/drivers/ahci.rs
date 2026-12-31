@@ -137,9 +137,15 @@ const TFD_BSY: u32 = 1 << 7;
 
 const PIS_TFES: u32 = 1 << 30; // Task File Error Status
 
+/// `PxSERR.DIAG.X`, "exchanged": a COMINIT came, which a drive sends when it starts (AHCI 1.3.1 §3.3.12). `PxSERR.DIAG.N` (PhyRdy
+/// changed) is not asked: a link that only slept sets it too, and one that was lost comes back by a COMINIT.
+const SERR_X: u32 = 1 << 26;
+
 /// Serial ATA: `PxSIG` for a plain SATA disk. An ATAPI device signs `0xEB14_0101`, an enclosure
 /// service `0xC33C_0101`, a port multiplier `0x9669_0101` — this arc claims only the first.
 const SIG_SATA_DISK: u32 = 0x0000_0101;
+/// `PxSIG` before the device's first Register FIS has been received (AHCI 1.3.1 §3.3.9, its reset value).
+const SIG_NONE: u32 = 0xFFFF_FFFF;
 
 /// `PxSSTS.DET` value 3 — device present AND phy communication established. 1 is "presence detected
 /// but no communication", which is a link that never trained and is NOT a disk we can talk to.
@@ -188,8 +194,12 @@ const T_PORT_MS: u64 = 500;
 const T_LINK_MS: u64 = 1000;
 /// The IDENTIFY of the bring-up: one silent port must not hold the boot up (the command has two thirds of it).
 const T_CMD_PROBE_MS: u64 = 1_500;
-/// DISKSLOW (SR10840): after a link reset, how long the link may take to train. Used only by [`recover`].
-const T_RELINK_MS: u64 = 2_000;
+/// DISKBOUND (SR10860): after a link reset, how long the drive may take to come ready. AHCI names no figure and leaves it to the
+/// ATA standard, which allows a drive 31 s from a hardware reset to BSY=0 (ATA/ATAPI-7's reset protocol; read in descriptions of
+/// it, the standard itself was not at hand). A spinning disk uses many of them.
+const T_READY_MS: u64 = 31_000;
+/// Then its answer to IDENTIFY, which comes from its own memory.
+const T_NAME_MS: u64 = 4_000;
 
 // ── MMIO. `abar` is the identity-mapped physical ABAR; the window is mapped Uncacheable, so no
 // fence is needed between accesses on x86 (UC is strongly ordered).
@@ -495,6 +505,13 @@ fn issue_f(p: &AhciPort, cmd: u8, feat: u8, lba: u64, count: u16, bytes: usize, 
     // DISKSLOW (SR10840): a miss is recovered from and the same command issued once more, all inside the caller's loan
     // and, DISKBOUND (SR10860), inside the call's one bound.
     let (h, kind) = (dongle::health(p.port), kind_of(cmd, write));
+    // FLUSHDOUBT (SR10861): the drive restarted since the last command (its power failed, or another one is there): what its
+    // cache held is lost, and it is asked who it is.
+    if !dongle::marked(p.port) && (pr32(p.abar, p.port, P_SERR) & SERR_X != 0 || diskcmd::inject::restarts()) {
+        serial_println!("[ahci] port {} restarted by itself (PxSERR={:#010x})", p.port, pr32(p.abar, p.port, P_SERR));
+        h.restarted();
+        settle(p)?;
+    }
     if write {
         h.wrote();
     }
@@ -503,7 +520,11 @@ fn issue_f(p: &AhciPort, cmd: u8, feat: u8, lba: u64, count: u16, bytes: usize, 
             dongle::refused_marked(p.port, cmd);
             return Err(PortErr::Io);
         }
-        match issue_once(p, cmd, feat, lba, count, bytes, write, diskcmd::inject::hide()) {
+        let mut r = issue_once(p, cmd, feat, lba, count, bytes, write, diskcmd::inject::hide());
+        if kind == Kind::Flush && diskcmd::inject::refuses() {
+            r = Err(Fail::Answered);
+        }
+        match r {
             Ok(()) => {
                 h.answered();
                 if kind == Kind::Flush {
@@ -513,6 +534,9 @@ fn issue_f(p: &AhciPort, cmd: u8, feat: u8, lba: u64, count: u16, bytes: usize, 
             }
             Err(Fail::Answered) => {
                 h.answered();
+                if kind == Kind::Flush {
+                    h.lose(); // FLUSHDOUBT (SR10861)
+                }
                 return Err(PortErr::Io);
             }
             Err(Fail::Missed) if diskcmd::on_render() => {
@@ -524,7 +548,7 @@ fn issue_f(p: &AhciPort, cmd: u8, feat: u8, lba: u64, count: u16, bytes: usize, 
             Err(Fail::Missed) => {
                 h.missed();
                 if !dongle::recovered(p, cmd, recover(p)) {
-                    return Err(PortErr::Io);
+                    return Err(if kind == Kind::Read { unsent(h) } else { PortErr::Io }); // a read may be asked again
                 }
                 if p.until.left() < 100 {
                     break;
@@ -541,6 +565,12 @@ fn issue_f(p: &AhciPort, cmd: u8, feat: u8, lba: u64, count: u16, bytes: usize, 
 /// `Ok`: it is quiet, and its DMA buffer is the caller's. A command that came back by itself cost nothing.
 fn settle(p: &AhciPort) -> Result<(), PortErr> {
     let (abar, port, h) = (p.abar, p.port, dongle::health(p.port));
+    if h.must_reset() {
+        if diskcmd::on_render() {
+            return Err(PortErr::Busy);
+        }
+        return if dongle::recovered(p, 0, recover(p)) { Ok(()) } else { Err(unsent(h)) };
+    }
     let runs = || pr32(abar, port, P_CMD) & (PCMD_ST | PCMD_CR) == PCMD_ST | PCMD_CR;
     let done = || pr32(abar, port, P_CI) & 1 == 0 && pr32(abar, port, P_TFD) & (TFD_BSY | TFD_DRQ) == 0;
     let wait = if diskcmd::on_render() { 0 } else { diskcmd::attempt_ms(Kind::Read, 0, p.until.left()) };
@@ -552,7 +582,12 @@ fn settle(p: &AhciPort) -> Result<(), PortErr> {
         return Err(PortErr::Busy);
     }
     h.missed();
-    if dongle::recovered(p, 0, recover(p)) { Ok(()) } else { Err(PortErr::Io) }
+    if dongle::recovered(p, 0, recover(p)) { Ok(()) } else { Err(unsent(h)) }
+}
+
+/// The caller's command was not sent. While the reset is inside its own time that is Busy, and says nothing against the disk.
+fn unsent(h: &diskcmd::Health) -> PortErr {
+    if h.resetting() { PortErr::Busy } else { PortErr::Io }
 }
 
 /// How an attempt failed: the device said so, or it said nothing inside the bound.
@@ -561,55 +596,89 @@ enum Fail {
     Missed,
 }
 
+/// Why a disk is not back.
+enum Back {
+    /// Its own time is not over: the next caller goes on with the same reset.
+    Later(&'static str),
+    /// It is over: the next caller begins another.
+    Failed(&'static str),
+    /// This disk is not to be used again.
+    Never(&'static str),
+}
+
 /// ATA has no abort for a command that is not queued: clearing `PxCMD.ST` takes it off the port, and the link reset
 /// (COMRESET, `PxSCTL.DET` 1 then 0) makes the device drop it. AHCI 1.3.1 §10.4.2: the reset is sent even when the
 /// engine did not stop, which is one of the things it cures; but unless the engine HAS stopped by the end, and the same
 /// disk answers IDENTIFY, the port is not used again. The HBA reset is not tried: it would take the other ports with it.
 ///
-/// `Err((why, true))`: this disk is not to be used again. `Err((why, false))`: it is not back inside [`diskcmd::RECOVER_MS`],
-/// and the next caller goes on.
-fn recover(p: &AhciPort) -> Result<(), (&'static str, bool)> {
+/// A call waits for it at most [`diskcmd::RESET_SHARE_MS`]; the drive has [`T_READY_MS`], across as many calls as that takes. The
+/// next caller goes on where this one left it and sends no second COMRESET (DISKBOUND, SR10860).
+fn recover(p: &AhciPort) -> Result<(), Back> {
     let (abar, port) = (p.abar, p.port);
-    let until = p.until.first(diskcmd::RECOVER_MS);
+    let until = p.until.first(diskcmd::reset_share());
     let h = dongle::health(port);
     h.leave(); // until it is back
-    h.reset();
-    pw32(abar, port, P_CMD, pr32(abar, port, P_CMD) & !PCMD_ST);
-    wait_ms(until.of(T_PORT_MS), || pr32(abar, port, P_CMD) & PCMD_CR == 0);
-    pw32(abar, port, P_CMD, pr32(abar, port, P_CMD) | PCMD_FRE); // the device's first FIS after the reset must land
-    let sctl = pr32(abar, port, P_SCTL) & !0xF;
-    pw32(abar, port, P_SCTL, sctl | 1);
-    wait_ms(2, || false); // at least 1 ms
-    pw32(abar, port, P_SCTL, sctl);
-    if !wait_ms(until.of(T_RELINK_MS), || pr32(abar, port, P_SSTS) & 0xF == DET_PRESENT) {
-        return Err(("no link after the reset", false));
+    if !h.resetting() {
+        pw32(abar, port, P_CMD, pr32(abar, port, P_CMD) & !PCMD_ST);
+        wait_ms(until.of(T_PORT_MS), || pr32(abar, port, P_CMD) & PCMD_CR == 0);
+        pw32(abar, port, P_CMD, pr32(abar, port, P_CMD) | PCMD_FRE); // the device's first FIS after the reset must land
+        let sctl = pr32(abar, port, P_SCTL) & !0xF;
+        h.reset(T_READY_MS);
+        pw32(abar, port, P_SCTL, sctl | 1);
+        wait_ms(2, || false); // at least 1 ms
+        pw32(abar, port, P_SCTL, sctl);
     }
-    pw32(abar, port, P_SERR, pr32(abar, port, P_SERR));
-    pw32(abar, port, P_IS, pr32(abar, port, P_IS));
-    if !wait_ms(until.of(T_PORT_MS), || pr32(abar, port, P_CMD) & PCMD_CR == 0) {
-        return Err(("the command engine does not stop", false));
+    let failed = |why| {
+        h.reset_over();
+        Err(Back::Failed(why))
+    };
+    let late = |why| if h.reset_left() == 0 { failed(why) } else { Err(Back::Later(why)) };
+    let wait = |ready: &dyn Fn() -> bool| wait_ms(until.of(h.reset_left()), ready);
+    if !h.asked() {
+        if !wait(&|| pr32(abar, port, P_SSTS) & 0xF == DET_PRESENT) {
+            return late("no link after the reset");
+        }
+        // HERE, before the wait for ready: a controller may keep the drive's first status out of PxTFD until PxSERR.DIAG.X is
+        // clear, and then a clear that comes after that wait never comes. QEMU does not do so: no run in it can tell.
+        pw32(abar, port, P_SERR, pr32(abar, port, P_SERR));
+        pw32(abar, port, P_IS, pr32(abar, port, P_IS));
+        if !wait(&|| pr32(abar, port, P_CMD) & PCMD_CR == 0) {
+            return late("the command engine does not stop");
+        }
+        if !wait(&|| pr32(abar, port, P_TFD) & (TFD_BSY | TFD_DRQ) == 0 && diskcmd::inject::reset_ready(h.reset_age())) {
+            return late("the disk is still busy after the reset");
+        }
+        if pr32(abar, port, P_SIG) != SIG_SATA_DISK || !port_start(abar, port) {
+            return failed("the port does not start");
+        }
+        h.ask(T_NAME_MS);
+        let q = AhciPort { dma: p.idb, until, ..*p };
+        match issue_once(&q, ATA_IDENTIFY_DEVICE, 0, 0, 0, SECTOR_BYTES, false, 0) {
+            Ok(()) => {}
+            Err(Fail::Answered) => return failed("the disk refuses IDENTIFY"),
+            Err(Fail::Missed) => return late("no answer to IDENTIFY"),
+        }
+    } else {
+        // An earlier call sent the IDENTIFY and had no time left for the answer.
+        if !wait(&|| pr32(abar, port, P_CI) & 1 == 0 || pr32(abar, port, P_IS) & PIS_TFES != 0) {
+            return late("no answer to IDENTIFY");
+        }
+        if pr32(abar, port, P_IS) & PIS_TFES != 0 || pr32(abar, port, P_TFD) & TFD_ERR != 0 {
+            return failed("the disk refuses IDENTIFY");
+        }
     }
-    if !wait_ms(until.left(), || pr32(abar, port, P_TFD) & (TFD_BSY | TFD_DRQ) == 0) {
-        return Err(("the disk stays busy after the reset", false));
-    }
-    if pr32(abar, port, P_SIG) != SIG_SATA_DISK || !port_start(abar, port) {
-        return Err(("the port does not start", false));
-    }
-    let q = AhciPort { dma: p.idb, until, ..*p };
-    if issue_once(&q, ATA_IDENTIFY_DEVICE, 0, 0, 0, SECTOR_BYTES, false, 0).is_err() {
-        return Err(("no answer to IDENTIFY", false));
-    }
+    h.reset_over();
     let mut b = [0u8; SECTOR_BYTES];
     // SAFETY: `idb` is this port's own 512-byte DMA buffer, allocated at bring-up and never freed; the command that
     // wrote it has completed, and the caller has the port on loan.
     unsafe { core::ptr::copy_nonoverlapping(p.idb as *const u8, b.as_mut_ptr(), SECTOR_BYTES) };
     let id = decode_identity(&b);
     if (id.sectors, id.serial) != (p.num_sectors, p.serial) {
-        return Err(("another disk answers", true));
+        return Err(Back::Never("another disk answers"));
     }
     if diskcmd::inject::recovery_fails() {
         port_stop(abar, port);
-        return Err(("a fixture refuses it", true));
+        return Err(Back::Never("a fixture refuses it"));
     }
     h.quiet();
     Ok(())
@@ -712,7 +781,7 @@ fn issue_once(p: &AhciPort, cmd: u8, feat: u8, lba: u64, count: u16, bytes: usiz
             "[ahci] port {} command {:#04x} task-file error (PxIS={:#010x} PxTFD={:#010x} err={:#04x} [{}] PxSERR={:#010x})",
             port, cmd, is, tfd, (tfd >> 8) & 0xFF, ata_error_names(((tfd >> 8) & 0xFF) as u8), pr32(abar, port, P_SERR)
         );
-        if port_stop(abar, port) { pw32(abar, port, P_SERR, pr32(abar, port, P_SERR)); pw32(abar, port, P_IS, pr32(abar, port, P_IS)); if !port_start(abar, port) { dongle::health(port).leave(); } } else { dongle::health(port).leave(); } return Err(Fail::Answered); // CRAWLC: AHCI 1.3.1 §6.2.2.1 — on TFES the HBA halts with PxCI bit 0 still set; ST=0 (clears PxCI), clear SERR and IS, ST=1, so one ABORTed command (a SMART the drive refuses) does not refuse every later one as "slot 0 still busy"
+        if pr32(abar, port, P_SERR) & SERR_X != 0 { dongle::health(port).restarted(); } if port_stop(abar, port) { pw32(abar, port, P_SERR, pr32(abar, port, P_SERR)); pw32(abar, port, P_IS, pr32(abar, port, P_IS)); if !port_start(abar, port) { dongle::health(port).leave(); } } else { dongle::health(port).leave(); } return Err(Fail::Answered); // CRAWLC: AHCI 1.3.1 §6.2.2.1 — on TFES the HBA halts with PxCI bit 0 still set; ST=0 (clears PxCI), clear SERR and IS, ST=1, so one ABORTed command (a SMART the drive refuses) does not refuse every later one as "slot 0 still busy"
     }
     Ok(())
 }
@@ -840,7 +909,7 @@ pub fn read_run_at(port_ix: usize, lba: u64, buf: &mut [u8]) -> Result<(), PortE
     if port_ix >= MAX_AHCI_DISKS || buf.is_empty() {
         return Err(PortErr::Io);
     }
-    dongle::note_read();
+    dongle::note_read(port_ix);
     let whole = buf.len();
     for (i, c) in buf.chunks_mut(RUN_BYTES).enumerate() {
         let at = lba.checked_add((i * (RUN_BYTES / SECTOR_BYTES)) as u64).ok_or(PortErr::Io)?;
@@ -861,6 +930,51 @@ pub fn read_run_at(port_ix: usize, lba: u64, buf: &mut [u8]) -> Result<(), PortE
 /// How many ports this driver brought up and published.
 pub fn disk_count() -> usize {
     PORTS.iter().filter(|l| l.peek().is_some()).count()
+}
+
+/// Point a stopped port at a new command list and receive buffer; `None` when there is no memory for them.
+fn port_buffers(abar: u64, port: u8) -> Option<(u64, u64)> {
+    let (clb, fb) = (dma_alloc(CMDLIST_BYTES, CMDLIST_ALIGN), dma_alloc(FIS_BYTES, FIS_ALIGN));
+    if clb == 0 || fb == 0 {
+        return None;
+    }
+    let (clb_b, fb_b) = (bus_addr(clb), bus_addr(fb));
+    pw32(abar, port, P_CLB, (clb_b & 0xFFFF_FFFF) as u32);
+    pw32(abar, port, P_CLBU, (clb_b >> 32) as u32);
+    pw32(abar, port, P_FB, (fb_b & 0xFFFF_FFFF) as u32);
+    pw32(abar, port, P_FBU, (fb_b >> 32) as u32);
+    Some((clb, fb))
+}
+
+/// SATASIG: a device's signature comes in its first FIS, and a port takes no FIS in before it has a buffer and `PxCMD.FRE`. A
+/// firmware that started from a stick may have done neither for the disk. So receive it; if nothing comes, ask for it again
+/// with one link reset. The port is stopped, with its buffers set; it is left receiving.
+fn receive_signature(abar: u64, port: u8) -> u32 {
+    let come = || pr32(abar, port, P_SIG) != SIG_NONE;
+    pw32(abar, port, P_IE, 0);
+    pw32(abar, port, P_SERR, pr32(abar, port, P_SERR));
+    pw32(abar, port, P_CMD, pr32(abar, port, P_CMD) | PCMD_FRE);
+    if !wait_ms(T_LINK_MS, come) {
+        let sctl = pr32(abar, port, P_SCTL) & !0xF;
+        pw32(abar, port, P_SCTL, sctl | 1);
+        wait_ms(2, || false); // at least 1 ms
+        pw32(abar, port, P_SCTL, sctl);
+        wait_ms(T_LINK_MS, || pr32(abar, port, P_SSTS) & 0xF == DET_PRESENT);
+        pw32(abar, port, P_SERR, pr32(abar, port, P_SERR));
+        wait_ms(T_LINK_MS, come);
+    }
+    pr32(abar, port, P_SIG)
+}
+
+/// After bring-up: is a device linked whose signature was never taken in? Then a disk may be there that nobody is told of.
+/// `:: SATASIG: linked=1 unsigned=0 -> PASS ::`; a FAIL is said by every build.
+fn signatures(abar: u64, pi: u32) {
+    let linked = |p: &u8| pi & (1 << p) != 0 && pr32(abar, *p, P_SSTS) & 0xF == DET_PRESENT;
+    let n = (0..MAX_PORTS as u8).filter(linked).count();
+    let unsigned = (0..MAX_PORTS as u8).filter(linked).filter(|&p| pr32(abar, p, P_SIG) == SIG_NONE).count();
+    if unsigned != 0 || cfg!(feature = "witness") {
+        serial_println!(":: SATASIG: linked={} unsigned={} -> {} ::", n, unsigned, if unsigned == 0 { "PASS" } else { "FAIL" });
+    }
 }
 
 /// Bring up one implemented port, if it holds a plain SATA disk. Returns the registry index it took,
@@ -891,8 +1005,32 @@ fn bring_up_port(abar: u64, port: u8, cap: u32, next_ix: usize) -> Option<usize>
         return None;
     }
 
-    let sig = pr32(abar, port, P_SIG);
+    let mut buffers = None;
+    let mut sig = pr32(abar, port, P_SIG);
+    if sig == SIG_NONE {
+        let declined = |reason: &str| {
+            serial_println!(":: AHCI: selfcheck port={} identify=none sector0=none -> declined reason={} ::", port, reason);
+            DECLINED.fetch_add(1, core::sync::atomic::Ordering::Release);
+            None
+        };
+        if !port_stop(abar, port) {
+            return declined("port-does-not-stop");
+        }
+        buffers = port_buffers(abar, port);
+        if buffers.is_none() {
+            return declined("no-memory");
+        }
+        sig = receive_signature(abar, port);
+        serial_println!("[ahci] port {} signature not taken in by the firmware; received {:#010x}", port, sig);
+        if sig == SIG_NONE {
+            port_stop(abar, port);
+            return declined("no-signature");
+        }
+    }
     if sig != SIG_SATA_DISK {
+        if buffers.is_some() {
+            port_stop(abar, port);
+        }
         crate::bootlog_println!(
             "[ahci] port {} device present but PxSIG={:#010x} is not a plain SATA disk ({:#010x}) — skipped",
             port, sig, SIG_SATA_DISK
@@ -910,8 +1048,7 @@ fn bring_up_port(abar: u64, port: u8, cap: u32, next_ix: usize) -> Option<usize>
         return None;
     }
 
-    let clb = dma_alloc(CMDLIST_BYTES, CMDLIST_ALIGN);
-    let fb = dma_alloc(FIS_BYTES, FIS_ALIGN);
+    let (clb, fb) = buffers.or_else(|| port_buffers(abar, port)).unwrap_or((0, 0));
     let ctba = dma_alloc(CMDTBL_BYTES, CMDTBL_ALIGN);
     let dma = dma_alloc(RUN_BYTES, 4096);
     let idb = dma_alloc(SECTOR_BYTES, 4096);
@@ -921,12 +1058,6 @@ fn bring_up_port(abar: u64, port: u8, cap: u32, next_ix: usize) -> Option<usize>
         DECLINED.fetch_add(1, core::sync::atomic::Ordering::Release); return None; // BUSYACCOUNTS (SR10241): a device seen and not brought up is not "no disk" (LINE-NEUTRAL fold)
     }
 
-    let clb_b = bus_addr(clb);
-    let fb_b = bus_addr(fb);
-    pw32(abar, port, P_CLB, (clb_b & 0xFFFF_FFFF) as u32);
-    pw32(abar, port, P_CLBU, (clb_b >> 32) as u32);
-    pw32(abar, port, P_FB, (fb_b & 0xFFFF_FFFF) as u32);
-    pw32(abar, port, P_FBU, (fb_b >> 32) as u32);
     // Interrupts stay masked for the life of this driver — see the SCOPE block.
     pw32(abar, port, P_IE, 0);
     pw32(abar, port, P_SERR, pr32(abar, port, P_SERR));
@@ -1056,6 +1187,7 @@ pub fn probe() {
             next_ix = ix + 1;
         }
     }
+    signatures(abar, pi);
 
     crate::bootlog_println!(
         "[ahci] done: implemented-ports={} published={} (READ-ONLY arc — no WRITE opcode is compiled into this image)",
@@ -1194,7 +1326,7 @@ pub(crate) fn flush_at(port_ix: usize) -> Result<(), PortErr> {
 //   recover is marked; every later command on it is refused at once.
 // ═══════════════════════════════════════════════════════════════════════════════════════════════
 pub mod dongle {
-    use super::{cycles_ms, AhciPort, PortErr, PORTS, SECTOR_BYTES};
+    use super::{cycles_ms, AhciPort, Back, MAX_AHCI_DISKS, PortErr, PORTS, SECTOR_BYTES};
     use crate::drivers::diskcmd::{self, as_render, inject, on_render, Health, T_HOLD_MS};
     use core::sync::atomic::{AtomicU32, AtomicU64, Ordering::{AcqRel, Acquire, Relaxed}};
 
@@ -1203,7 +1335,7 @@ pub mod dongle {
     /// Ports whose refusal line was said (once each).
     static DEAD_SAID: AtomicU32 = AtomicU32::new(0);
     /// `read_block_at` calls this boot — the prefs leg's "did the stat reach this disk" counter.
-    static READS: AtomicU64 = AtomicU64::new(0);
+    static READS: [AtomicU64; MAX_AHCI_DISKS] = [const { AtomicU64::new(0) }; MAX_AHCI_DISKS];
     /// Commands that missed their bound, and recoveries that worked.
     static TIMEOUTS: AtomicU32 = AtomicU32::new(0);
     static RECOVERED: AtomicU32 = AtomicU32::new(0);
@@ -1218,13 +1350,13 @@ pub mod dongle {
     /// How many refusal lines a class prints before it only counts.
     const SAY_CAP: u32 = 4;
 
-    pub fn note_read() {
-        READS.fetch_add(1, Relaxed);
+    pub fn note_read(ix: usize) {
+        READS[ix].fetch_add(1, Relaxed);
     }
 
-    /// `read_block_at` calls so far this boot.
-    pub fn reads() -> u64 {
-        READS.load(Relaxed)
+    /// `read_block_at` calls so far this boot, on every disk but the one at `skip`.
+    pub fn reads(skip: Option<usize>) -> u64 {
+        READS.iter().enumerate().filter(|(i, _)| Some(*i) != skip).map(|(_, n)| n.load(Relaxed)).sum()
     }
 
     pub(super) fn marked(port: u8) -> bool {
@@ -1245,17 +1377,20 @@ pub mod dongle {
     }
 
     /// What [`super::recover`] came to, on one line. `true`: the port is back.
-    pub(super) fn recovered(p: &AhciPort, cmd: u8, r: Result<(), (&'static str, bool)>) -> bool {
+    pub(super) fn recovered(p: &AhciPort, cmd: u8, r: Result<(), Back>) -> bool {
         let port = p.port;
         match r {
             Ok(()) => {
                 RECOVERED.fetch_add(1, Relaxed);
+                health(port).answered();
                 serial_println!("[ahci] port {} recovered: link reset, same disk (cmd={:#04x})", port, cmd);
                 return true;
             }
-            Err((why, true)) => close(port, why),
-            Err((why, false)) => {
-                serial_println!("[ahci] port {} is not back yet: {} (cmd={:#04x})", port, why, cmd);
+            Err(Back::Never(why)) => close(port, why),
+            Err(Back::Later(_)) if diskcmd::turning() => {}
+            Err(Back::Later(why)) => serial_println!("[ahci] port {} is not back yet: {} (cmd={:#04x} own_left_ms={})", port, why, cmd, health(port).reset_left()),
+            Err(Back::Failed(why)) => {
+                serial_println!("[ahci] port {} did not come back: {} (cmd={:#04x})", port, why, cmd);
                 if health(port).strike() {
                     close(port, why);
                 }
@@ -1264,12 +1399,9 @@ pub mod dongle {
         false
     }
 
-    /// Every attempt of one command missed although the port came back each time.
+    /// Every attempt of one command missed although the port came back each time: that command is an error, the disk stays open.
     pub(super) fn gave_up(port: u8, cmd: u8) {
         serial_println!("[ahci] port {} cmd={:#04x} given up: no answer; the disk stays open", port, cmd);
-        if health(port).strike() {
-            close(port, "it answers resets and no commands");
-        }
     }
 
     fn close(port: u8, why: &str) {
@@ -1303,11 +1435,19 @@ pub mod dongle {
     /// touches the DMA buffer before (BUFFEROWNED, SR10862).
     pub(super) fn with_port<R>(port_ix: usize, lba: u64, bytes: usize, f: impl FnOnce(&AhciPort) -> Result<R, PortErr>) -> Result<R, PortErr> {
         let render = on_render();
+        if diskcmd::save_over() {
+            return Err(if render { PortErr::Busy } else { PortErr::Io }); // SAVEBOUND (SR10860): nothing is sent
+        }
+        let t0 = crate::arch::now_cycles();
         crate::drivers::block::hold::with(
             T_HOLD_MS,
-            render,
+            render || diskcmd::turning(),
             || PORTS[port_ix].try_take(),
             |spun| {
+                if diskcmd::turning() {
+                    return Err(PortErr::Busy);
+                }
+                diskcmd::queued(t0);
                 if render {
                     RENDER_SPIN_US.store(cycles_to_us(spun), Relaxed);
                     let n = RENDER_REFUSED.fetch_add(1, Relaxed) + 1;
@@ -1329,13 +1469,14 @@ pub mod dongle {
                     return Err(PortErr::Io);
                 }
                 let h = health(p.port);
+                diskcmd::queued(t0);
                 p.until = h.out(bytes);
                 let th = crate::arch::now_cycles();
                 if core::mem::take(&mut lent.stale) {
-                    h.leave(); // the last holder's task died: its command may still be on the port
+                    h.holder_died(); // its command may still be on the port
                 }
                 let r = if h.is_left() { super::settle(&p) } else { Ok(()) }.and_then(|()| f(&p));
-                h.back();
+                h.done(bytes);
                 let held = cycles_to_us(crate::arch::now_cycles().wrapping_sub(th));
                 drop(lent);
                 LAST_HOLD_US.store(held, Relaxed);
@@ -1343,6 +1484,13 @@ pub mod dongle {
                 r
             },
         )
+    }
+
+    /// One look at the reset under way on `port` (`diskcmd::reset_waited`).
+    pub fn reset_turn(port: u8) {
+        if let Some(ix) = PORTS.iter().position(|l| l.peek().is_some_and(|p| p.port == port)) {
+            let _ = with_port(ix, 0, 0, |_| Ok(()));
+        }
     }
 
     /// The first published disk: its registry index and HBA port.

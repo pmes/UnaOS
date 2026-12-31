@@ -703,7 +703,7 @@ pub fn read_block_usb_ix(ix: usize, lba: u64, buf: &mut [u8]) -> Result<usize, B
     let mut xhci = claim_xhci_for_io()?;
     let mark = usbshort::lay(xhci.storage_data_ptr_on(dev.slot_id), dev.block_size as usize);
     match xhci.storage_read10_on(dev.slot_id, disk.lun, read10_lba32("read-usb", lba)?, 1) { // LBA32 (SR15): refuse, never truncate — see `read10_lba32` at the file tail.
-        Ok(res) if res.status == CswStatus::Passed => {}
+        Ok(res) if res.status == CswStatus::Passed && res.residue == 0 => {}
         other => {
             io_cause_witness("read-usb", lba, other);
             return Err(BlockError::Io);
@@ -1207,9 +1207,7 @@ pub fn set_boot_volume_serial(serial: u32) {
 /// the volume the loader named?" — and `shell::vfs_mount_table` deliberately does not call it:
 /// `fs::bootdisk` finds the disk by comparing this kernel's `.text` against candidate files, so a
 /// board that boots off USB one flight and the onboard slot the next needs no hint and gets none.
-/// The sentence that used to end this doc ("Nothing keys behaviour off this getter") is therefore
-/// still true, and is kept: SDHC-4c's bound is the LBA extent, not an identity test, and the root's
-/// bound is a byte comparison, not a serial.
+/// It chooses between the FAT partitions of ONE disk (`fat::scan_gpt`): the comparison sees only the one that is mounted.
 pub fn boot_volume_serial() -> u32 {
     BOOT_VOLUME_SERIAL.load(core::sync::atomic::Ordering::Acquire)
 }
@@ -1382,7 +1380,7 @@ pub fn read_block(lba: u64, buf: &mut [u8]) -> Result<usize, BlockError> {
     let mut xhci = claim_xhci_for_io()?;
 
     match xhci.storage_read10(read10_lba32("read", lba)?, 1) { // LBA32 (SR15): refuse, never truncate — see `read10_lba32` at the file tail.
-        Ok(res) if res.status == CswStatus::Passed => {}
+        Ok(res) if res.status == CswStatus::Passed && res.residue == 0 => {}
         other => {
             // BOTEV: name the concrete SCSI/BOT cause once before it collapses into
             // `BlockError::Io` / `FatError::Io`.
@@ -1524,7 +1522,7 @@ pub fn read_blocks(lba: u64, buf: &mut [u8]) -> Result<usize, BlockError> {
     let xhci = &mut *loan;
     let mark = usbshort::lay(xhci.storage_data_ptr(), buf.len());
     match xhci.storage_read10(read10_lba32("read", lba)?, count as u16) { // LBA32 (SR15): the COUNTED form truncated the head argument, so a wrap walked `count` sectors of the wrong disk.
-        Ok(res) if res.status == CswStatus::Passed => {}
+        Ok(res) if res.status == CswStatus::Passed && res.residue == 0 => {}
         other => {
             io_cause_witness("read", lba, other);
             return Err(BlockError::Io);
@@ -1596,7 +1594,7 @@ pub fn read_blocks_usb_ix(ix: usize, lba: u64, buf: &mut [u8]) -> Result<usize, 
     let xhci = &mut *loan;
     let mark = usbshort::lay(xhci.storage_data_ptr_on(dev.slot_id), buf.len());
     match xhci.storage_read10_on(dev.slot_id, disk.lun, read10_lba32("read-usb", lba)?, count as u16) { // LBA32 (SR15): counted form, same rule as the single-block twin above.
-        Ok(res) if res.status == CswStatus::Passed => {}
+        Ok(res) if res.status == CswStatus::Passed && res.residue == 0 => {}
         other => {
             io_cause_witness("read-usb", lba, other);
             return Err(BlockError::Io);
@@ -3667,6 +3665,8 @@ pub fn ahci_denied_count() -> u32 {
 pub struct GrantHold {
     port: u8,
     kind: GrantKind,
+    /// [`losses`] of the disk when the grant was given.
+    since: u32,
 }
 
 #[cfg(all(target_arch = "x86_64", feature = "ahciroot"))]
@@ -3674,12 +3674,18 @@ impl GrantHold {
     pub fn port(&self) -> u8 {
         self.port
     }
+
+    /// FLUSHDOUBT (SR10861): is everything written under this grant on the medium? The disk's own answer, asked now.
+    pub fn saved(&self) -> bool {
+        let flushed = flush_ahci_port(self.port).is_ok();
+        flushed && losses(BlockHandle::Ahci { port: self.port }) == self.since
+    }
 }
 
 #[cfg(all(target_arch = "x86_64", feature = "ahciroot"))]
 impl Drop for GrantHold {
     fn drop(&mut self) {
-        let flushed = flush_ahci_port(self.port).is_ok();
+        let flushed = self.saved();
         crate::arch::without_interrupts(|| *AHCI_LIVE_GRANT.lock() = None);
         if self.kind != GrantKind::Root {
             serial_println!(
@@ -3715,7 +3721,7 @@ pub fn hold_ahci_grant(g: WriteGrant, kind: GrantKind) -> Option<GrantHold> {
     if kind != GrantKind::Root {
         serial_println!("[ahci] grant held port={} kind={} lba={}..{}", g.port(), kind.tag(), g.first_lba(), g.last_lba());
     }
-    Some(GrantHold { port: g.port(), kind })
+    Some(GrantHold { port: g.port(), kind, since: losses(BlockHandle::Ahci { port: g.port() }) })
 }
 
 /// AHCIROOT: the boot's root hold — kept for the life of the boot (the hold is leaked on purpose:
@@ -4297,7 +4303,8 @@ impl Drop for BlockLoan {
     fn drop(&mut self) {
         // The put first (XhciLoan's masked O(1) put), while this CPU is still preempt-off; then the publication is
         // withdrawn (only if it is still ours) and the count released.
-        #[cfg(target_arch = "x86_64")] let shed = loan_shed_take(); drop(self.loan.take()); // XHCILOANFAILHOLD (Z66): the shed mark is read BEFORE the put (still held: no other block loan can exist to clear it)
+        #[cfg(target_arch = "x86_64")] let (shed, held) = (loan_shed_take(), loan_held_take()); drop(self.loan.take()); // LOANHOLD (SR10997): the hold is read before the put too: once the loan is free, another CPU's take writes ITS hold in the one word, and this CPU's count would never be given back
+        // XHCILOANFAILHOLD (Z66): the shed mark is read BEFORE the put (still held: no other block loan can exist to clear it)
         #[cfg(target_arch = "x86_64")]
         { if self.tag == 0 { return; } if shed { return; } // XHCILOANPTPCOPY (Z69): a demoted (claim-only) loan holds no count and no publication. XHCILOANFAILHOLD (Z66): a shed loan already withdrew its publication and released its count (`xhci_loan_shed`)
             let _ = BLOCK_LOAN_CPU.compare_exchange(
@@ -4306,7 +4313,7 @@ impl Drop for BlockLoan {
                 core::sync::atomic::Ordering::AcqRel,
                 core::sync::atomic::Ordering::Relaxed,
             );
-            loan_held_put(); // PREEMPTOFFX86STALEDROP (rmbp-ledger B1069): the take's hold, epoch carried
+            held.map(crate::arch::sched::preemptoff::put); // PREEMPTOFFX86STALEDROP (rmbp-ledger B1069): the take's hold, epoch carried
         }
         #[cfg(not(target_arch = "x86_64"))]
         let _ = self.tag;
@@ -4535,7 +4542,7 @@ impl BlockLoan {
                     core::sync::atomic::Ordering::Relaxed,
                 );
                 self.tag = 0;
-                loan_held_put(); // PREEMPTOFFX86STALEDROP (rmbp-ledger B1069)
+                loan_held_take().map(crate::arch::sched::preemptoff::put); // PREEMPTOFFX86STALEDROP (rmbp-ledger B1069)
             }
         }
     }
@@ -4751,7 +4758,7 @@ fn say_loan_refusal(who: &str, code: u8, t0: u64) {
     if !LOAN_REFUSAL_SAID.swap(true, core::sync::atomic::Ordering::AcqRel) {
         let us = crate::arch::now_cycles().wrapping_sub(t0).saturating_mul(1000) / wait::cycles_ms(1).max(1);
         serial_println!(
-            "[xhci] loan masked claim -> Busy who={} why={} waited_us={} (PREEMPTOFFXHCILOAN Z62, first refusal, once)",
+            "[xhci] loan masked claim -> Busy who={} why={} waited_us={}",
             who,
             loan_why_word(code),
             us
@@ -4818,11 +4825,11 @@ pub fn xhci_loan_shed(rung: &'static str, gate_ms: u64) {
     if BLOCK_LOAN_CPU.compare_exchange(me, 0, Ordering::AcqRel, Ordering::Relaxed).is_err() {
         return;
     }
-    loan_held_put(); // PREEMPTOFFX86STALEDROP (rmbp-ledger B1069): the take's hold, from the static (the shed never sees the BlockLoan)
+    loan_held_take().map(crate::arch::sched::preemptoff::put); // PREEMPTOFFX86STALEDROP (rmbp-ledger B1069): the take's hold, from the static (the shed never sees the BlockLoan)
     LOAN_SHED.store(true, Ordering::Release);
     if LOAN_SHED_N.fetch_add(1, Ordering::Relaxed) == 0 {
         serial_println!(
-            "[xhci] loan shed cpu={} rung={} waited_ms={} (XHCILOANFAILHOLD Z66, first shed, once)",
+            "[xhci] loan shed cpu={} rung={} waited_ms={}",
             me - 1,
             rung,
             waited_ms
@@ -5291,7 +5298,7 @@ fn loan_ptp_yield_wait() -> bool {
             if let Some(t) = crate::arch::sched::current_id() {
                 if loan_ptp_marked(t) && t != LOAN_YIELD_HOLDER.load(Ordering::Acquire) { loan_ptp_refused_note(t); // XHCILOANPTPYIELDPTPMARKMANY (Z100): the mark set. XHCILOANPTPYIELDWAITCOUNT (Z108): the refused task's mark slot bit (LINE-NEUTRAL)
                     if !PTP_WAIT_SAID.swap(true, Ordering::Relaxed) {
-                        serial_println!("[xhci] ptp wait why=ptp-yield who=ptp (XHCILOANPTPYIELDPTPWAIT Z90, first wait, once)");
+                        serial_println!("[xhci] ptp wait why=ptp-yield who=ptp");
                     }
                     return true;
                 }
@@ -5321,14 +5328,11 @@ fn loan_held_set(h: crate::arch::sched::preemptoff::Held) {
     LOAN_HELD.store(h.into_word(), core::sync::atomic::Ordering::Release);
 }
 
-/// B1069: give the live block loan's hold back (once: the word is swapped to 0), through `preemptoff::put`.
+/// B1069: the live block loan's hold, to give back through `preemptoff::put` (once: the word is swapped to 0). Read only
+/// while the loan is still held (SR10997).
 #[cfg(target_arch = "x86_64")]
-#[inline]
-fn loan_held_put() {
-    let w = LOAN_HELD.swap(0, core::sync::atomic::Ordering::AcqRel);
-    if let Some(h) = crate::arch::sched::preemptoff::Held::from_word(w) {
-        crate::arch::sched::preemptoff::put(h);
-    }
+fn loan_held_take() -> Option<crate::arch::sched::preemptoff::Held> {
+    crate::arch::sched::preemptoff::Held::from_word(LOAN_HELD.swap(0, core::sync::atomic::Ordering::AcqRel))
 }
 
 // ══════════ XHCILOANPTPYIELDPTPMARKMANY (zenbook-ledger Z100) — the PTP yield mark is a set of task ids, not one word ══════════
@@ -6120,7 +6124,8 @@ pub fn flushes_done() -> u64 {
 /// FLUSHDOUBT (LEDGER SR10861): how often this boot the disk under `handle` was reset while it held writes that no flush had
 /// covered. They may be gone, and a later flush answers Ok all the same: its cache is empty. So who writes and then asks for
 /// a [`barrier`] compares this number with what it was before the first write; when it moved, the writes are NOT on the medium
-/// whatever the barrier said. A drive that missed a flush is counted here too.
+/// whatever the barrier said. A flush that the drive answered with an error is counted too: it may have dropped the block it
+/// could not write. A command that an NVMe Abort took back is not: the controller kept its cache.
 #[allow(unused_variables)]
 pub fn losses(handle: BlockHandle) -> u32 {
     match handle {
@@ -6175,7 +6180,7 @@ fn refused_sectors(dev: BlockDeviceInfo) -> usize {
 
 /// A stick may answer a READ with less than was asked and still say it passed; what is left of the driver's buffer is then
 /// the read before. The end of the buffer is marked before the command, and a mark that is still there after it is an
-/// error. The residue the stick reports is not asked: some sticks report one after a whole read. x86_64 only: DMA sees the
+/// error. The reads also refuse a residue: the driver gives the controller's count there, not the stick's claim. x86_64 only: DMA sees the
 /// CPU's stores there, and on aarch64 a mark in the cache could be written back over the data (QUEUE USBSHORTARM).
 pub mod usbshort {
     use super::BlockError;

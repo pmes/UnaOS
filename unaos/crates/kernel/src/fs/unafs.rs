@@ -314,7 +314,7 @@ impl SectorDevice for SdSectorDevice {
                 buf.len()
             )));
         }
-        self.own_disk()?; #[cfg(feature = "witness")] writeheal::refuse(lba, 1, true)?; let r = on_disk(|| handle_write(self.handle, lba, buf)); #[cfg(all(target_arch = "x86_64", feature = "wc"))] { rawrote::warm_drop(lba, 1); }
+        self.own_disk()?; let _writing = super::copywatch::writing(lba, buf.len()); #[cfg(feature = "witness")] writeheal::refuse(lba, 1, true)?; let r = on_disk(|| handle_write(self.handle, lba, buf)); #[cfg(all(target_arch = "x86_64", feature = "wc"))] { rawrote::warm_drop(lba, 1); }
         if let Err(e) = &r { writeheal::refused(self.handle, e); writeheal::unsure(self.handle, e); }
         match &r { Ok(()) => self.ra.write_through(lba, buf), Err(_) => self.ra.invalidate() } // BOOT80: the window stays true to the medium
         match r {
@@ -350,7 +350,7 @@ impl SectorDevice for SdSectorDevice {
     /// medium like the single-sector path (the K8a ordering note on `flush` below holds unchanged);
     /// the read-ahead window is refreshed with what landed, and dropped if the write failed part-way.
     fn write_sectors(&mut self, lba: u64, buf: &[u8]) -> Result<(), SectorError> {
-        self.own_disk()?; #[cfg(feature = "witness")] writeheal::refuse(lba, buf.len() as u64 / 512, true)?; let r = on_disk(|| handle_write_multi(self.handle, lba, buf)); #[cfg(all(target_arch = "x86_64", feature = "wc"))] { rawrote::warm_drop(lba, (buf.len() as u64).div_ceil(512)); }
+        self.own_disk()?; let _writing = super::copywatch::writing(lba, buf.len()); #[cfg(feature = "witness")] writeheal::refuse(lba, buf.len() as u64 / 512, true)?; let r = on_disk(|| handle_write_multi(self.handle, lba, buf)); #[cfg(all(target_arch = "x86_64", feature = "wc"))] { rawrote::warm_drop(lba, (buf.len() as u64).div_ceil(512)); }
         match &r {
             Ok(()) => self.ra.write_through(lba, buf),
             Err(_) => self.ra.invalidate(),
@@ -703,10 +703,17 @@ fn handle_kind_name(handle: block::BlockHandle) -> &'static str {
     }
 }
 
+/// Are these two names of one disk?
+pub fn one_disk(a: block::BlockHandle, b: block::BlockHandle) -> bool {
+    a == b || handle_info(a).zip(handle_info(b)).is_some_and(|(x, y)| crate::fs::fat::same_device(&x, &y))
+}
+
 /// UNAFSBIND: the handle the live cached mount is riding, or `None` if no mount is currently bound.
 /// A read-only peek (masked, like every `MOUNT` touch); it never triggers the lazy bind.
-pub fn mount_bound_handle() -> Option<block::BlockHandle> { #[cfg(all(target_arch = "x86_64", feature = "wc"))] { if !crate::video::renderwedge::wait_unlocked(&MOUNT, crate::video::renderwedge::W_UNAFS) { return None; } } #[cfg(all(target_arch = "x86_64", feature = "wc"))] let _tk = lockcensus::Take::peek(&MOUNT); // F39UNAFSLOCKONE (B1125): the peek censused (:639 untouched; LINE-NEUTRAL). TRASHLOCK (B523): RENDERWEDGE's bounded pre-wait (B520 :793's shape) — the render task never spins unbounded on MOUNT here; past MOUNT_BOUND_MS `[render] wait-timeout what=unafs-mount` and "none bound". ⚠ SAME-LINE fold: :639's `MOUNT.lock()` keeps its line and column
-    crate::arch::without_interrupts(|| MOUNT.lock().as_ref().map(|b| b.handle))
+pub fn mount_bound_handle() -> Option<block::BlockHandle> {
+    #[cfg(all(target_arch = "x86_64", feature = "wc"))]
+    let _tk = lockcensus::Take::peek(&MOUNT); // F39UNAFSLOCKONE (B1125): the peek censused
+    mount_look(|b| b.map(|b| b.handle)).flatten()
 }
 
 /// UNAFSBIND: the lazy bind — locate, mount and NAME the volume [`with_unafs`] will serve.
@@ -733,6 +740,7 @@ pub fn mount_bound_handle() -> Option<block::BlockHandle> { #[cfg(all(target_arc
 /// name of record — vfs.rs mounts `NativeBackend::new("native")`), `handle=` the disk it rode.
 fn bind_mount() -> Result<BoundMount, MountError> { bind_count(); bind_seen_reset(); #[cfg(all(target_arch = "x86_64", feature = "wc"))] debug_assert!(crate::arch::sched::current_id().map_or(true, |t| !crate::lockowner::held_by(crate::lockowner::UNAFS, t)), "MOUNTSTACK (B846): bind_mount under the MOUNT hold"); // POISON2 (B846) MOUNTSTACK: with the ticket the bind runs BEFORE the masked hold (`prebind`, file tail); a bind under it is a bug. LINE-NEUTRAL append
     #[cfg(all(target_arch = "x86_64", feature = "ahciroot"))] if let Some(port) = crate::install::ahciroot::root_port() { if let Ok(fs) = bind_try(block::BlockHandle::Ahci { port }) { return Ok(BoundMount { handle: block::BlockHandle::Ahci { port }, fs, stale: false, _edge: crate::fs::mountcache::Edge::new() }); } } #[cfg(all(target_arch = "x86_64", feature = "nvme"))] if block::nvme_root_grant().is_some() { if let Ok(fs) = bind_try(block::BlockHandle::Nvme) { return Ok(BoundMount { handle: block::BlockHandle::Nvme, fs, stale: false, _edge: crate::fs::mountcache::Edge::new() }); } } // AHCIROOT (B332) M4: the root-granted SSD binds FIRST — SSD root over card root; silent (the UNAFSX86 line names it)
+    let global_shut = !crate::fs::sysdisk::may_bind(block::BlockHandle::Global);
     let global_err = match bind_unheld(block::BlockHandle::Global) {
         Ok(fs) => {
             serial_println!(
@@ -762,7 +770,15 @@ fn bind_mount() -> Result<BoundMount, MountError> { bind_count(); bind_seen_rese
         if !bind_probe_admitted(handle) {
             continue;
         }
-        match bind_unheld(handle) {
+        // BINDALIAS (SR10490): the system's disk may be chosen while this walk runs. A stick is `Global` and `Usb`: refused under the
+        // first name and opened under the second, it would not be found again as the root's disk, and `/` would be the FAT. So the
+        // walk begins again when `Global` may be opened now. Asked after `handle` was allowed: never one allowed and the other not.
+        let allowed = crate::fs::sysdisk::may_bind(handle);
+        if allowed && global_shut && crate::fs::sysdisk::may_bind(block::BlockHandle::Global) {
+            serial_println!("[unafsbind] the system's disk was chosen meanwhile: asked again from the first");
+            return bind_mount();
+        }
+        match if allowed { bind_try(handle) } else { bind_shut(handle) } {
             Ok(fs) => {
                 serial_println!(
                     ":: [unafsbind] mount=native handle={} ::",
@@ -923,6 +939,9 @@ enum Attempt<R> {
     /// Another task took the commit ticket between the wait for it and this hold: nothing was tried.
     #[cfg(all(target_arch = "x86_64", feature = "wc"))]
     Taken,
+    /// Another task took the mount first: wait again. Nothing was touched.
+    #[cfg(all(target_arch = "x86_64", feature = "wc"))]
+    Held,
 }
 
 /// Run `f` against the one coherent mount, mounting on demand.
@@ -939,8 +958,8 @@ enum Attempt<R> {
 /// UNAFSTXN: `f` is `FnMut` rather than `FnOnce` because a transaction that dies on a transient
 /// `Busy` is RESTARTED — see [`with_unafs`]'s restart loop and [`TXN_BUSY_ATTEMPTS`].
 fn with_unafs_attempt<R>(f: &mut impl FnMut(&mut KernelUnaFS) -> R, arm: bool, #[cfg(all(target_arch = "x86_64", feature = "wc"))] tk: &lockcensus::Take) -> Attempt<R> {
-    attempt_span(arm, || { #[cfg(all(target_arch = "x86_64", feature = "wc"))] { if !crate::video::renderwedge::wait_unlocked(&MOUNT, crate::video::renderwedge::W_UNAFS) { return Attempt::Settled(Err(MountError::Busy)); } } #[cfg(all(target_arch = "x86_64", feature = "wc"))] let _rel = tk.release(); // RENDERWEDGE (B520): the RENDER task's acquire of the mount is bounded (MOUNT_BOUND_MS) — f28's wedge was this masked spin with no bound; past it `[render] wait-timeout what=unafs-mount` and a clean Busy (nothing was touched). Every other caller is unchanged. ⚠ SAME-LINE fold: line :794's `MOUNT.lock()` keeps its line and column (its `#[track_caller]` site)
-        let mut guard = MOUNT.lock(); #[cfg(all(target_arch = "x86_64", feature = "wc"))] { tk.took(); }                         let _own = crate::lockowner::own(crate::lockowner::UNAFS); #[cfg(all(target_arch = "x86_64", feature = "wc"))] if splitwrite::ticket_foreign() { return Attempt::Taken; } #[cfg(target_arch = "x86_64")] mount_poison_check(&mut *guard); // POISON2 (B846) MOUNTPOISON: a dead holder's mark discards the in-RAM instance before anything reads it (file tail; LINE-NEUTRAL, before this comment). UNAFSWRITE (B825): another task's commit is writing with MOUNT released — leave MOUNT untouched and restart (LINE-NEUTRAL, before this comment). STACKGUARD2 (B403): the holder, released if it overflows mid-transaction
+    attempt_span(arm, || { #[cfg(all(target_arch = "x86_64", feature = "wc"))] let _rel = tk.release(); // SAVEBOUND (SR10860): the caller waited for the mount BEFORE this mask (`renderwedge::Turn`); in here it is tried once, so nobody spins masked on it, and the render task never
+        #[cfg(all(target_arch = "x86_64", feature = "wc"))] let mut guard = match MOUNT.try_lock() { Some(g) => g, None => return Attempt::Held }; #[cfg(not(all(target_arch = "x86_64", feature = "wc")))] let mut guard = MOUNT.lock(); #[cfg(all(target_arch = "x86_64", feature = "wc"))] { tk.took(); } let _own = crate::lockowner::own(crate::lockowner::UNAFS); #[cfg(all(target_arch = "x86_64", feature = "wc"))] if splitwrite::ticket_foreign() { return Attempt::Taken; } #[cfg(target_arch = "x86_64")] mount_poison_check(&mut *guard); // POISON2 (B846) MOUNTPOISON: a dead holder's mark discards the in-RAM instance before anything reads it (file tail; LINE-NEUTRAL, before this comment). UNAFSWRITE (B825): another task's commit is writing with MOUNT released — leave MOUNT untouched and restart (LINE-NEUTRAL, before this comment). STACKGUARD2 (B403): the holder, released if it overflows mid-transaction
         // UNAFSTXN: open the attempt's contention window, INSIDE the hold. Clearing it before the
         // acquire would be an SMP bug: a core waiting on `MOUNT` would wipe the latch belonging to
         // the transaction currently running under it. Under the lock the flag is serialized with
@@ -1052,16 +1071,14 @@ fn with_unafs_attempt<R>(f: &mut impl FnMut(&mut KernelUnaFS) -> R, arm: bool, #
 /// the caller left us unmasked, and spin-hint otherwise. Either way the wait is OUTSIDE the
 /// attempt's own `without_interrupts` span: the F1–F4 rule that no masked span may wait on a driver
 /// lock is not weakened by this loop, it is what the loop is built out of.
-#[track_caller] pub fn with_unafs<R>(f: impl FnMut(&mut KernelUnaFS) -> R) -> Result<R, MountError> { with_unafs_arm(f, false) } #[track_caller] #[inline(always)] fn with_unafs_arm<R>(mut f: impl FnMut(&mut KernelUnaFS) -> R, read: bool) -> Result<R, MountError> { // UNAFSREADUNMASKED (B1035): with_unafs = the masked arm; with_unafs_read (file tail) = the same loop, read = true (LINE-NEUTRAL, code first)
-    let mut start = crate::arch::now_cycles(); let _np = crate::drivers::block::NoPark::hold(); // BLKBUSY (SR10274): an attempt runs masked under MOUNT, so no claim inside it parks (its 8 restarts stay as before). LINE-NEUTRAL
+#[track_caller] pub fn with_unafs<R>(f: impl FnMut(&mut KernelUnaFS) -> R) -> Result<R, MountError> { with_unafs_arm(f, false) } #[track_caller] #[inline(always)] fn with_unafs_arm<R>(mut f: impl FnMut(&mut KernelUnaFS) -> R, read: bool) -> Result<R, MountError> { #[cfg(target_arch = "x86_64")] let _save = crate::drivers::diskcmd::saving(); loop { reset_waited(); match with_unafs_loop(&mut f, read) { Err(MountError::Busy) if reset_waited() => {} r => return r } } } #[track_caller] #[inline(always)] fn with_unafs_loop<R>(mut f: impl FnMut(&mut KernelUnaFS) -> R, read: bool) -> Result<R, MountError> { // UNAFSREADUNMASKED (B1035): with_unafs = the masked arm; with_unafs_read (file tail) = the same loop, read = true (LINE-NEUTRAL, code first)
+    let mut start = crate::arch::now_cycles(); #[cfg(all(target_arch = "x86_64", feature = "wc"))] let turn = crate::video::renderwedge::Turn::new(); let _np = crate::drivers::block::NoPark::hold(); // BLKBUSY (SR10274): an attempt runs masked under MOUNT, so no claim inside it parks (its 8 restarts stay as before). LINE-NEUTRAL
     let budget = crate::arch::hw_wait_budget();
     let mut restarts: u32 = 0;
-    let mut tries: u32 = 0;
     #[cfg(all(target_arch = "x86_64", feature = "wc"))]
     let waited = splitwrite::TicketWait::new(); // one clock for the whole call: a lost race is waited for again, not counted (SR10885, review M1)
-    while tries < TXN_BUSY_ATTEMPTS {
-        tries += 1;
-        #[cfg(all(target_arch = "x86_64", feature = "wc"))] { let w = crate::arch::now_cycles(); if !waited.wait() { break; } start = start.wrapping_add(crate::arch::now_cycles().wrapping_sub(w)); } if let Err(e) = prebind() { note_txn_restarts(restarts, true); return Err(e); } match { let t_mask = crate::hidstall::now_us(); #[cfg(all(target_arch = "x86_64", feature = "wc"))] let tk = lockcensus::Take::open_at(t_mask);                                                                                                                                   let arm = attempt_arm(read); #[cfg(all(target_arch = "x86_64", feature = "wc"))] let a = with_unafs_attempt(&mut f, arm, &tk);                 #[cfg(not(all(target_arch = "x86_64", feature = "wc")))] let a = with_unafs_attempt(&mut f, arm); note_attempt(arm, t_mask); #[cfg(all(target_arch = "x86_64", feature = "wc"))] { drop(tk); }                                 a } { // HIDSTALL (B485): the attempt's IRQ-masked span, on the stall line as `masked_ms=`
+    loop {
+        #[cfg(all(target_arch = "x86_64", feature = "wc"))] { let t0 = crate::arch::now_cycles(); let mine = waited.wait(&turn); crate::drivers::diskcmd::drawing_waited(t0); if !mine { break; } start = start.wrapping_add(crate::arch::now_cycles().wrapping_sub(t0)); } if let Err(e) = prebind() { note_txn_restarts(restarts, true); return Err(e); } match { #[cfg(all(target_arch = "x86_64", feature = "wc"))] let t_wait = crate::hidstall::now_us(); #[cfg(all(target_arch = "x86_64", feature = "wc"))] { let t0 = crate::arch::now_cycles(); let free = turn.wait(&MOUNT, crate::video::renderwedge::W_UNAFS); crate::drivers::diskcmd::drawing_waited(t0); if !free { break; } } let t_mask = crate::hidstall::now_us(); #[cfg(all(target_arch = "x86_64", feature = "wc"))] let tk = lockcensus::Take::open_at(t_wait);                                                                                                                                   let arm = attempt_arm(read); #[cfg(all(target_arch = "x86_64", feature = "wc"))] let a = with_unafs_attempt(&mut f, arm, &tk);                 #[cfg(not(all(target_arch = "x86_64", feature = "wc")))] let a = with_unafs_attempt(&mut f, arm); note_attempt(arm, t_mask); #[cfg(all(target_arch = "x86_64", feature = "wc"))] { drop(tk); }                                 a } { // HIDSTALL (B485): the attempt's IRQ-masked span, on the stall line as `masked_ms=`
             Attempt::Settled(out) => {
                 if restarts > 0 {
                     note_txn_restarts(restarts, true);
@@ -1073,18 +1090,23 @@ fn with_unafs_attempt<R>(f: &mut impl FnMut(&mut KernelUnaFS) -> R, arm: bool, #
                 writeheal::tell();
                 return out;
             }
+            #[cfg(all(target_arch = "x86_64", feature = "wc"))]
+            Attempt::Held => continue,
             Attempt::Restart => {}
             #[cfg(all(target_arch = "x86_64", feature = "wc"))]
             Attempt::Taken => {
-                if !waited.lost() {
+                if turn.over() || !waited.lost() {
                     break;
                 }
-                tries -= 1;
                 continue;
             }
         }
         restarts += 1;
-        if crate::arch::now_cycles().wrapping_sub(start) >= budget {
+        if restarts >= TXN_BUSY_ATTEMPTS || crate::arch::now_cycles().wrapping_sub(start) >= budget {
+            break;
+        }
+        #[cfg(all(target_arch = "x86_64", feature = "wc"))]
+        if turn.over() {
             break;
         }
         if crate::arch::irqs_masked() {
@@ -3860,6 +3882,12 @@ fn keyboot_mount(handle: block::BlockHandle, adapter: BlockAdapter<SdSectorDevic
     UnaFS::mount(adapter)
 }
 
+/// KEYCOPY (SR11117): the key of the open keyed root, if that root is on `handle`: the installer opens its copy with it. Wiped when
+/// the caller drops it.
+pub fn root_key(handle: block::BlockHandle) -> Option<::unafs::VolumeKey> {
+    if *KB_HANDLE.lock() == Some(handle) { KB_KEY.lock().clone() } else { None }
+}
+
 /// KEYBOOT: every handle the bind may take the root from, in the bind's order ([`bind_mount`]).
 fn keyboot_candidates() -> Vec<block::BlockHandle> {
     let mut v = Vec::new();
@@ -4071,18 +4099,33 @@ fn kb_bind_root(handle: block::BlockHandle, key: ::unafs::VolumeKey) -> Result<b
     if !crate::video::renderwedge::wait_unlocked(&MOUNT, crate::video::renderwedge::W_UNAFS) {
         return Err(MountError::Busy); // RENDERWEDGE's bounded pre-wait: this half runs on the render task, where it is armed
     }
+    #[cfg(all(target_arch = "x86_64", feature = "wc"))]
+    let turn = crate::video::renderwedge::Turn::new();
     let prev = kb_masked(move || KB_KEY.lock().replace(key)); // crawl B 8 + 7: the open root's key parked BEFORE the bind (a rebind right after it opens WITH the key, `keyboot_mount`)
-    let bound = kb_masked(|| { #[cfg(all(target_arch = "x86_64", feature = "wc"))] let tk = lockcensus::Take::open(); // F39UNAFSLOCKONE (B1125): the install censused (LINE-NEUTRAL)
-        let mut g = MOUNT.lock(); #[cfg(all(target_arch = "x86_64", feature = "wc"))] { tk.took(); }
+    // SAVEBOUND (SR10860): the mount is tried, never waited for in the mask: this is the task that draws. `None`: it was taken.
+    let mut install = || kb_masked(|| { #[cfg(all(target_arch = "x86_64", feature = "wc"))] let tk = lockcensus::Take::try_open(); // F39UNAFSLOCKONE (B1125): the install censused (LINE-NEUTRAL)
+        let mut g = MOUNT.try_lock()?; #[cfg(all(target_arch = "x86_64", feature = "wc"))] { tk.took(); }
         if let Some(b) = g.as_ref() {
-            return if b.handle == handle { Some(false) } else { None }; // crawl B 4: this root already bound = moot; ANOTHER volume bound = refused below
+            return Some(if b.handle == handle { Some(false) } else { None }); // crawl B 4: this root already bound = moot; ANOTHER volume bound = refused below
         }
         if let Some(m) = fs.take() {
             note_install(handle);
             *g = Some(BoundMount { handle, fs: m, stale: false, _edge: crate::fs::mountcache::Edge::new() }); crate::fs::mountcache::changed();
         }
-        Some(true)
+        Some(Some(true))
     });
+    let bound = loop {
+        if let Some(b) = install() {
+            break b;
+        }
+        #[cfg(all(target_arch = "x86_64", feature = "wc"))]
+        if !turn.wait(&MOUNT, crate::video::renderwedge::W_UNAFS) && crate::drivers::diskcmd::on_render() {
+            let k = kb_masked(|| core::mem::replace(&mut *KB_KEY.lock(), prev));
+            drop((k, fs));
+            return Err(MountError::Busy); // the key stays parked for the next try
+        }
+        core::hint::spin_loop();
+    };
     drop(fs);
     let Some(bound) = bound else {
         let k = kb_masked(|| core::mem::replace(&mut *KB_KEY.lock(), prev));
@@ -4456,7 +4499,7 @@ pub fn record_attrs_on<D: ::unafs::BlockDevice>(fs: &mut UnaFS<D>, id: u64, ino:
 // =================================================================================================
 // UNAFSWRITE (rmbp-ledger B825; storage.md BP-storage-8, unafs-records.md §R16) — a commit's card WRITES leave the
 // IRQ-masked MOUNT hold. TAIL-APPENDED (this file's panic Locations are line-pinned); the hooks are same-line folds
-// under this module's cfg — :794 (`ticket_foreign`, inside the hold), :900 (`ticket_wait`, before each attempt),
+// under this module's cfg — :794 (`ticket_foreign`, inside the hold), :900 (`TicketWait`, before each attempt),
 // :2938/:2943/:2962 (`RaSet`'s generation), :3028 (`splitread::bound_now`), :3266 (the `tests unafslock` write leg)
 // — so an image without `wc` is byte-identical and its write ops reach `with_unafs` through the alias below.
 //
@@ -4640,10 +4683,6 @@ pub mod splitwrite {
     }
 
     /// :900 fold — wait (bounded) until no other task holds the ticket; `false` = the bound passed.
-    pub(super) fn ticket_wait() -> bool {
-        TicketWait::new().wait()
-    }
-
     /// The waits of one call for the ticket, under one bound from its first wait on: commits that come back to back do not make a
     /// reader that lost the race give up, and it does not begin a new bound each time either.
     pub(super) struct TicketWait(core::cell::Cell<u64>);
@@ -4661,9 +4700,10 @@ pub mod splitwrite {
             now_us().saturating_sub(self.0.get()) < ticket_bound_us()
         }
 
-        pub(super) fn wait(&self) -> bool {
+        /// Bounded by itself, and by the drawing task's one bound (`turn`, SAVEBOUND SR10860).
+        pub(super) fn wait(&self, turn: &crate::video::renderwedge::Turn) -> bool {
             while ticket_foreign() {
-                if !self.lost() {
+                if turn.over() || !self.lost() {
                     return false;
                 }
                 if !pause() {
@@ -4783,11 +4823,22 @@ pub mod splitwrite {
         if TICKET.load(Ordering::Acquire) == me {
             return with_unafs(f); // already this task's (never nested in practice: `f` runs under MOUNT)
         }
+        let _save = crate::drivers::diskcmd::saving(); // SAVEBOUND (SR10860): all its commits are one save
+        loop {
+            super::reset_waited(); // before the ticket is taken
+            match ticketed(me, &mut f) {
+                Err(MountError::Busy) if super::reset_waited() => {} // nothing landed: once more on the disk that is back
+                r => return r,
+            }
+        }
+    }
+
+    #[track_caller] fn ticketed<R>(me: u64, f: &mut impl FnMut(&mut KernelUnaFS) -> R) -> Result<R, MountError> {
         if !ticket_take(me) {
             return Err(MountError::Busy);
         }
         let _np = crate::drivers::block::NoPark::hold(); // BLKBUSY (SR10274): no park while this task owns the commit ticket (`write_phase` runs outside `with_unafs_arm`'s own hold); a refused write phase answers as before (`Flip::Whole`)
-        let out = run(&mut f);
+        let out = run(f);
         phase(0);
         TICKET.store(0, Ordering::Release);
         out
@@ -5816,6 +5867,12 @@ pub fn ensure_nvme_root_grant() -> bool {
     if block::nvme_info().is_none() {
         return false; // no namespace published (yet): never remembered as absent
     }
+    // TWINROOT (SR11118): the root is on the disk the computer was started from.
+    match crate::fs::bootdisk::may_be_root(block::BlockHandle::Nvme) {
+        Some(true) => {}
+        Some(false) => { NVME_ROOT_NONE.set(1); return false; }
+        None => { nvme_answer_note(wholefile_core::presence::Answer::Busy); crate::fs::mountcache::changed(); return false; }
+    }
     let span = match locate_on(block::BlockHandle::Nvme) {
         Ok(span) => span,
         Err(ref e) if store_absent(e) => { // READSIDEFIX (SR10249): the ONE absence test — a blank namespace (no MBR: NoSignature) is absent too
@@ -6447,9 +6504,12 @@ pub fn bind_now() -> Result<(), MountError> {
     }
     let start = crate::arch::now_cycles();
     let budget = crate::arch::hw_wait_budget();
+    #[cfg(target_arch = "x86_64")] let _save = crate::drivers::diskcmd::saving(); // SAVEBOUND (SR10860)
+    #[cfg(all(target_arch = "x86_64", feature = "wc"))]
+    let turn = crate::video::renderwedge::Turn::new();
     for _ in 0..TXN_BUSY_ATTEMPTS {
         #[cfg(all(target_arch = "x86_64", feature = "wc"))]
-        if !splitwrite::ticket_wait() {
+        if !splitwrite::TicketWait::new().wait(&turn) {
             break;
         }
         prebind()?;
@@ -7534,14 +7594,52 @@ pub fn carries_volume(handle: block::BlockHandle) -> Option<bool> {
     Some(yes)
 }
 
+/// SAVEBOUND (SR10860): the root's disk is being reset, and this call waits for that before it takes anything, once for each save.
+/// `true`: it waited: ask again. Not while the commit ticket is this task's: others would wait for it.
+#[inline(never)]
+fn reset_waited() -> bool {
+    #[cfg(target_arch = "x86_64")]
+    {
+        use crate::drivers::diskcmd;
+        #[cfg(feature = "wc")]
+        if crate::arch::sched::current_id().is_some_and(|t| splitwrite::TICKET.load(Ordering::Acquire) == t) {
+            return false;
+        }
+        return match crate::arch::without_interrupts(|| *LAST_BOUND.lock()) {
+            #[cfg(feature = "ahci")]
+            Some(block::BlockHandle::Ahci { port }) => diskcmd::reset_waited(diskcmd::health(port as usize), || crate::drivers::ahci::dongle::reset_turn(port)),
+            #[cfg(feature = "nvme")]
+            Some(block::BlockHandle::Nvme) => diskcmd::reset_waited(diskcmd::health(diskcmd::NVME), crate::drivers::nvme::reset_turn),
+            _ => false,
+        };
+    }
+    #[cfg(not(target_arch = "x86_64"))]
+    false
+}
+
+/// A look at the mount, or at its absence. `None`: this is the task that draws, and the mount stayed held for its bound. Nobody
+/// spins on it here with interrupts masked that came in without.
+fn mount_look<R>(f: impl Fn(Option<&BoundMount>) -> R) -> Option<R> {
+    #[cfg(all(target_arch = "x86_64", feature = "wc"))]
+    {
+        let turn = crate::video::renderwedge::Turn::new();
+        loop {
+            if !turn.wait(&MOUNT, crate::video::renderwedge::W_UNAFS) && crate::drivers::diskcmd::on_render() {
+                return None;
+            }
+            if let Some(r) = crate::arch::without_interrupts(|| MOUNT.try_lock().map(|g| f(g.as_ref()))) {
+                return Some(r);
+            }
+        }
+    }
+    #[cfg(not(all(target_arch = "x86_64", feature = "wc")))]
+    Some(crate::arch::without_interrupts(|| f(MOUNT.lock().as_ref())))
+}
+
 /// The live mount's handle and the commit generation it holds in RAM (`fs::mountcache::root_here`), `Some(None)` when
 /// there is none; `None` when the mount is contended and could not be looked at.
 pub fn live_generation() -> Option<Option<(block::BlockHandle, u64)>> {
-    #[cfg(all(target_arch = "x86_64", feature = "wc"))]
-    if !crate::video::renderwedge::wait_unlocked(&MOUNT, crate::video::renderwedge::W_UNAFS) {
-        return None;
-    }
-    Some(crate::arch::without_interrupts(|| MOUNT.lock().as_ref().map(|b| (b.handle, b.fs.root_generation()))))
+    mount_look(|b| b.map(|b| (b.handle, b.fs.root_generation())))
 }
 
 /// The commit generation on the disk behind `handle`, read beside any mount; `None` when it carries no UnaFS volume.
@@ -7558,11 +7656,7 @@ pub fn disk_generation(handle: block::BlockHandle) -> Result<Option<u64>, MountE
 /// The live mount's handle and the USB disk it was opened on (`fs::mountcache`), `Some(None)` when there is none; `None`
 /// when the mount is contended and could not be looked at.
 pub fn live_disk() -> Option<Option<(block::BlockHandle, Option<crate::fs::mountcache::DiskId>)>> {
-    #[cfg(all(target_arch = "x86_64", feature = "wc"))]
-    if !crate::video::renderwedge::wait_unlocked(&MOUNT, crate::video::renderwedge::W_UNAFS) {
-        return None;
-    }
-    Some(crate::arch::without_interrupts(|| MOUNT.lock().as_ref().map(|b| (b.handle, b.fs.device().sector_device().disk))))
+    mount_look(|b| b.map(|b| (b.handle, b.fs.device().sector_device().disk)))
 }
 
 // =====================================================================================================================
@@ -7915,6 +8009,11 @@ fn bind_unheld(h: block::BlockHandle) -> Result<KernelUnaFS, MountError> {
     if crate::fs::sysdisk::may_bind(h) {
         return bind_try(h);
     }
+    bind_shut(h)
+}
+
+/// `h` may not be opened now.
+fn bind_shut(h: block::BlockHandle) -> Result<KernelUnaFS, MountError> {
     static SAID: crate::sync::Mutex<Option<block::BlockHandle>> = crate::sync::Mutex::new(None);
     if handle_info(h).is_some() && SAID.lock().replace(h) != Some(h) {
         serial_println!("[unafsbind] handle={} not opened: not the system's disk, nobody signed in (SR10490, SR10494) ::", handle_kind_name(h));
@@ -8204,6 +8303,10 @@ pub mod writeheal {
     /// A write or a flush on `handle` was refused with `e`. A disk that was busy, before or after a sector landed, has not
     /// refused anything.
     pub(super) fn refused(handle: BlockHandle, e: &BlockError) {
+        #[cfg(target_arch = "x86_64")]
+        if crate::drivers::diskcmd::save_over() {
+            return; // SAVEBOUND (SR10860): refused by its own bound, not by the disk
+        }
         if !matches!(e, BlockError::Busy | BlockError::BusyLanded | BlockError::BadLba) && *MEDIUM.lock() == Some(handle) {
             WRITE_ERR.store(true, Ordering::Relaxed);
         }
@@ -8330,6 +8433,10 @@ pub mod writeheal {
         if STATE.load(Ordering::Relaxed) != PAUSED || now < NEXT_AT.load(Ordering::Relaxed) {
             return;
         }
+        #[cfg(target_arch = "x86_64")]
+        if crate::drivers::diskcmd::save_over() {
+            return; // SAVEBOUND (SR10860): this call may not ask the disk any more; the next one does
+        }
         match fs.reopen_writes() {
             Ok(()) => {
                 opened();
@@ -8373,6 +8480,8 @@ pub mod writeheal {
 
     /// After the hold: the owed notice (kept owed while no screen takes it).
     pub(super) fn tell() {
+        #[cfg(target_arch = "x86_64")]
+        crate::fs::bootdisk::twin_tell();
         let owed = OWED.load(Ordering::Relaxed);
         if owed == NONE || OWED.compare_exchange(owed, NONE, Ordering::Relaxed, Ordering::Relaxed).is_err() {
             return;
@@ -8758,6 +8867,19 @@ pub fn view_on(handle: block::BlockHandle) -> Result<KernelUnaFS, MountError> {
 /// without that file, or whose file is not the kernel's. `Err`: what the disk answered ([`answer_of`]).
 pub fn read_beside(handle: block::BlockHandle, path: &str, max: usize) -> Result<Option<Vec<u8>>, wholefile_core::presence::Answer> {
     use wholefile_core::presence::Answer;
+    #[cfg(all(target_arch = "x86_64", feature = "ahciroot"))]
+    if let block::BlockHandle::Ahci { port } = handle {
+        // HALFSTORE (SR11115): half a copy of the system holds nobody's accounts.
+        match crate::install::unfinished_on_port(port) {
+            Ok(false) => {}
+            Ok(true) => return Ok(None),
+            Err(_) => return Err(Answer::Failed),
+        }
+    }
+    #[cfg(target_arch = "x86_64")]
+    if crate::fs::bootdisk::has_twin() {
+        return Ok(None); // TWINROOT (SR11118)
+    }
     let mut fs = view_on(handle).map_err(|e| answer_of(&e))?;
     let id = match fs.resolve_path(path) {
         Ok(id) => id,
@@ -8884,7 +9006,7 @@ pub fn diskslow_file_leg() -> &'static str {
         Ok(None) => make(),
         m => m,
     };
-    let Ok(Some((var, id))) = made else { return "skip(no-file)" };
+    let Ok(Some((var, id))) = made else { return "NOT-RUN(no-file)" };
     let mut why = "";
     let (mut met, mut told) = (0, 0);
     let mut last = [0u8; 6000];
@@ -8945,7 +9067,7 @@ pub fn disksick_sector(_: &mut [u8; 512]) -> Option<u64> {
 pub fn disksick_leg() -> (&'static str, &'static str) {
     use crate::drivers::diskcmd::inject;
     let mut b = [0u8; 512];
-    let Some(lba) = disksick_sector(&mut b) else { return ("skip", "skip") };
+    let Some(lba) = disksick_sector(&mut b) else { return ("NOT-RUN(no-sector)", "NOT-RUN(no-sector)") };
     with_unafs(|fs| {
         let mut d = SdSectorDevice::open_on(fs.device().sector_device().handle).ok()?;
         let mut block = alloc::vec![0u8; 4096];
@@ -8966,12 +9088,24 @@ pub fn disksick_leg() -> (&'static str, &'static str) {
         let missed = inject::miss(1, false, || d.flush()).is_err();
         let after_flush = fills(&mut d) == (true, 1);
         let end = d.flush().is_ok();
+        // A flush the disk answers with an error, heard by the split commit's device: the mount's own next flush is an error
+        // too, once, though the disk now says Ok.
+        let refused = {
+            d.phase = true;
+            let heard = d.write_sectors(lba, &block).is_ok() && inject::refuse(|| d.flush()).is_err();
+            d.phase = false;
+            heard && d.flush().is_err() && d.flush().is_ok()
+        };
+        // The drive restarted between the last write and the flush (AHCI says so; an NVMe one stops answering).
+        #[cfg(feature = "ahci")]
+        let refused = refused && (!matches!(d.handle, block::BlockHandle::Ahci { .. })
+            || d.write_sectors(lba, &block).is_ok() && inject::restart(|| d.flush()).is_err() && d.flush().is_ok());
         Some((
-            if wrote && first && second && missed && end { "told" } else { "FAIL" },
+            if !refused { "FAIL(refused-or-restarted)" } else if wrote && first && second && missed && end { "told" } else { "FAIL" },
             if resident && after_write && warm && after_flush { "disk" } else { "FAIL" },
         ))
     })
     .ok()
     .flatten()
-    .unwrap_or(("FAIL(no-device)", "skip"))
+    .unwrap_or(("FAIL(no-device)", "NOT-RUN(no-device)"))
 }

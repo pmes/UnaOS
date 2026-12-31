@@ -897,13 +897,15 @@ pub enum Kind {
 }
 
 /// THE sorting table. An untabled title is INFORMATION (the Trash two-step, Get Info).
-pub const SORTED: [(&[u8], Kind); 19] = [
+pub const SORTED: [(&[u8], Kind); 21] = [
     (crate::fs::mountcache::REFUSED_TITLE.as_bytes(), Kind::Error),
     (b"Quarry", Kind::Error),
     (b"Storage read-only", Kind::Error),
     (b"Saving is paused", Kind::Error), // UNWINDPOISON (SR10338)
     (b"File not saved", Kind::Error), // LNXZEROPAGE (SR10336)
     (b"Accounts are read-only", Kind::Error), // CARDACCOUNTS (SR10438)
+    (b"Two disks with UnaOS", Kind::Error), // TWINROOT (SR11118): three lines, not a toast
+    (b"UnaOS is installed", Kind::Error), // INSTALLEND (SR11140): stays until it is answered
     (b"Log Out", Kind::Error),
     (b"Update", Kind::Error), // SR10499: a waiting update was refused
     (b"Screenshot saved", Kind::Info),
@@ -966,7 +968,8 @@ fn route(title: &[u8], text: &[u8], keep: Option<u32>) -> bool {
     match kind {
         Kind::Error => {
             TO_DIALOG.fetch_add(1, Ordering::Relaxed);
-            let mut d = Dlg::new(Icon::Caution, title, title, text, &[b"OK"]);
+            let icon = if title == b"UnaOS is installed" || title == b"Two disks with UnaOS" { Icon::System } else { Icon::Caution };
+            let mut d = Dlg::new(icon, title, title, text, &[b"OK"]);
             let (owner, sheet, user) = owner_of_error(title);
             d.owner = owner;
             d.sheet_win = sheet;
@@ -1558,7 +1561,7 @@ fn text_to(px: &mut [u32], x: usize, y: usize, s: &[u8], ink: u32, clip: usize) 
 /// The faces as the dialog was last painted: a restyle moves this, and so does a word that fell to the bitmap face
 /// because the font lock was busy (FONTLOCKBUSY, SR10546).
 fn face_seen() -> u32 {
-    super::text::epoch() ^ (super::text::contended() as u32) << 12
+    super::text::epoch() ^ (super::strip::fell() as u32) << 12
 }
 
 /// The service pass: when the faces were restyled since the open dialog was painted, paint it once more.

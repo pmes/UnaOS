@@ -226,6 +226,9 @@ pub mod battery;
 /// HELDHOME (LEDGER SR10305): set-aside home folders — closed, remembered, and given back by an administrator.
 #[cfg(feature = "login")]
 pub mod heldhome;
+/// NOTRUN (LEDGER SR10716): the fixtures this image cannot judge — test code, compiled into witness images only.
+#[cfg(all(feature = "witness", feature = "tests-at-boot"))]
+pub mod notrun;
 /// HELDHOME (LEDGER SR10305): `tests heldhome` — test code, compiled into test images only.
 #[cfg(all(feature = "login", feature = "witness", feature = "tests-at-boot"))]
 pub mod heldwit;
@@ -253,3 +256,7 @@ pub fn task_dead(tid: u64) {
 }
 pub mod diskwait; // LNXZEROPAGE (SR10336)
 pub mod diskflush; // DISKFLUSH (SR10842)
+#[cfg(any(target_arch = "aarch64", feature = "unafs"))]
+pub mod copywatch; // COPYWATCH
+#[cfg(all(target_arch = "x86_64", feature = "unafs"))]
+pub mod readback; // READBACK (SR11116): what was written, read back and compared

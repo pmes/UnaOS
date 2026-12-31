@@ -59,7 +59,7 @@ shell.rs|unafs_verb_snap|principal|1|the retained root's creator field; an admin
 shell.rs|unafs_verb_snap|unafs|1|behind `snap_authority`: an administrator or the wire
 shell.rs|verdict|fat-mount|3|a fixture: its own files, or volume names; no person's file is shown
 shell.rs|verdict|principal|6|a fixture: its own files, or volume names; no person's file is shown
-shell.rs|verdict|table|5|a fixture: its own files, or volume names; no person's file is shown
+shell.rs|verdict|table|6|a fixture: its own files, or volume names; no person's file is shown
 shell.rs|vfs_aclsym_witness|table|2|a fixture: its own files, or volume names; no person's file is shown
 shell.rs|vfs_err|glob|1|the error enum's variants; no function comes with them
 shell.rs|vfs_ls_collect_as|table|1|the mount prefixes; the entries are read through `a`
@@ -72,8 +72,6 @@ shell.rs|x86bind_witness|table|1|a boot witness: which volume is the root
 video/colour.rs|from_file|table|1|K4 (R8): the machine's own display profile, a machine pref
 video/elessarapp.rs|apps_wait|table|1|a fixture: is `/apps` there yet; no file is read
 video/elessarapp.rs|elessar_selftest|table|1|a fixture: reads the machine's own test program from `/apps`
-video/elessarapp.rs|login_selftest|principal|1|a fixture: plants one file in the home of an account it makes itself
-video/elessarapp.rs|login_selftest|table|1|a fixture: finds the home of an account it makes itself
 video/elessarapp.rs|wmcap_selftest|table|1|a fixture: reads the machine's own test program from `/apps`
 video/facet.rs|imgview_selftest|table|1|a fixture: its own files, or volume names; no person's file is shown
 video/facet_anim.rs|selftest|table|1|a fixture: its own files, or volume names; no person's file is shown

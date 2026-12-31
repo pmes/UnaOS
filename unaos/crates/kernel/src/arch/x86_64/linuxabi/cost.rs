@@ -41,7 +41,7 @@ fn now() -> u64 {
 /// Commands the SATA driver has given its disks this boot.
 fn commands() -> u64 {
     #[cfg(feature = "ahci")]
-    return crate::drivers::ahci::dongle::reads();
+    return crate::drivers::ahci::dongle::reads(None);
     #[cfg(not(feature = "ahci"))]
     0
 }

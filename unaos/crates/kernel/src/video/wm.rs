@@ -3234,13 +3234,11 @@ pub fn focus_changed(asid: u64) {
             // raised in (1); compat rows are INCLUDED even though they are also exempt, so that the
             // FV-EXEMPT contradiction below stays at zero by construction rather than by luck.
             let mut floor = u32::MAX;
-            for i in 0..t.rows.len() {
-                let r = &t.rows[i];
-                if !r.used || r.z == PARKED_Z || is_kernel_owner(r.owner_asid) {
-                    continue;
-                }
-                if r.z < floor {
-                    floor = r.z;
+            for r in t.rows.iter() {
+                // A layer's or the modal row's z has a bit above every window's (`layers.rs`): with only a banner up the floor
+                // went there, and every program window opened afterwards lay below the desktop, not drawn (SR10994).
+                if r.used && r.z != PARKED_Z && r.z < t.next_z && !is_kernel_owner(r.owner_asid) {
+                    floor = floor.min(r.z);
                 }
             }
             // Live z's are `wrapping_add(1).max(1)` and therefore `>= 1`, so `floor - 1` cannot
@@ -29768,7 +29766,7 @@ pub fn wincycle_selftest() {
 // module exists; everywhere else these are constant-false / no-ops and every fill is the flat colour.
 #[cfg(all(feature = "facet", any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware"))))]
 #[inline]
-fn wp_active() -> bool { super::wallpaper::active() }
+fn wp_active() -> bool { super::wallpaper::shown() }
 #[cfg(all(feature = "facet", any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware"))))]
 #[inline]
 fn wp_row(layer: &super::FrameBuffer, py: usize, x: usize, w: usize) { super::wallpaper::row(layer, py, x, w) }
@@ -35174,6 +35172,10 @@ pub mod surface {
     pub fn test_shown(owner: u64, w: u32, h: u32) -> Option<WinId> {
         let t = table();
         t.rows.iter().find(|r| r.used && r.owner_asid == owner && r.run != 0 && r.presented && (get(r.run).w, get(r.run).h) == (w, h)).map(|r| r.id)
+    }
+    /// `bigwin_selftest` has read `id`: its program, which waits for a resize event, goes on.
+    pub fn test_seen(id: WinId, owner: u64) {
+        super::resize_told(id, owner, 1, 1);
     }
     /// Is `id`'s whole box, title bar included, inside the work area?
     pub fn test_inside(id: WinId) -> bool {

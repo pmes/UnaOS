@@ -791,6 +791,8 @@ pub fn net_gate_for(app: &str, task: u64, owner: u64, ip: [u8; 4], port: u16, st
         }
         _ => {}
     }
+    // Held over the look at this run's answers: the ask on the glass is let go after its answer is one of them (SR10995).
+    let Some(mut asking) = NET_ASKING.try_lock() else { return Err(wait) };
     let Some(run) = NET_RUN.try_lock() else { return Err(wait) };
     if let Some(&(_, _, allow)) = run.iter().rev().find(|(t, a, _)| *t == task && a == app) {
         drop(run);
@@ -798,7 +800,6 @@ pub fn net_gate_for(app: &str, task: u64, owner: u64, ip: [u8; 4], port: u16, st
         return if allow { Ok(()) } else { Err(NET_EPERM) };
     }
     drop(run);
-    let Some(mut asking) = NET_ASKING.try_lock() else { return Err(wait) };
     if asking.is_some() {
         return Err(wait); // this program's ask (or another's) is on the glass: wait for the answer
     }
@@ -834,7 +835,8 @@ pub fn net_gate_for(app: &str, task: u64, owner: u64, ip: [u8; 4], port: u16, st
 /// resolves to Never's index with `ok = false` — a dismissal, this run refused, nothing kept.
 #[cfg(any(all(feature = "smolnet", target_arch = "x86_64", feature = "wc"), all(feature = "net6", target_arch = "aarch64", feature = "desktop_firmware")))]
 fn net_answer(ok: bool) {
-    let Some(a) = NET_ASKING.lock().take() else { return };
+    use crate::prefs::{self, decide::NET};
+    let Some(a) = NET_ASKING.lock().clone() else { return };
     let word = match (ok, crate::video::dialog::last_button()) {
         (_, 0) => "always",
         (_, 1) => "once",
@@ -842,9 +844,9 @@ fn net_answer(ok: bool) {
         _ => "dismissed",
     };
     if word == "always" || word == "never" {
-        crate::prefs::decide(crate::prefs::decide::NET, &a.app, "-", word); // REASK's one path (queue-only here)
+        prefs::decide(NET, &a.app, "-", word); // REASK's one path (queue-only here)
     }
-    let kept = crate::prefs::decisions().iter().any(|d| d.key == crate::prefs::decision_key(crate::prefs::decide::NET, &a.app));
+    let kept = prefs::decisions().iter().any(|d| d.key == prefs::decision_key(NET, &a.app));
     {
         let mut r = NET_RUN.lock();
         r.retain(|(t, n, _)| !(*t == a.task && *n == a.app));
@@ -853,6 +855,7 @@ fn net_answer(ok: bool) {
         }
         r.push((a.task, a.app.clone(), word == "always" || word == "once"));
     }
+    *NET_ASKING.lock() = None; // last: a poll before this waits, and one after it finds the answer
     serial_println!("[netgrant] answer={} app={} dst={} kept={}", word, a.app, a.dst, kept as u8);
 }
 

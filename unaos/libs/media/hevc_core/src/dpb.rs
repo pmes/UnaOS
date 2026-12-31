@@ -10,13 +10,15 @@
 //! pictures (C.5.2.2 removal, C.5.2.3 storage and "bumping", C.5.2.4). A picture is output as h264_core's `Frame` by
 //! [`Picture::to_frame`] when it is bumped.
 
-use alloc::collections::VecDeque;
 use alloc::vec::Vec;
 
+use crate::budget::Meter;
+use crate::limits::{self, FilmWork};
+use crate::out::Out;
 use crate::picture::Picture;
 use crate::ps::{Geometry, Sps};
 use crate::slice::{SliceHeader, SliceType};
-use crate::{Error, Frame, Result};
+use crate::{Error, Result};
 
 /// The reference marking of a stored picture.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -74,7 +76,6 @@ impl RefList {
     }
 }
 
-#[derive(Default)]
 pub struct Dpb {
     pub pics: Vec<DpbPic>,
     /// HEVCINTERCIP (SR688): the PicOrderCntVal of every picture [`Dpb::generate_missing`] made, until taken.
@@ -90,9 +91,20 @@ pub struct Dpb {
     /// HEVCCONCEALFORWARD (SR754): the PicOrderCntVal of every picture [`Dpb::conceal_from`] concealed, until
     /// [`Dpb::conceal_forward`] refines it at each later picture end from that picture's motion; HEVCCONCEALFORWARDDEPTH (SR1073): with one refine count per 8x8 block, kept while it is in the DPB and some block's count < [`CONCEAL_FORWARD_DEPTH`].
     pub forward: Vec<(i32, Vec<u8>)>,
+    /// What is held beside these pictures while one is decoded: it, what it needs, the frames that wait to be taken.
+    pub(crate) beside: u64,
+    /// The work of the whole film (SR2080).
+    pub(crate) film: FilmWork,
+    /// The decoder's budget and the count against it (SR10637, SR2080): every picture made asks here first. Last: fields drop in order.
+    pub(crate) meter: Meter,
 }
 
 impl Dpb {
+    /// An empty DPB whose pictures `budget` holds.
+    pub fn new(budget: crate::Budget) -> Dpb {
+        Dpb { pics: Vec::new(), generated: Vec::new(), concealed: Vec::new(), conceal_misfit: 0, forward: Vec::new(), beside: 0, film: FilmWork::new(&budget), meter: Meter::new(budget) }
+    }
+
     pub fn len(&self) -> usize {
         self.pics.len()
     }
@@ -115,8 +127,8 @@ impl Dpb {
     /// 8.3.2 for the current picture (PicOrderCntVal `poc`) whose first slice header is `sh`. An IRAP picture with
     /// NoRaslOutputFlag 1 first marks every picture unused. A picture of StCurrBefore / StCurrAfter / LtCurr that is
     /// not in the DPB is generated (8.3.3.2, [`Dpb::generate_missing`] at the picture geometry `geo`; HEVCINTERCIP
-    /// SR688); missing Foll pictures are allowed. `ask` is asked before each is made (SR10757).
-    pub fn apply_rps(&mut self, sh: &SliceHeader, sps: &Sps, geo: &Geometry, poc: i32, irap_no_rasl: bool, ask: &mut dyn FnMut() -> Result<()>) -> Result<Rps> {
+    /// SR688); missing Foll pictures are allowed. The budget is asked before each is made (SR10757).
+    pub fn apply_rps(&mut self, sh: &SliceHeader, sps: &Sps, geo: &Geometry, poc: i32, irap_no_rasl: bool) -> Result<Rps> {
         if irap_no_rasl {
             self.unmark_all();
         }
@@ -160,7 +172,7 @@ impl Dpb {
         for &e in lt_curr.iter() {
             let i = match find_lt(&self.pics, e) {
                 Some(i) => i,
-                None => ask().map(|_| self.generate_missing(e.0, true, sps, geo))?,
+                None => self.ask_missing(sps).map(|_| self.generate_missing(e.0, true, sps, geo))?,
             };
             keep_lt.push(i);
             lt_curr_poc.push(self.pics[i].pic.poc);
@@ -177,7 +189,7 @@ impl Dpb {
         for &p in before.iter().chain(after.iter()) {
             keep_st.push(match find_st(&self.pics, p) {
                 Some(i) => i,
-                None => ask().map(|_| self.generate_missing(p, false, sps, geo))?,
+                None => self.ask_missing(sps).map(|_| self.generate_missing(p, false, sps, geo))?,
             });
         }
         for &p in st_foll.iter() {
@@ -221,7 +233,7 @@ impl Dpb {
         self.pics.retain(|p| p.output_needed || p.is_ref());
     }
 
-    fn waiting(&self) -> usize {
+    pub(crate) fn waiting(&self) -> usize {
         self.pics.iter().filter(|p| p.output_needed).count()
     }
 
@@ -231,11 +243,11 @@ impl Dpb {
 
     /// C.5.2.4 "bumping": output the picture with the smallest PicOrderCntVal that waits for output (and drop it when
     /// it is no reference). False when nothing waits.
-    pub fn bump(&mut self, out: &mut VecDeque<Frame>) -> bool {
+    pub fn bump(&mut self, out: &mut Out) -> bool {
         let Some(i) = (0..self.pics.len()).filter(|&i| self.pics[i].output_needed).min_by_key(|&i| self.pics[i].pic.poc) else {
             return false;
         };
-        out.push_back(self.pics[i].pic.to_frame());
+        out.push(&self.meter, || self.bytes(), || self.pics[i].pic.to_frame());
         self.pics[i].output_needed = false;
         if !self.pics[i].is_ref() {
             self.pics.remove(i);
@@ -243,16 +255,16 @@ impl Dpb {
         true
     }
 
-    pub fn bump_all(&mut self, out: &mut VecDeque<Frame>) {
+    pub fn bump_all(&mut self, out: &mut Out) {
         while self.bump(out) {}
         self.prune();
     }
 
     /// C.5.2.2 before a picture that is not an IRAP with NoRaslOutputFlag 1 (after its RPS is applied): remove what is
     /// neither waiting nor referenced, then bump while too many pictures wait, one waited too long, or the DPB is full.
-    /// HEVCSCCTAIL (SR365, HEVCREXT-SCC-DPB): a picture with pps_curr_pic_ref_enabled_flag holds a slot of its own while it
+    /// HEVCSCCTAIL (SR365, HEVCREXT-SCC-DPB): a picture held in two versions (`Pps::two_versions`) has a slot of its own while it
     /// is decoded (A.4.2's maxDpbPicBuf 7), so the decoder passes `max_dec` less that slot.
-    pub fn make_room(&mut self, reorder: u32, latency: u32, max_dec: u32, out: &mut VecDeque<Frame>) {
+    pub fn make_room(&mut self, reorder: u32, latency: u32, max_dec: u32, out: &mut Out) {
         self.prune();
         while self.over(reorder, latency) || (!self.pics.is_empty() && self.pics.len() as u32 >= max_dec) {
             if !self.bump(out) {
@@ -263,7 +275,7 @@ impl Dpb {
 
     /// C.5.2.3: store the decoded current picture (marked "used for short-term reference", waiting for output when
     /// its PicOutputFlag is 1), then bump while too many pictures wait or one waited too long.
-    pub fn store(&mut self, pic: Picture, reorder: u32, latency: u32, out: &mut VecDeque<Frame>) {
+    pub fn store(&mut self, pic: Picture, reorder: u32, latency: u32, out: &mut Out) {
         let output = pic.output;
         if output {
             for p in self.pics.iter_mut().filter(|p| p.output_needed) {
@@ -283,6 +295,27 @@ impl Dpb {
 /// less than 2^31, so no difference of two wraps (LEDGER SR2109: at 2^30 the two ends did). A stream that never starts over passes it
 /// after 100 days at 60 pictures a second, and is refused.
 pub(crate) const MAX_POC: i64 = 1 << 29;
+
+impl Dpb {
+    /// The bytes of the stored pictures, and of the frames the waiting ones will go out as: an end of sequence or a flush makes them all at
+    /// once, and has nobody to refuse to (SR2080, SR10761).
+    pub(crate) fn bytes(&self) -> u64 {
+        let frame = |d: &DpbPic| if d.output_needed { limits::shown(limits::samples((d.pic.width * d.pic.height) as u64, d.pic.chroma), d.pic.deep()) } else { 0 };
+        self.pics.iter().map(|d| limits::picture(&d.pic) + frame(d)).sum()
+    }
+
+    /// Asked before a missing reference is made: one more picture held, made, copied from another and moved along its motion.
+    fn ask_missing(&mut self, sps: &Sps) -> Result<()> {
+        let chroma = sps.chroma_format().unwrap_or(crate::ChromaFormat::Yuv420);
+        self.meter.hold_total(self.bytes() + self.beside + limits::made(sps, chroma))?;
+        // the frame going out and SAO's copy come after it
+        let (size, deep) = (sps.width as u64 * sps.height as u64, sps.bit_depth_luma.max(sps.bit_depth_chroma) > 8);
+        limits::live(&self.meter, limits::made(sps, chroma) + limits::beside(limits::samples(size, chroma), deep))?;
+        self.film.spend(size * limits::PASSES)?;
+        let n = limits::samples(size, chroma) as usize;
+        Ok(self.meter.prepay(n, limits::SAMPLE + limits::MADE)?)
+    }
+}
 
 impl Rps {
     /// HEVCREXTSCC (SR357): the set with the current picture (PicOrderCntVal `poc`) as a reference when `on`

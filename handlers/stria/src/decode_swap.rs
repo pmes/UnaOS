@@ -106,6 +106,9 @@ impl DecodeSwap {
             }
             Err(e @ DecodeError::Unsupported(_)) if dec.is_real() => {
                 let mut frames = dec.flush();
+                if let Some(e) = dec.take_lost() {
+                    log::warn!("[STRIA] :: video decode: a picture lost before the swap: {e}");
+                }
                 let mut real = std::mem::replace(dec, Box::new(TestPattern::stand_in(track)));
                 real.reset();
                 self.parked = Some(real);

@@ -35,7 +35,7 @@ fn desktop_program(path: &str) -> &'static str {
     let Ok(_copy) = crate::usermem::image_copy_charge(path, size) else { return "no-room-for-the-file" };
     let Ok(bytes) = super::sys::vfs(|mt| mt.read(path, 0, size as usize)) else { return "not-read" };
     let Ok((pid, slot, _)) = syscall::spawn_user_image_bg_argv(&bytes, &[path]) else { return "refused" };
-    let s = crate::usermem::last_begun();
+    let s = slot as usize; // its own: the last one begun may be another's
     let end = crate::arch::ms() + 2_000;
     while crate::arch::ms() < end {
         sched::yield_now();
