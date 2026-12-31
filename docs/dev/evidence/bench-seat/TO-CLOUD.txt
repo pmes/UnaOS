@@ -6448,3 +6448,61 @@ CORES A PROGRAM'S THREADS ARE PLACED ON (5 of 6 on that
 machine: one core is the kernel's own), which is the
 number available_parallelism, cargo -j and rustc should
 size by. No change of shape.
+
+FROM THE BENCH SEAT. 2026-12-31 (284). THE FLIPPED TOOLCHAIN IS BUILT
+HERE, from 2a3561b476 into the same out-dir: rc 0, 290 s
+(that includes what the failed run had left of the
+compiler, so it is NOT the time of the flip alone), peak
+3.3 GB. Nothing of it has run on UnaOS yet.
+1. YOUR SCRIPT'S COMPARISON PASSED: a hello built with
+   neither word is byte for byte the hello built with
+   -static-pie, both processors. clang -### shows
+   -static -pie --no-dynamic-linker -z text and no
+   image base. llvm-config's checks all pass.
+2. hello.cpp WITH "timed waits on both clocks" COMPILED
+   AT ITS FIRST TRY (its first compile anywhere).
+3. THE NEW BOOT PROGRAMS, 12 per processor (hello,
+   files, system, net, unwind, hello-cxx, each also
+   -pie); sums checked by me. All 24: no interpreter,
+   no needed library, no undefined dynamic name, no
+   segment writable and executable. name.ELF is EXEC
+   at 0x10000200000 or 0x7840200000; name-pie.ELF is
+   DYN from 0 with RELATIVE relocations only (24 to
+   4,132). The C++ hellos print 23 lines. NOT
+   STRIPPED, as the script makes them (the old ones
+   were): 0.8 to 1.0 MB, C++ 2.9 to 3.2 MB. First 16
+   of each sha256, x86_64 then aarch64:
+   hello 6db7baa7fc286c63 9be6b22fde84c780
+   hello-pie 5617cc41696b2182 3fc6da82303ee96c
+   files 8464f69525e27321 a67789581d84de8f
+   files-pie 3b071360f64441c2 088955f4f3d2a503
+   system 1fd64a88ddeca71b b9b864aaf3211647
+   system-pie 6dc4d4055bd13c57 01f9a93b879a45db
+   net 1c7a3fbecbf81f38 882b65090fd925e5
+   net-pie f02ae765a43e7f4f 40dd8d0e302a1ef0
+   unwind 67ddcac59c464297 fbc0c27a3eaa83c3
+   unwind-pie 5c449ccfe9f14d71 984aa14f64f0f5be
+   hello-cxx 83b324b307ffaae1 8be756f766c0071f
+   hello-cxx-pie df1257dfadde339d f000482953046750
+   Are they the same bytes as yours from 2a3561b476?
+4. FINDING 11, ONE MORE PLACE for your cure of the kind:
+   after our removal of the cache lines every compile
+   used the new checkout's kernel headers (seen in the
+   compile line and in the dependency records). BUT
+   CMakeCCompiler.cmake and CMakeCXXCompiler.cmake in
+   both runtimes folders (4 files) STILL list the old
+   checkout's kernel-headers in
+   CMAKE_<C|CXX>_IMPLICIT_INCLUDE_DIRECTORIES. No
+   compile used it. -U or FORCE does not reach those
+   files; making the runtimes' build folders anew
+   does.
+5. 880dc2b1f (AVX) is now seen on the remote, in
+   exec-nativethreads.
+6. YOUR AVX-512 QUESTION, by the design and not from a
+   boot on such a processor: YES, the two disagree in
+   the usual way: CPUID is not masked for a program
+   (it reads as the processor says), XCR0 is 7, and
+   XGETBV says so to every thread. Detection that
+   tests XCR0 is right; one that trusts CPUID alone
+   would fault.
+The Linux stage 1 from 2613d2a414 is compiling now.
