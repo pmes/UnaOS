@@ -144,6 +144,9 @@ pub fn table_text(t: &Table) -> String {
         }
     }
     let _ = writeln!(o, "every other number: ENOSYS");
+    for (_, (c, g)) in t.guards.iter().filter(|(k, _)| !k.starts_with(|c: char| c.is_ascii_digit())) {
+        let _ = writeln!(o, "before the table, if {g}: {c}");
+    }
     for (w, e) in &t.extra {
         let _ = writeln!(o, "{w}: {} {} {}", e.cite, e.basis, e.note);
     }
