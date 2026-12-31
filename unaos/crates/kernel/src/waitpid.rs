@@ -1,4 +1,4 @@
-//! CHARTER: Kernel — kernel-by-ruling (how a program ended, kept for the program that started it: SYS_WAIT_PID)
+//! CHARTER: Kernel — kernel-by-ruling (R142: the syscall boundary; B521 RING3EXEC: how a program ended, kept for the program that started it: SYS_WAIT_PID)
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 The Architect & Una
 //

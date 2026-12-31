@@ -16,10 +16,12 @@
 //   leave         start three children, let them end, end without collecting them
 //   crowd <hex>   start a thread that never ends, then end the program with that value
 //   deputy <hex>  start a thread that ends the program with that value while this one waits for it
+//   relay         ask at once whether a launcher reads this program's output, start `say`, and if one does pass on what
+//                 `say` wrote; end with 1 if one does, 0 if not
 //   waiter        start a `nap` child and sleep in SYS_WAIT_PID until it ends (the kernel test kills it there)
 use core::sync::atomic::{AtomicU64, Ordering};
 use una_abi::{
-    SpawnArg, WaitStatus, EAGAIN, ECHILD, EFAULT, EINVAL, SPAWN_PIPE, SYS_EXIT, SYS_GETPID, SYS_KILL, SYS_PIPE_READ,
+    SpawnArg, WaitStatus, EACCES, EAGAIN, ECHILD, EFAULT, EINVAL, SPAWN_PIPE, SYS_EXIT, SYS_GETPID, SYS_KILL, SYS_PIPE_READ,
     SYS_SLEEP_MS, SYS_SPAWN_PATH, SYS_THREAD_JOIN, SYS_THREAD_SPAWN, SYS_WAIT_PID, SYS_WRITE, SYS_YIELD, WAIT_EXITED,
     WAIT_FAULTED, WAIT_KILLED, WAIT_NOHANG,
 };
@@ -305,24 +307,26 @@ fn leg_reuse() -> Leg {
     Some(ok && is(&r, WAIT_EXITED, 11))
 }
 
-fn leg_pipe() -> Leg {
-    let pid = child(b"pipe", &[b"say", b"3"], SPAWN_PIPE)?;
-    let r = wait(pid, 0);
-    say(b"pipe", b"wait", pid, &r);
-    let mut got = [0u8; 64];
+/// Read `pid`'s pipe to its end: the bytes, and whether the end was seen.
+fn drain(pid: i64, got: &mut [u8; 64]) -> (usize, bool) {
     let mut n = 0;
-    let mut eof = false;
     for _ in 0..200 {
         match sys(SYS_PIPE_READ, pid as u64, got[n..].as_mut_ptr() as u64, (got.len() - n) as u64, 0) {
-            0 => {
-                eof = true;
-                break;
-            }
+            0 => return (n, true),
             EAGAIN => nap(10),
             k if k > 0 => n += k as usize,
             _ => break,
         }
     }
+    (n, false)
+}
+
+fn leg_pipe() -> Leg {
+    let pid = child(b"pipe", &[b"say", b"3"], SPAWN_PIPE)?;
+    let r = wait(pid, 0);
+    say(b"pipe", b"wait", pid, &r);
+    let mut got = [0u8; 64];
+    let (n, eof) = drain(pid, &mut got);
     Line::new().put(b"[waitpid] leg=pipe step=read bytes=").dec(n as i64).put(b" eof=").dec(eof as i64).flush();
     Some(is(&r, WAIT_EXITED, 3) && eof && &got[..n] == SAID)
 }
@@ -337,6 +341,21 @@ fn leg_threads() -> Leg {
 /// A child that ends with three uncollected children of its own. The kernel test counts the records after.
 fn leg_leave() -> Leg {
     ends(b"leave", &[b"leave"], WAIT_EXITED, 3)
+}
+
+/// A child that starts its own child at once: it must find its pipe there, and what its child wrote comes through it.
+fn leg_relay() -> Leg {
+    let (mut knew, mut whole) = (0, 0);
+    for _ in 0..ROUNDS {
+        let pid = child(b"relay", &[b"relay"], SPAWN_PIPE)?;
+        let mut got = [0u8; 64];
+        let (n, eof) = drain(pid, &mut got);
+        whole += (eof && &got[..n] == SAID) as usize;
+        knew += is(&wait(pid, 0), WAIT_EXITED, 1) as usize;
+    }
+    Line::new().put(b"[waitpid] leg=relay rounds=").dec(ROUNDS as i64).put(b" knew=").dec(knew as i64)
+        .put(b" whole=").dec(whole as i64).flush();
+    Some(knew == ROUNDS && whole == ROUNDS)
 }
 
 // The legs in the order of their bits in the exit status; `tests waitpid` names them in the same order.
@@ -354,7 +373,8 @@ const REUSE: usize = 10;
 const PIPE: usize = 11;
 const THREADS: usize = 12;
 const LEAVE: usize = 13;
-const LEGS: usize = 14;
+const RELAY: usize = 14;
+const LEGS: usize = 15;
 
 fn legs() -> ! {
     let mut out: [Leg; LEGS] = [None; LEGS];
@@ -370,6 +390,7 @@ fn legs() -> ! {
     out[PIPE] = leg_pipe();
     out[THREADS] = leg_threads();
     out[LEAVE] = leg_leave();
+    out[RELAY] = leg_relay();
     let (mut ran, mut passed) = (0u64, 0u64);
     for (i, l) in out.iter().enumerate() {
         ran |= (l.is_some() as u64) << i;
@@ -453,6 +474,18 @@ pub extern "C" fn _start() -> ! {
             }
             nap(1000);
             exit(COULD_NOT)
+        }
+        b"relay" => {
+            // The pipe of this program's own pid: another program's (its launcher's), or none.
+            let read = sys(SYS_PIPE_READ, sys(SYS_GETPID, 0, 0, 0, 0) as u64, 0, 0, 0) == EACCES;
+            let pid = start(&[b"say", b"0"], if read { SPAWN_PIPE } else { 0 });
+            let mut got = [0u8; 64];
+            if read {
+                let (n, _) = drain(pid, &mut got);
+                sys(SYS_WRITE, CONSOLE, got.as_ptr() as u64, n as u64, 0);
+            }
+            wait(pid, 0);
+            exit(read as u64)
         }
         b"waiter" => {
             let pid = start(&[b"nap", b"3000", b"0"], 0);

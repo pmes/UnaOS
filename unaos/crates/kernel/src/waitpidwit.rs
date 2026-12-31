@@ -1,4 +1,4 @@
-//! CHARTER: Kernel — kernel-by-ruling (the witness of SYS_WAIT_PID, a kernel call: `tests waitpid`)
+//! CHARTER: Kernel — kernel-by-ruling (R142: the syscall boundary; B521 RING3EXEC: the witness of SYS_WAIT_PID, a kernel call: `tests waitpid`)
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 The Architect & Una
 //
@@ -16,9 +16,9 @@ use alloc::string::String;
 
 const PATH: &str = "/apps/WAITPID.ELF";
 /// The program's legs, in the order of their bits (crates/user-waitpid/src/main.rs).
-const LEGS: [&str; 14] = [
+const LEGS: [&str; 15] = [
     "zero", "big", "nohang", "block", "twice", "stranger", "pointer", "flags", "killed", "fault", "reuse", "pipe",
-    "threads", "leave",
+    "threads", "leave", "relay",
 ];
 /// The status packs `ran` above `passed`, this many bits each.
 const RAN_SHIFT: u32 = 15;
