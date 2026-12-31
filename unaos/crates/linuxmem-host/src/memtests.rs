@@ -563,6 +563,19 @@ tests! {
         assert!(said.contains("big was stopped: the memory for programs is full. It held "), "{said:?}");
     }
 
+    /// The surface of a large screen is found while Linux programs hold all they may, also when the lowest memory is in short ranges; and
+    /// they hold no less for it (SR10959).
+    f20_a_surface_is_found_when_programs_hold_all {
+        boot_in(2048 + 16 * 34, 16, 32); // as much as the reserve, in ranges too short for the surface
+        let total = frames::pool_total();
+        let p = new("p");
+        fill(&p);
+        let free = frames::free_bytes();
+        println!("   free {} MB of {} MB", free / MB, total / MB);
+        assert!(free <= usermem::reserve(total) + 4 * MB, "programs could have had more");
+        assert!((0..4).all(|_| window_run(64 * MB)), "no 64 MB in a row with {} MB free", frames::free_bytes() / MB);
+    }
+
     /// The table of who waits for the disk has a slot for each task that asks, also when the heap has nothing for a while (SR10957).
     f18_every_sleeper_has_a_slot {
         use drivers::parktab::{self, BLOCK};

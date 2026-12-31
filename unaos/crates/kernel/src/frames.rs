@@ -60,6 +60,9 @@ static USED: Shared<[u64; WORDS]> = Shared(UnsafeCell::new([0; WORDS]));
 static SPLIT: Shared<[u64; WORDS]> = Shared(UnsafeCell::new([0; WORDS]));
 /// The split granules with a free page: a taker looks at no full one (SR10938).
 static ROOM: Shared<[u64; WORDS]> = Shared(UnsafeCell::new([0; WORDS]));
+/// The granules `[first, end)` no Linux page ever lies in: the bottom of the longest range, half of what stays free of Linux programs. A
+/// window's surface needs whole granules in one row, and enough free ones may lie in many short ranges (SR10959).
+static ROW: [AtomicUsize; 2] = [const { AtomicUsize::new(0) }; 2];
 static FREE_BYTES: AtomicU64 = AtomicU64::new(0);
 static TOTAL_BYTES: AtomicU64 = AtomicU64::new(0);
 static LIVE_PAGES: AtomicU64 = AtomicU64::new(0);
@@ -184,17 +187,19 @@ fn find_pages(m: *mut Map, n: u32) -> Option<u32> {
     None
 }
 
-/// Under the lock: `n` (1..=511) contiguous pages from the top; returns the lowest page's PA. A whole granule is broken for them only
-/// while more than `keep` bytes are free in whole ones.
+/// Under the lock: `n` (1..=511) contiguous pages from the top; returns the lowest page's PA. With `keep`, for a Linux program, a whole
+/// granule is broken only while more than `keep` bytes are free in whole ones, and those of [`ROW`] are left alone. That costs a program
+/// no memory: the row is half of `keep`, so there is a granule outside it as long as one may be broken.
 fn take_pages(st: &mut St, n: u32, keep: u64) -> Option<u64> {
     let ng = N_GRANULES.load(Ordering::Relaxed);
+    let row = if keep != 0 { ROW[0].load(Ordering::Relaxed)..ROW[1].load(Ordering::Relaxed) } else { 0..0 };
     let mut hit: Option<(usize, u32)> = None;
     'scan: for w in (0..WORDS).rev() {
         let mut bits = st.room[w];
         while bits != 0 {
             let b = 63 - bits.leading_zeros() as usize;
             let g = w * 64 + b;
-            if g < ng {
+            if g < ng && !row.contains(&g) {
                 if let Some(k) = find_pages(map(g), n) {
                     hit = Some((g, k));
                     break 'scan;
@@ -208,7 +213,7 @@ fn take_pages(st: &mut St, n: u32, keep: u64) -> Option<u64> {
         if keep != 0 && (ng as u64).saturating_sub(taken as u64) * GRANULE <= keep {
             return None;
         }
-        let g = (0..ng).rev().find(|&g| !st.used(g))?;
+        let g = (0..ng).rev().find(|&g| !st.used(g) && !row.contains(&g))?;
         split_granule(st, g);
         hit = Some((g, PAGES_PER - n));
     }
@@ -519,6 +524,10 @@ impl Build {
             nr += 1;
             ng += cnt;
         }
+        let long = tab[..nr].iter().max_by_key(|r| r.1 - r.0).map_or((0, 0), |r| (r.2 as usize, ((r.1 - r.0) / GRANULE) as usize));
+        let half = (crate::usermem::reserve(ng as u64 * GRANULE) / 2 / GRANULE) as usize;
+        ROW[0].store(long.0, Ordering::Relaxed);
+        ROW[1].store(long.0 + long.1.min(half), Ordering::Relaxed);
         N_GRANULES.store(ng, Ordering::Relaxed);
         TOTAL_BYTES.store(ng as u64 * GRANULE, Ordering::Relaxed);
         FREE_BYTES.store(ng as u64 * GRANULE, Ordering::Relaxed);
