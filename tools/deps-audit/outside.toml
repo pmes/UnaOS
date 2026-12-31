@@ -440,14 +440,13 @@ probe = "head"
 
 [[outside]]
 name = "argon2 reference vectors"
-pinned = "20190702"
-latest = "20190702"
+pinned = "2021-06-25 f57e61e19229"
+latest = "2021-06-25 f57e61e19229"
 file = "unaos/libs/sys/crypto_core/kat/vectors.txt"
-at = "P-H-C/phc-winner-argon2/20190702/"
-read = "https://github.com/P-H-C/phc-winner-argon2.git"
-how = "tag and SHA-256"
-probe = "tags"
-match = '(20\d{6})'
+at = "P-H-C/phc-winner-argon2/f57e61e19229e23c4445b85494dbf7c07de721cb/"
+read = "https://github.com/P-H-C/phc-winner-argon2"
+probe = "head"
+how = "commit and SHA-256. The newest commit, not the release: it is 27 commits past 20190702, the newest release, and a pin is never moved down"
 
 [[outside]]
 name = "av1_core test files"
@@ -679,14 +678,13 @@ how = "generated table, input by commit id and SHA-256"
 
 [[outside]]
 name = "AV1 specification tables (av1_core)"
-pinned = "1.0.0-errata1"
-latest = "1.0.0-errata1"
+pinned = "2023-06-12 5e04f3f75e73"
+latest = "2023-06-12 5e04f3f75e73"
 file = "unaos/libs/media/av1_core/src/tables.rs"
-at = "av1-spec at 4f2ff41559ab4ac241d1957a17e1f1c2814e26d2"
-read = "https://github.com/AOMediaCodec/av1-spec.git"
-probe = "tags"
-how = "tag by commit id; generated table"
-match = 'v(\d+\.\d+\.\d+(?:-errata\d+)?)'
+at = "av1-spec at 5e04f3f75e73a5898d7616c47c52f032144b8f80"
+read = "https://github.com/AOMediaCodec/av1-spec"
+probe = "head"
+how = "commit id; generated table. The newest commit, not the release: it is 62 commits past v1.0.0-errata1, the newest release, and a pin is never moved down"
 
 [[outside]]
 name = "OpenSSL (tls_core test oracle)"
@@ -832,14 +830,13 @@ how = "commit id"
 
 [[outside]]
 name = "BLAKE2 vectors"
-pinned = "20190724"
-latest = "20190724"
+pinned = "2023-02-12 ed1974ea8343"
+latest = "2023-02-12 ed1974ea8343"
 file = "unaos/libs/sys/crypto_core/kat/vectors.txt"
-at = "BLAKE2/BLAKE2/20190724/"
-read = "https://github.com/BLAKE2/BLAKE2.git"
-probe = "tags"
-match = '(20\d{6})'
-how = "tag and SHA-256"
+at = "BLAKE2/BLAKE2/ed1974ea83433eba7b2d95c5dcd9ac33cb847913/"
+read = "https://github.com/BLAKE2/BLAKE2"
+probe = "head"
+how = "commit and SHA-256. The newest commit, not the release: it is past 20190724, the newest release, and a pin is never moved down"
 
 [[outside]]
 name = "libvpx tables (vp8_core)"

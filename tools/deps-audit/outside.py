@@ -22,7 +22,6 @@ def key(v: str) -> tuple:
     """every number in the version, in order; a pre-release word after them sorts below the release"""
     if re.fullmatch(r"20\d\d[a-z]", v):   # the time zone database: 2026f
         v = f"{v[:4]}.{ord(v[4]) - 96}"
-    v = v.replace("-errata", ".")          # AV1's specification: 1.0.0-errata1
     m = re.search(r"\d+(?:[._-]\d+)*", v)
     if not m:
         return ()
@@ -222,7 +221,7 @@ def ask(r: dict, ctx, root: Path) -> str | None:
         for v, sha in ids.items():
             if pin and key(v) == key(r["pinned"]) and sha != pin.group(0):
                 raise ValueError(f"release {v} is commit {sha}, the tree pins {pin.group(0)}")
-        got = [v if "errata" in v else v.replace("_", ".").replace("-", ".") for v in ids]
+        got = [v.replace("_", ".").replace("-", ".") for v in ids]
     else:
         got = re.findall(r["match"], get(r["read"], ctx).decode(errors="replace"))
     return max(got, key=key) if got else None
