@@ -22,15 +22,15 @@ x86_64 boot in QEMU).
 | 84 | SYS_PIPE | two handles; reader gets 0 when all writers are gone; writer waits, never drops; EPIPE; raw bytes | exec-waitpid | pipe object WRITTEN efd4f3c6f (libs/sys/pipe_core, 12 host tests), not wired; waits for the handle table |
 | 85 | SYS_STOP_HANDLE | how a program is asked to stop (Ctrl-C), no Unix signals: a pollable handle, one record per request; the request reaches the program and all its descendants at once; a program without the handle is ended as today | exec-waitpid | PLANNED, after the pipes |
 | 89 | SYS_POLL(items, count, timeout ns) | number ready, 0 = timeout; a closed other end reported unasked; EBADF for a handle not open | exec-waitpid | core WRITTEN (poll_core, 11 host tests); wiring WRITING |
-| 90 | SYS_THREAD_PTR(op, value) | get/set the thread pointer, kept across switches | exec-nativethreads | WRITING, lands first |
-| 91 | SYS_THREAD_START(desc, len) | entry, stack, argument, thread pointer, plus memory the kernel unmaps when the thread is gone | exec-nativethreads | PLANNED |
-| 92 | SYS_FUTEX_WAIT_FOR(addr, expected, ns) | timed wait; EAGAIN only for "value differs" | exec-nativethreads | PLANNED |
-| 93 | SYS_THREAD_DETACH(handle) | | exec-nativethreads | PLANNED |
-| 94 | SYS_QUERY_NUM(what) | CPU count, nanoseconds since boot, own pid | exec-nativethreads | PLANNED |
+| 90 | SYS_THREAD_PTR(op, value) | get/set the thread pointer, kept across switches | exec-nativethreads | BOOTED 92330f822 (x86_64) |
+| 91 | SYS_THREAD_START(desc, len) | entry, stack, argument, thread pointer, plus memory the kernel unmaps when the thread is gone | exec-nativethreads | BOOTED 92330f822 (x86_64; the unmap part waits for piece 2) |
+| 92 | SYS_FUTEX_WAIT_FOR(addr, expected, ns) | timed wait; EAGAIN only for "value differs" | exec-nativethreads | BOOTED 92330f822 (x86_64) |
+| 93 | SYS_THREAD_DETACH(handle) | | exec-nativethreads | BOOTED 92330f822 (x86_64) |
+| 94 | SYS_QUERY_NUM(what) | CPU count, nanoseconds since boot, own pid, own thread id | exec-nativethreads | BOOTED 92330f822 (x86_64) |
 | 95-97 | map / unmap / protect | anonymous zeroed pages, any page range, guard pages; reserve without memory; writable then executable, never both. Room: 512 GiB of addresses on x86, about 29 GiB on aarch64. Memory is charged when mapped, so "no memory" comes from the call, never from a later touch. First stack 8 MiB with a guard. Known limits, as rows: programs together may hold about half of free memory (one fixed rule); no page cache, so a mapped file costs memory once per program | exec-nativethreads | plan stated; WRITING (piece 2) |
 | 98 | map a file (handle, offset, len, prot) | a file handle mapped read-only or private, filled on fault; rustc reads crate metadata this way | exec-nativethreads | PLANNED |
 | - | SYS_EXIT | ends the whole program on x86 too; a fault in any thread ends the program | exec-waitpid (x86 exit, aarch64 fault) WRITTEN; rest exec-nativethreads | WRITING |
-| - | wait queues | today 32 sleepers, one more is a kernel panic; made to grow | exec-nativethreads | PLANNED |
+| - | wait queues | were 32 sleepers, one more a kernel panic; now no size limit | exec-nativethreads | BOOTED 92330f822 (x86_64: `tests nativethreads` PASS, 40 of 40 queued). Rust's std test program on it: 7 passed, 35 lacking, 0 failed, AS EXPECTED. aarch64: type-checked only, never booted. Open rows on aarch64: 128 kernel stacks for all program threads; an address-space id reusable too early (a kill could reach the next program): both ordered cured in piece 2 |
 | - | big images | no 64 MiB limit, no whole-file kernel copy | exec-nativethreads | PLANNED (piece 2) |
 | 100 | FILE_OPEN(path, len, flags) | read, write, append, create, create-only, truncate; also opens a folder | exec-nativefiles | WRITTEN, not booted |
 | 101-102 | FILE_READ / FILE_WRITE | at an offset or at the position; append is one step | exec-nativefiles | WRITTEN, not booted |
