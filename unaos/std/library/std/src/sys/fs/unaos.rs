@@ -6,6 +6,7 @@ use crate::ffi::{OsStr, OsString};
 use crate::fmt;
 use crate::fs::TryLockError;
 use crate::io::{self, BorrowedCursor, IoSlice, IoSliceMut, SeekFrom};
+use crate::os::unaos::io::{AsHandle, BorrowedHandle, OwnedHandle};
 use crate::path::{Path, PathBuf};
 use crate::sync::Arc;
 pub use crate::sys::fs::common::{
@@ -15,6 +16,7 @@ use crate::sys::pal::handle::Handle;
 use crate::sys::pal::path::{Abs, absolute};
 use crate::sys::pal::{cvt, os_err, unsupported, unsupported_err};
 use crate::sys::time::SystemTime;
+use crate::sys::{FromInner, IntoInner};
 
 #[derive(Debug)]
 pub struct File(Handle);
@@ -275,6 +277,24 @@ impl OpenOptions {
     }
 }
 
+impl AsHandle for File {
+    fn as_handle(&self) -> BorrowedHandle<'_> {
+        self.0.as_handle()
+    }
+}
+
+impl IntoInner<OwnedHandle> for File {
+    fn into_inner(self) -> OwnedHandle {
+        self.0.into_inner()
+    }
+}
+
+impl FromInner<OwnedHandle> for File {
+    fn from_inner(handle: OwnedHandle) -> File {
+        File(FromInner::from_inner(handle))
+    }
+}
+
 impl File {
     pub fn open(path: &Path, opts: &OpenOptions) -> io::Result<File> {
         let flags = opts.flags()?;
@@ -287,10 +307,6 @@ impl File {
             return Err(os_err(ENOTDIR));
         }
         Ok(file)
-    }
-
-    pub fn handle(&self) -> &Handle {
-        &self.0
     }
 
     pub fn file_attr(&self) -> io::Result<FileAttr> {

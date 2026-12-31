@@ -6,6 +6,7 @@ use crate::collections::BTreeMap;
 pub use crate::ffi::OsString as EnvKey;
 use crate::ffi::{OsStr, OsString};
 use crate::num::NonZero;
+use crate::os::unaos::io::{AsHandle, AsRawHandle};
 use crate::path::Path;
 use crate::process::StdioPipes;
 use crate::sys::fs::File;
@@ -225,7 +226,7 @@ impl Stdio {
             }
             Stdio::ParentStdout => 1,
             Stdio::ParentStderr => 2,
-            Stdio::InheritFile(f) => f.handle().raw(),
+            Stdio::InheritFile(f) => f.as_handle().as_raw_handle(),
             Stdio::InheritPipe(p) => p.raw(),
         };
         Ok(Stream { child, _theirs: None, ours: None })

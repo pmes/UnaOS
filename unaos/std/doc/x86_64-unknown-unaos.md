@@ -32,7 +32,8 @@ What `std` does on a kernel that has all of its calls:
 | `thread`, `thread_local!`, `sync`, `available_parallelism` | Supported. A thread's name is not told to the kernel |
 | `env::args`, `env::vars`, `env::current_exe`, `env::set_current_dir` | Supported |
 | `env::current_dir` | Supported. An error in a program that has no folder, as when nobody is logged in |
-| `io::stdin`, `io::stdout`, `io::stderr`, `io::pipe` | Supported. `is_terminal` is always `false` |
+| `io::stdin`, `io::stdout`, `io::stderr`, `io::pipe`, `is_terminal` | Supported |
+| `std::os::unaos::io` | The kernel's handles, owned, borrowed and raw, of files, pipes, the standard streams and a child's |
 | `fs`: files, folders, `read_dir`, `rename`, `try_clone`, `set_len`, `sync_all` | Supported, as far as the volume is: `rename` onto a file that exists is Unsupported on a FAT volume. `sync_all` also answers `Ok` for a disk that has everything but cannot say that it is on the medium |
 | `fs`: times of a file | Read, where the volume keeps them. Setting them is Unsupported |
 | `fs`: links, locks, making a file read-only | Unsupported |
