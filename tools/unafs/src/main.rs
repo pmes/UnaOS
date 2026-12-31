@@ -297,6 +297,12 @@ enum Commands {
         /// With --repair: take this snapshot off the list, likewise.
         #[arg(long, requires = "repair", value_name = "GENERATION")]
         forget_snapshot: Vec<u64>,
+        /// With --repair: like --accept, by inode number (1 = the top folder, 2 = the index, 3 = the snapshot list, 4 = the queue).
+        #[arg(long, requires = "repair", value_name = "INODE")]
+        accept_inode: Vec<u64>,
+        /// With --repair: like --forget, by inode number: for a file that has no name any more.
+        #[arg(long, requires = "repair", value_name = "INODE")]
+        forget_inode: Vec<u64>,
     },
     /// NAMEINDEX (B432): drop and rebuild the volume's `una:fsname` index (every
     /// name, lower-cased, per word start) and mark it ready — one commit.
@@ -713,7 +719,7 @@ fn names_of<D: unafs::storage::BlockDevice>(fs: &mut UnaFS<D>) -> std::collectio
 
 /// FSCKFREE (SR10912): what is damaged, what keeps a repair from writing, and the ways on.
 fn print_damage<D: unafs::storage::BlockDevice>(fs: &mut UnaFS<D>, r: &unafs::fsck::FsckReport) {
-    let names = if r.is_clean() { Default::default() } else { names_of(fs) };
+    let names = if r.is_clean() && r.stray_inodes.is_empty() { Default::default() } else { names_of(fs) };
     let name = |id: &u64| match id {
         2..=4 => format!("system inode {id}"),
         _ => names.get(id).map_or_else(|| format!("inode {id} (no name)"), |p| format!("'{p}' (inode {id})")),
@@ -729,6 +735,12 @@ fn print_damage<D: unafs::storage::BlockDevice>(fs: &mut UnaFS<D>, r: &unafs::fs
     }
     if !r.stray_snapshots.is_empty() {
         println!("  stray bytes          : in snapshots {:?} (nothing is lost; they go when it is dropped)", r.stray_snapshots);
+    }
+    for id in &r.nameless_inodes {
+        println!("  its folder lost it   : inode {id} (--repair gives it its name back)");
+    }
+    if r.high_blocks != 0 {
+        println!("  counted too high     : {} (room lost, no file in danger; --repair puts it right)", r.high_blocks);
     }
     if !r.in_doubt() {
         return;
@@ -747,6 +759,20 @@ fn print_damage<D: unafs::storage::BlockDevice>(fs: &mut UnaFS<D>, r: &unafs::fs
     println!("                         2. fsck --repair with --forget <path> for each damaged file (not a plain rm: it would free what the");
     println!("                            damaged record names, and that can be another file's), --forget-snapshot <n> for each snapshot,");
     println!("                            --accept <path> for each file that is whole as it reads, and for each folder");
+    println!("                            (by number, for what has no name: --forget-inode <n>, --accept-inode <n>; 1 to 4 are the volume's own)");
+    let quote = |p: &String| format!("'{}'", p.replace('\'', "'\\''"));
+    let mut all = String::new();
+    for id in &r.damaged_inodes {
+        // A file that may only have a hole, a folder and the volume's own are accepted; for any other the person has to say.
+        let keep = *id < 5 || r.gapped_inodes.contains(id) || !fs.read_inode(*id).is_ok_and(|i| i.kind == unafs::FileKind::File);
+        let (word, by) = (if keep { "accept" } else { "forget" }, names.get(id).filter(|_| *id > 4));
+        all += &by.map_or_else(|| format!(" --{word}-inode {id}"), |p| format!(" --{word} {}", quote(p)));
+    }
+    r.damaged_snapshots.iter().for_each(|g| all += &format!(" --forget-snapshot {g}"));
+    if !all.is_empty() {
+        println!("  all in one, after 1. : fsck --repair{all}");
+        println!("                         (read it first: --forget gives the file up, --accept takes it as it reads now)");
+    }
 }
 
 fn print_report(label: &str, r: &RunReport) {
@@ -1290,14 +1316,14 @@ async fn main() -> Result<()> {
             key_gate_raw(img, &vkey)?; // VOLKEY (B684): a keyed volume's records need its key too
             print!("{}", dump::dump_records(img)?);
         }
-        Commands::Fsck { img, repair, accept, forget, forget_snapshot } => {
+        Commands::Fsck { img, repair, accept, forget, forget_snapshot, accept_inode, forget_inode } => {
             let device = FileDevice::open(img).context("Failed to open device")?;
             let mut fs = mount_dev(device, &vkey).context("Failed to mount filesystem")?;
             // VERSIONSCOMPAT (SR154): the root record's ROCOMPAT word, named (an unknown bit = read-only here).
             println!("  root flags           : rocompat={} read_only={}", rocompat_label(fs.rocompat()), fs.read_only() as u8);
 
             if *repair {
-                let mut ways = unafs::fsck::Ways { forget_snapshots: forget_snapshot.clone(), ..Default::default() };
+                let mut ways = unafs::fsck::Ways { accept: accept_inode.clone(), forget_inodes: forget_inode.clone(), forget_snapshots: forget_snapshot.clone(), ..Default::default() };
                 for path in accept {
                     ways.accept.push(fs.resolve_path(path).with_context(|| format!("no such path: {path}"))?);
                 }
