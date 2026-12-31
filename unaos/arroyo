@@ -13533,6 +13533,7 @@ kernel8() {
     build_user_native_aarch64; cp "${WORKSPACE_DIR}/target/NATIVE.ELF" "${WORKSPACE_DIR}/target/MEMORY.ELF" "$KERNEL8_DIR/APPS/"   # NATIVETHREADS
     case ",${K8_FEATS}," in *",midden,"*) build_user_midden_aarch64; cp "${WORKSPACE_DIR}/target/MIDDEN.ELF" "$KERNEL8_DIR/APPS/MIDDEN.ELF" ;; esac
     build_user_files_aarch64; cp "${WORKSPACE_DIR}/target/FILES.ELF" "$KERNEL8_DIR/APPS/FILES.ELF"   # NATIVEFILE: `tests nativefile`
+    if [ -s "${WORKSPACE_DIR}/target/net-tests-aarch64.ELF" ]; then cp "${WORKSPACE_DIR}/target/net-tests-aarch64.ELF" "$KERNEL8_DIR/APPS/net-tests.ELF"; fi   # NATIVENET: `tests stdnet`, where it was built (std/net-tests.sh)
     case ",${K8_FEATS}," in *",una,"*) build_user_una_aarch64; cp "${WORKSPACE_DIR}/target/UNA.ELF" "$KERNEL8_DIR/APPS/UNA.ELF" ;; esac
     case ",${K8_FEATS}," in
         *",aether,"*)
