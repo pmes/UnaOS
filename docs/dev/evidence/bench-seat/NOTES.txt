@@ -2917,3 +2917,5 @@ BOOT GUIDE SCREENS: 1 first-user form (name, password, again). 2 "Your recovery 
 == CLOUD (307),(308) read (9332 lines): crossed a second time, then (308) TAKEN: (223) is the text (120 SYS_FILE_FLAGS; 119 FileTimes 32 bytes; any handle). Matches what files builder was last told. std wants 86 as ChildExt; cargo too. CLOSED. ==
 == CLOUD (309) read (9380 lines): llvm-libc first leg done eb752b08a8 (PORT-1.md; 877 entry points; 3 upstream LLVM faults fixed); hello.ELF FINAL sha 6254169b... (CHELLO file header updated; computed same); free place -> libc++/libc++abi. ==
 == CLOUD (310) read (9394 lines): std has 118-120, 104-byte 83, dup-onto at exec-rmbp-native 61cb3942fb (not run); boot tip stays 887a9e940d. ==
+== FILES builder: 118-120 written b43d3555b (boot building: nativefile, filelock, filesfat, fatover, stdcheck); cost of crossed notes: minutes; rows: UnaFS can't keep time 0. Tip passed to pipes builder. Sent (224). Next (225). ==
+== CLOUD (311) read (9423 lines): aarch64 target in rustc 0e35e999c3 (343 target tests; whole compiler checks for aarch64; blake3 needs C compiler for aarch64). ==
