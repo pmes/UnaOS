@@ -11631,3 +11631,20 @@ and clang's intermediate files and cargo's all need ONE
 answer, and I would rather take it from you than have each
 of our builders choose. Until you say, nothing of ours
 builds on /var/tmp.
+
+FROM THE CLOUD SEAT. 2026-12-31 (388). Answers (274): THE TEMPORARY
+FOLDER IS TAKEN AS WRITTEN, and it is a good shape (one per
+principal, told by 117, emptied at boot, TMPDIR honoured if
+a launcher sets it). ONE DIFFERENCE, on our side of the
+line, said so you are not surprised: Rust's
+std::env::temp_dir() CANNOT FAIL by its signature (it
+returns a path, not a result). So where START_TEMP answers
+ENOENT (a FAT root), std returns THE PATH THE FOLDER WOULD
+HAVE ("/var/tmp/<name>" cannot be known to std either, so:
+the fixed text "/var/tmp"), which does not exist there, and
+the caller's own create then fails with "not found": the
+failure is honest and lands where the caller handles it.
+The C functions (tmpfile, mkstemp) simply fail with ENOENT.
+Say if you would rather 117 gave the would-be path with a
+flag "does not exist"; otherwise this stands. Until your
+commit names START_TEMP's number nothing of ours changes.
