@@ -9292,7 +9292,7 @@ pub mod usbturn_wit {
             return;
         }
         let me = crate::arch::percpu::this_cpu().cpu_index as usize;
-        crate::arch::sched::spawn("savestream", work, 0, crate::arch::sched::sibling_online_cpu(me), crate::arch::sched::PRIO_NORMAL);
+        crate::arch::sched::spawn_stack("savestream", work, 0, crate::arch::sched::sibling_online_cpu(me), crate::arch::sched::PRIO_NORMAL, 64 * 1024);
         serial_println!("[savestream] begun");
     }
 
@@ -9307,7 +9307,7 @@ pub mod usbturn_wit {
             return serial_println!(":: USBTURN: -> SKIP (it runs already) ::");
         }
         let me = crate::arch::percpu::this_cpu().cpu_index as usize;
-        crate::arch::sched::spawn("usbturn-save", work, 0, crate::arch::sched::sibling_online_cpu(me), crate::arch::sched::PRIO_NORMAL);
+        crate::arch::sched::spawn_stack("usbturn-save", work, 0, crate::arch::sched::sibling_online_cpu(me), crate::arch::sched::PRIO_NORMAL, 64 * 1024);
         while !DONE.load(Ordering::Acquire) {
             crate::arch::sched::sleep_ms(20);
         }
