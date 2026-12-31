@@ -1,7 +1,7 @@
 THE LOST PAGES: CLOSED
-(B) see below
-(C) see below
-(D) see below
+(B) Every other commit closes what it answers; two low faults came with the cures, a line or a condition each.
+(C) Version 2 applies, leaves native starts alone, and gives back once; but it is not needed: leave it out.
+(D) Version 4 takes nearly all; step 0 not yet as a whole, step 2 not yet; at 8 GB none of steps 0 to 2 changes what the owner sees.
 
 # REPORT-13: `exec-linuxmem` at 4483fda51 against REPORT-11 and REPORT-12
 
@@ -74,3 +74,39 @@ never be had) and logs "still leaving", which is not so. Cure, one condition: `w
 Sound. **But I would not apply it: it is not needed.** That is my finding, and it goes against what I let pass twice. Every way to it asks first for a heap with **32 MiB free**: `fork`, `clone`, `vfork`, `clone3` at `sys.rs:1302`, a thread
 again with its 44 KB (`thread.rs:268`), the first program when its strings are taken (`elf.rs:194`). A start needs some 44 KB in one piece. To be refused, a heap with 32 MiB free must have no hole of that size. For that the patch
 brings a second copy of the scheduler's start, to be kept alike by hand, `dismiss`, and `never_ran`. **Plainest cure: the check that is there.** If a boot ever shows "no 44 KB with 32 MiB free", take the patch then; it is ready. (PAPER; with several cores the 32 MiB is still some 90 starts for each of 8 cores.)
+
+## D. Design version 4
+
+| my point (REPORT-11) | version 4 | do I still hold it |
+|---|---|---|
+| G to 0 before the new name goes into T | TAKEN (section 6), word for word | closed |
+| how a waiter knows the holder is gone | TAKEN (section 8) | **no: I asked for too much**, below |
+| the chooser's note must not rest on the lock registry | TAKEN (section 7: a `Sole`) | closed |
+| `move_current` must be able to refuse | TAKEN: "the task stays where it is" | closed |
+| 8 GB for two jobs is to be measured | TAKEN, with my figures | closed |
+| 2.5 GB a job is below what real Linux needs | TAKEN: "Until question 5 has a figure, 6 GB means one job" | closed |
+| step 1 stops itself on 6 GB; 16 GB not named | TAKEN (section 10) | closed |
+| 2,657 or 2,647 s | EXPLAINED: two spans of one run | closed; it was no slip |
+| the open sentences | TAKEN, all eight. `munmap` answering -EIO is so today (`vm.rs:1209`) | closed |
+| rows for the volume | NOT TAKEN: "a text of their own, after the storage round" (line 8) | I hold **one** of my four: read outside the lock, as `MOUNT-SPIN.md` 10 has it. The ticket queue and the clock that starts anew in it I withdraw: machinery before a figure |
+| `diskwait.rs:23`, "of its core" | NOT TAKEN: in no row | held: one row, or one word in that comment, for step 1 |
+| 22,280 commits drawn by lot | NOT TAKEN | held only as something for step 1 to count |
+
+**New and unread: the look-up of the lock's holder (section 8).** A number in each lock, a number beside each switch, two lists searched, a special case for a holder that is no Linux task, two looks that must agree. The fault it cures is real but small: `lk` lets go of a waiter after 30 s
+because "then the holder is gone" (`fd.rs:236`, `:248`). A living holder can take longer: one that waits for memory goes on for 4, and when files are being written 11, times 30 s (`oom.rs:26`, `:210`). **Plainest cure: that one constant, 12 times `BOUND_MS` instead of once.** No look-up. The price: after a death with a lock, a
+program that is asked to end stays 6 minutes, not 30 s; that needs a fault in the kernel first. The rest that is new (the 30 s stand still during a choice, the saved CS, bytes by bytes) is right as written.
+
+| step | verdict | the one thing missing |
+|---|---|---|
+| 0 | **NOT YET as a whole** | a go for step 1. Sound to build, but section 4 is by its own title what is "right today only because there is one core": on one core it cures next to nothing. Two rows bite today: row 4 (the constant above, one line, now) and row 1 (the choice of who ends, masked: 0.18 ms at 12 programs, 4.3 at 100; no build here has had more than some hundred in all) |
+| 1 | not to be built, and the text says so (line 8) | clear enough in the head, but not where a builder looks: the row of section 10 says only "off by default". One line there: not before the volume's text, the owner's order, and the locks between a key and the screen, "still unread" in section 11 |
+| 2 | **NOT YET** | step 1, and its figure that two jobs fit in 8 GB |
+
+## What he would see at 8 GB
+
+**Nothing, from any of steps 0 to 2, on a self-hosted kernel build.**
+* Step 0 makes nothing faster. Step 1 is off by default, and one job on another core is still one job.
+* Step 2 tells cargo two only when 6.4 GB are free for programs. On paper 6.9 GB are, in a guest of a full 8. A laptop sold with 8 keeps some for its firmware and, from general knowledge, for its graphics: then it is one job, by the design's own rule. And the last, largest crate is one rustc whatever the cores.
+* At 16 GB it could be up to four jobs and at most twice as fast, on paper.
+
+So this line of work is for a machine with 16 GB or more. For 8 GB the thing to do is section 13's question 5: measure what `codegen-units` and `debuginfo` do to the peak and the time of the last crate. That is a line in a build profile, with nothing in the kernel.
