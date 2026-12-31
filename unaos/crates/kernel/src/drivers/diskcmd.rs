@@ -12,7 +12,7 @@
 //!   issued once more ([`attempts`]). The holder keeps the disk throughout and one command is outstanding at a time, so
 //!   no later write can pass the one that is tried again; and it is tried again only when the controller has let go of
 //!   the first (engine stopped and link reset; completion seen, or controller disabled), so the first cannot land late.
-//! * DISKBOUND (SR10860): all of it, waits, reset and second try, ends inside [`CALL_MS`]; then the caller has its error.
+//! * DISKBOUND (SR10860): all of it, waits, reset and second try, ends inside [`CALL_MS`] (a flush: [`FLUSH_MS`]); then the caller has its error.
 //!   What is not back by then is left as it is ([`Health::leave`]) and the next caller goes on with it before anything else,
 //!   the DMA buffer untouched until the controller is quiet.
 //! * SAVEBOUND (SR10860): what one save (or read) of a program costs in all, over every command it needs, is bounded too:
@@ -24,8 +24,9 @@
 //!   cost the drive its cache, and so may whatever made it answer a flush with an error: [`Health::lost`] is counted when
 //!   either happens with writes that no flush has covered, and who
 //!   wrote them must be told (`block::losses`).
-//! * A disk is closed when another one answers in its place, or when [`STRIKES`] resets in a row did not bring it back in the
-//!   time the hardware may take. A reset that completed is no strike, however slow it was: a slow disk stays open.
+//! * A disk is closed when another one answers in its place, when [`STRIKES`] resets in a row did not bring it back in the
+//!   time the hardware may take, or when it came back each time and answered none of [`SILENT`] commands in a row. A reset that
+//!   completed is no strike, however slow it was: a slow disk stays open.
 //!
 //! [`Loan`]: a command runs with NO lock held. The holder takes the disk's record out under a short masked lock and puts
 //! it back after; a caller that finds it out waits its own bound and is told Busy. If the holder's task dies the record
@@ -51,6 +52,9 @@ pub fn attempts(kind: Kind) -> u32 {
 }
 /// Resets in a row that ran out of the hardware's own time before the disk is closed.
 pub const STRIKES: u32 = 3;
+/// Commands in a row, second tries counted, that a disk may leave unanswered though every reset brings it back. Then it is closed:
+/// each would cost its caller seconds until the machine is turned off.
+pub const SILENT: u32 = 8;
 /// How long another caller waits for a held disk before it is told Busy (it issued nothing and may ask again).
 pub const T_HOLD_MS: u64 = 1_500;
 
@@ -62,6 +66,12 @@ pub const CALL_MS: u64 = 15_000;
 /// makes several calls, and waits the long time once.
 pub const TROUBLE_CALL_MS: u64 = 5_000;
 const TROUBLE_MS: u64 = 30_000;
+/// FLUSHTIME (SR10860): what a flush may take. A disk with a full cache is well and may need long; neither standard names a longest
+/// time, and a reset costs what the cache holds. It is not cut by what the save has left, and when the disk answers, it costs the
+/// save nothing.
+pub const FLUSH_MS: u64 = 30_000;
+/// The most a call may keep the disk: one that found a command or a reset left on it, and then flushes.
+pub const HELD_MS: u64 = CALL_MS + FLUSH_MS + RESET_SHARE_MS;
 /// The same for the task that draws: six frames, and no reset.
 pub const RENDER_CALL_MS: u64 = 100;
 /// The most one call waits for a reset. It bounds the caller, not the reset, which has the hardware's own time.
@@ -88,7 +98,7 @@ pub fn attempt_ms(kind: Kind, bytes: usize, left: u64) -> u64 {
         // A write waits for a block to be erased, and on a drive with a full cache for part of the cache to drain.
         Kind::Write => 6_000,
         // The whole volatile cache goes to the medium.
-        Kind::Flush => 12_000,
+        Kind::Flush => FLUSH_MS,
     };
     own.min(left - (left / 3).min(RESET_SHARE_MS)) // the wait for the reset is in the bound too
 }
@@ -115,6 +125,10 @@ impl Until {
     /// The first `ms` of it.
     pub fn first(self, ms: u64) -> Self {
         Until::after(self.of(ms))
+    }
+    /// The bound of a flush, which begins now.
+    pub fn flush(self) -> Self {
+        if on_render() { self } else { Until::after(FLUSH_MS + RESET_SHARE_MS) }
     }
     /// `ms` of it, or what is left.
     pub fn of(self, ms: u64) -> u64 {
@@ -244,6 +258,14 @@ fn waited(t0: u64, fair: u64) {
     }
 }
 
+/// The fixtures only: `ms` of the current save's time are used up.
+#[cfg(feature = "witness")]
+pub fn spend(ms: u64) {
+    if let Some(o) = op() {
+        o.spent.fetch_add(ms, Relaxed);
+    }
+}
+
 /// The current save waited since `t0` (TSC cycles) for its turn at the disk.
 pub fn queued(t0: u64) {
     waited(t0, 100);
@@ -263,6 +285,8 @@ fn ms_since(t0: u64) -> u64 {
 /// What one disk has been like. All of it is changed only by the task that has the disk out.
 pub struct Health {
     strikes: AtomicU32,
+    /// Commands unanswered since the last answer to one.
+    silent: AtomicU32,
     /// When a command last missed (cycles, 0 = never).
     missed_at: AtomicU64,
     /// The disk is out since (cycles, 0 = it is here).
@@ -304,6 +328,7 @@ impl Health {
     const fn new() -> Self {
         Health {
             strikes: AtomicU32::new(0),
+            silent: AtomicU32::new(0),
             missed_at: AtomicU64::new(0),
             out_since: AtomicU64::new(0),
             left: AtomicBool::new(false),
@@ -323,7 +348,7 @@ impl Health {
         let trouble = m != 0 && crate::arch::now_cycles().wrapping_sub(m) < cycles_ms(TROUBLE_MS);
         let call = match () {
             _ if on_render() => RENDER_CALL_MS,
-            _ if trouble && bytes != 0 => TROUBLE_CALL_MS, // a flush keeps its time: a well drive may need it
+            _ if trouble && bytes != 0 => TROUBLE_CALL_MS,
             _ => CALL_MS,
         };
         let data = if on_render() { 0 } else { data_ms(bytes) };
@@ -341,7 +366,16 @@ impl Health {
     pub fn answered(&self) {
         self.strikes.store(0, Relaxed);
     }
+    /// It answered a caller's command, not only a reset and the question who it is.
+    pub fn replied(&self) {
+        self.answered();
+        self.silent.store(0, Relaxed);
+    }
+    pub fn is_silent(&self) -> bool {
+        self.silent.load(Relaxed) >= SILENT
+    }
     pub fn missed(&self) {
+        self.silent.fetch_add(1, Relaxed);
         self.missed_at.store(crate::arch::now_cycles().max(1), Relaxed);
     }
     /// A reset failed. `true`: one too many, the disk is to be closed.
@@ -365,6 +399,7 @@ impl Health {
     /// A flush answered Ok.
     pub fn flushed(&self) {
         self.dirty.store(false, Release);
+        self.out_since.store(crate::arch::now_cycles().max(1), Relaxed); // [`FLUSH_MS`]: the save is not charged for it
     }
     /// Writes that no flush has covered may be gone: a reset, or a flush the device answered with an error (it may have dropped what
     /// it could not write, and say Ok to the next one).
@@ -434,7 +469,7 @@ impl Health {
     }
     /// The fixtures only: the disk is as after its bring-up.
     pub fn forget(&self) {
-        self.answered();
+        self.replied();
         self.reset_over();
         self.missed_at.store(0, Relaxed);
     }

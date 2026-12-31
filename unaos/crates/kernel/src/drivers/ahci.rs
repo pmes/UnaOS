@@ -526,14 +526,14 @@ fn issue_f(p: &AhciPort, cmd: u8, feat: u8, lba: u64, count: u16, bytes: usize, 
         }
         match r {
             Ok(()) => {
-                h.answered();
+                h.replied();
                 if kind == Kind::Flush {
                     h.flushed();
                 }
                 return Ok(());
             }
             Err(Fail::Answered) => {
-                h.answered();
+                h.replied();
                 if kind == Kind::Flush {
                     h.lose(); // FLUSHDOUBT (SR10861)
                 }
@@ -549,6 +549,10 @@ fn issue_f(p: &AhciPort, cmd: u8, feat: u8, lba: u64, count: u16, bytes: usize, 
                 h.missed();
                 if !dongle::recovered(p, cmd, recover(p)) {
                     return Err(if kind == Kind::Read { unsent(h) } else { PortErr::Io }); // a read may be asked again
+                }
+                if h.is_silent() {
+                    dongle::close(p.port, "it comes back from each reset and answers no command");
+                    return Err(PortErr::Io);
                 }
                 if p.until.left() < 100 {
                     break;
@@ -1295,14 +1299,14 @@ fn ata_error_names(err: u8) -> &'static str {
     }
 }
 
-/// AHCIROOT: `FLUSH CACHE EXT` on the disk at registry index `port_ix`. Bounded by `diskcmd::CALL_MS`, never sent twice;
+/// AHCIROOT: `FLUSH CACHE EXT` on the disk at registry index `port_ix`. Bounded by `diskcmd::FLUSH_MS`, never sent twice;
 /// a failure is printed by [`issue`] with the error register decoded.
 #[cfg(feature = "ahciroot")]
 pub(crate) fn flush_at(port_ix: usize) -> Result<(), PortErr> {
     if port_ix >= MAX_AHCI_DISKS {
         return Err(PortErr::Io);
     }
-    dongle::with_port(port_ix, 0, 0, |p| issue(p, ATA_FLUSH_CACHE_EXT, 0, 0, 0, false))
+    dongle::with_port(port_ix, 0, 0, |p| issue(&AhciPort { until: p.until.flush(), ..*p }, ATA_FLUSH_CACHE_EXT, 0, 0, 0, false))
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════════════════════
@@ -1404,7 +1408,7 @@ pub mod dongle {
         serial_println!("[ahci] port {} cmd={:#04x} given up: no answer; the disk stays open", port, cmd);
     }
 
-    fn close(port: u8, why: &str) {
+    pub(super) fn close(port: u8, why: &str) {
         DEAD.fetch_or(1u32 << (port & 31), AcqRel);
         serial_println!("[ahci] the disk on port {} is closed until restart: {}", port, why);
     }

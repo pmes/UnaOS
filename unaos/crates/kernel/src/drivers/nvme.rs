@@ -369,18 +369,22 @@ fn submit(c: &mut Ctrl, cmd: &mut [u32; 16], bytes: usize) -> Result<u32, NvmeEr
         }
         match done {
             Done::Ok(dw0) => {
-                h.answered();
+                h.replied();
                 if kind == Kind::Flush {
                     h.flushed();
                 }
                 return Ok(dw0);
             }
             Done::Answered(sct, sc) => {
-                h.answered();
+                h.replied();
                 if kind == Kind::Flush {
                     h.lose(); // FLUSHDOUBT (SR10861)
                 }
                 serial_println!("[nvme] cmd error opcode={:#04x} qid={} sct={} sc={:#04x}", opc, c.io.qid, sct, sc);
+                return Err(NvmeErr::Io);
+            }
+            Done::Missed if h.is_silent() => {
+                close("it comes back from each reset and answers no command");
                 return Err(NvmeErr::Io);
             }
             Done::Missed if c.until.left() < 100 => break,
@@ -1140,6 +1144,7 @@ pub(crate) fn flush() -> Result<(), NvmeErr> {
         let mut cmd = [0u32; 16];
         cmd[0] = IO_FLUSH;
         cmd[1] = 1; // NSID 1
+        c.until = c.until.flush();
         submit(c, &mut cmd, 0).map(|_| ())
     })
 }

@@ -225,7 +225,7 @@ fn nvme() -> Option<Disk> {
 
 /// `tests disksick` (DISKBOUND SR10860, FLUSHDOUBT SR10861, BUFFEROWNED SR10862): what a call costs on a disk that has stopped
 /// answering, by the real bounds; what a flush says after a reset; and whose the DMA buffer is when the disk is closed.
-/// `:: DISKSICK: disk=ahci read=ok(<ms>) flush=ok(<ms>) draw=busy(<ms>) after=ok flush_missed=err write_missed=<told|skip> window=disk fat=busy-then-waits buffer=kept slow_reset=ok(ms=<ms> calls=<n> resets=1) save=ok(ms=<ms> draw_ms=<ms> beat_ms=<ms>) over=ok(ms=<ms>) reset_save=ok(ms=<ms> resets=1) -> PASS ::`
+/// `:: DISKSICK: disk=ahci read=ok(<ms>) flush=ok(<ms>) long_flush=ok(<ms>) silent=closed draw=busy(<ms>) after=ok flush_missed=err write_missed=<told|skip> window=disk fat=busy-then-waits buffer=kept slow_reset=ok(ms=<ms> calls=<n> resets=1) save=ok(ms=<ms> draw_ms=<ms> beat_ms=<ms>) over=ok(ms=<ms>) reset_save=ok(ms=<ms> resets=1) -> PASS ::`
 fn sick_legs(d: &Disk) {
     use alloc::format;
     const SLACK_MS: u64 = 700;
@@ -237,8 +237,24 @@ fn sick_legs(d: &Disk) {
     let read_ok = r && r_ms <= 15_000 + SLACK_MS;
     let _ = (d.reopen)();
     let (f, f_ms) = inject::miss_long(9, || ms_of(|| (d.flush)().is_err()));
-    let flush_ok = f && f_ms <= 15_000 + SLACK_MS;
+    let flush_ok = f && f_ms <= super::diskcmd::FLUSH_MS + super::diskcmd::RESET_SHARE_MS + SLACK_MS;
     let _ = (d.reopen)();
+
+    // FLUSHTIME: a well disk needs fourteen seconds for a flush, and the save that asks has used nearly all of its time.
+    let resets = d.health.resets();
+    let (long_ok, long_ms) = {
+        let _save = super::diskcmd::saving();
+        super::diskcmd::spend(super::diskcmd::SAVE_MS - 6_000);
+        let r = inject::slow(14_000, || ms_of(|| (d.flush)().is_ok()));
+        (r.0 && !super::diskcmd::save_over(), r.1)
+    };
+    let long_flush = long_ok && long_ms >= 14_000 && d.health.resets() == resets;
+
+    // It comes back from every reset and answers nothing: six commands, an answer, six more, and the eighth in a row closes it.
+    let deaf = |calls: u32| (0..calls).all(|_| inject::miss(2, false, || read().is_err()));
+    let _ = (d.reopen)();
+    let closes = deaf(3) && !(d.closed)() && read().is_ok() && deaf(3) && !(d.closed)() && deaf(1) && (d.closed)() && read().is_err();
+    let silent = (d.reopen)() && closes && read().is_ok();
 
     // 2. The task that draws meets a disk that takes two seconds, and the next caller finds it well.
     let mut said = Ok(());
@@ -345,10 +361,10 @@ fn sick_legs(d: &Disk) {
     let (over, over_ms) = over_leg(d);
     let fine = |w: &str| !w.starts_with("FAIL");
     let word = |ok: bool| if ok { "ok" } else { "FAIL" };
-    let pass = read_ok && fine(over) && fine(reset_save) && flush_ok && draw_ok && after && flush_missed && flush_next && fine(write) && fine(window) && fine(fat) && fine(buffer) && fine(slow_reset) && fine(save) && back;
+    let pass = read_ok && long_flush && silent && fine(over) && fine(reset_save) && flush_ok && draw_ok && after && flush_missed && flush_next && fine(write) && fine(window) && fine(fat) && fine(buffer) && fine(slow_reset) && fine(save) && back;
     serial_println!(
-        ":: DISKSICK: disk={} read={}({}) flush={}({}) draw={} after={} flush_missed={} write_missed={} window={} fat={} buffer={} slow_reset={}(ms={} calls={} resets={}) save={}(ms={} draw_ms={} beat_ms={}) over={}(ms={}) reset_save={}(ms={} resets={}) -> {} ::",
-        d.name, word(read_ok), r_ms, word(flush_ok), f_ms,
+        ":: DISKSICK: disk={} read={}({}) flush={}({}) long_flush={}({}) silent={} draw={} after={} flush_missed={} write_missed={} window={} fat={} buffer={} slow_reset={}(ms={} calls={} resets={}) save={}(ms={} draw_ms={} beat_ms={}) over={}(ms={}) reset_save={}(ms={} resets={}) -> {} ::",
+        d.name, word(read_ok), r_ms, word(flush_ok), f_ms, word(long_flush), long_ms, if silent { "closed" } else { "FAIL" },
         if draw_ok { format!("busy({})", draw_ms) } else { format!("FAIL({:?},{})", said, draw_ms) },
         word(after), if flush_missed && flush_next { "err" } else { "FAIL" }, write, window, fat, buffer, slow_reset, reset_ms, calls, resets, save, save_ms, ask_ms, beat_ms, over, over_ms, reset_save, rs_ms, rs_resets, if pass && fine(word(back)) { "PASS" } else { "FAIL" }
     );

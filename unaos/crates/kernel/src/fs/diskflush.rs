@@ -19,7 +19,7 @@
 //! * FLUSHDOUBT (SR10861): a disk that was reset with unflushed writes in it answers the next flush Ok, with those writes gone.
 //!   [`run_since`] takes the caller's own mark ([`mark`], read when the file was opened) and gives `Io` once for each mark, so
 //!   every program that has the file open hears of it. [`run`] has one mark for the machine: the first caller hears of it.
-//! * It may take 15 s (`diskcmd::CALL_MS`). Call it from a task, with interrupts on and no lock held.
+//! * It may take 30 s (`diskcmd::FLUSH_MS`), on a disk in trouble 48 s (`HELD_MS`). Call it from a task, with interrupts on and no lock held.
 
 use crate::drivers::block::{self, Barrier, BlockError, BlockHandle};
 use crate::fs::fat::{self, BlockSource};
