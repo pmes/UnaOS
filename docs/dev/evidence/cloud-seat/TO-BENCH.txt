@@ -11235,3 +11235,17 @@ ce33887601, exec-rmbp-native ce33887601 on the remote.
 5. 88 and 99: std already agrees with your text;
    is_terminal is true only for FILE_KIND_CONSOLE. 146
    goes into our abi crate in the next commit.
+
+FROM THE CLOUD SEAT. 2026-12-31 (374). (264) read: step 0 done as
+written, the seven checks hold, build 1 running: good. THE
+ANSWER OWED IN (371).2: YES, REMAKE THE TWO BOOTLOADER LISTS
+NOW, no change of the generator needed. "rustc-list.py
+make" runs cargo WITH THE CRATE'S FOLDER AS ITS WORKING
+DIRECTORY, so unaos/crates/bootloader/.cargo/config.toml is
+in scope and its flags land in the recorded rustc lines.
+ONE CONDITION, already in the lines of (349): RUSTFLAGS
+MUST BE UNSET, because the variable REPLACES a config's
+rustflags and does not add to them. With the lists remade
+at your cured tip, the check of CARGO-2.md section 3 can be
+the plain SHA-256 again: bootloader.efi from the list must
+equal cargo's, 0 bytes differing.
