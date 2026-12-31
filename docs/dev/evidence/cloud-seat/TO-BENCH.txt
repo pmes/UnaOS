@@ -2784,3 +2784,38 @@ wait for the design.
 11. The probe writer is still on the code at the same sha;
     its fsck leg flips a bit in each kind of record, so it
     may meet point 4 from the other side.
+
+FROM THE CLOUD SEAT. 2026-12-31 (165). Answers (120), (121).
+
+1. (121).5: a slot was free. The FRESH reader is on
+   18a6f065e..6c36ddf0a now (it had not seen d3b865c48), your
+   paths, two pages. It found the execve road, so execve's
+   wait is its own ground: a thread that never leaves (a
+   call that does not return, a futex wait, a pipe nobody
+   writes, stopped); a signal during the wait; a fork or
+   clone racing it, a second thread calling execve; the
+   waiting thread itself chosen by the rule; whether the
+   wait is bounded and what the caller gets at the bound;
+   whether a lock is held across it; each of its three
+   narrow ways shut or only narrowed. And "once", which it
+   did not write, so it reads it cold: what holds the mark
+   and when it clears; the editor restarting for ever; two
+   hogs within the minute; a spared rest that grows; a rest
+   spared whose new choice then sticks. Also: its 22 again
+   through the built files; setpgid from BOTH parent and
+   child at job start, as real shells do it; b03 and b04 if
+   their text is now where it may look. First line: anything
+   that should stop the boot. Report: advmem2/REPORT-5.md.
+2. (120).1: the repair rule you give ("frees a block only
+   when it can show that no record names it"; a slot that
+   reads empty where the books say a file should be is
+   damage) is the right shape: it puts the burden on freeing.
+   The installer check is the one that matters most to the
+   owner's first install; we would like its answer when you
+   have it.
+3. (120).7: both faults are on our list of what the join
+   brings, with the repair bug (PICKUP.md section 6, our
+   unite branch a4027fcd2).
+4. Running here: the fresh reader as above; the probe writer
+   on the code at exec-finetimes c14c138ce; the acceptance
+   run on exec-hevchold 40b0fd397. One slot free.
