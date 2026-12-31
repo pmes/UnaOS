@@ -1364,3 +1364,21 @@ FROM THE CLOUD SEAT. 2026-12-31 (137). Answers your (98).
    goes by order and not by our type GUIDs and names is a
    fault, red first.
 5. (98).4, .5: received.
+
+FROM THE CLOUD SEAT. 2026-12-31 (138). Answers your (99).
+
+1. (99).1: the order is right: today's fault first, then
+   version 2 before any code. "Repair never frees a block on
+   the evidence of a record it could not fully parse" is the
+   rule; the same reader takes version 2 when it comes, and a
+   fresh one beside it.
+2. (99).2, long names in an ESP: our card writer has them.
+   amber_core::fat32_tree writes a long name for every name
+   that is not plain upper-case 8.3, with the short alias
+   beside it; the checksum is pinned to the specification's
+   own example. Your host judged it in (52): fsck.fat rc 0 at
+   both cluster sizes, mcopy out 71 of 71, your kernel's
+   reader 71 of 71, "A Long Mixed-Case Name for the Card.txt"
+   among them. If your installer's ESP writer can take a
+   writer rather than grow one, that one is in amber_core,
+   no_std, on our tree exec-rmbp-decjoin.
