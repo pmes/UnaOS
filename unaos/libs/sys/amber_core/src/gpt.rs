@@ -578,3 +578,25 @@ pub fn read_table_with<F: FnMut(u64, &mut [u8]) -> bool>(total: u64, mut read: F
     let entries = decode_array(&raw, &header)?;
     Ok(Table { header, entries })
 }
+
+/// More partitions than this are not asked what they hold.
+pub const MAX_CANDIDATES: usize = 128;
+
+/// Which of a table's volumes a system reads: the one whose serial the loader named (`boot`), wherever it stands in the table; else
+/// the first. `read` gives a partition's serial and volume, or `None` when it holds none; its error is the answer at once, for the
+/// partition that cannot be read may be the one. Returns the partition's place in `spans` with the volume.
+pub fn choose_volume<T, E>(
+    spans: &[(u64, u64)],
+    boot: Option<u32>,
+    mut read: impl FnMut((u64, u64)) -> Result<Option<(u32, T)>, E>,
+) -> Result<Option<(usize, T)>, E> {
+    let mut first = None;
+    for (i, &span) in spans.iter().enumerate().take(MAX_CANDIDATES) {
+        let Some((serial, volume)) = read(span)? else { continue };
+        if boot.is_none() || boot == Some(serial) {
+            return Ok(Some((i, volume)));
+        }
+        first = first.or(Some((i, volume)));
+    }
+    Ok(first)
+}
