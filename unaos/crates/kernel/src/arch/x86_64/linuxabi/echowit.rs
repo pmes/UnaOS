@@ -132,14 +132,14 @@ fn lay() -> bool {
     matches!(mt.stat(PROG), Err(crate::fs::vfs::VfsError::NoSuchPath)) && mt.put_file(PROG, &super::history::elf(code), &super::sys::who()).is_ok()
 }
 
-fn typed(s: &[u8]) {
+pub fn typed(s: &[u8]) {
     for &b in s {
         crate::pal::push_event(crate::pal::Event::Key(b));
         sleep_ms(15);
     }
 }
 
-fn wait(bound_ms: u64, f: impl Fn() -> bool) -> bool {
+pub fn wait(bound_ms: u64, f: impl Fn() -> bool) -> bool {
     let t0 = ms();
     while !f() && ms().saturating_sub(t0) < bound_ms {
         sleep_ms(5);

@@ -3,6 +3,7 @@
 sleepwake @60
 lockkeys @400
 linuxecho @60
+linuxjobs @90
 linuxhistory @300
 linuxnames @120
 ticketwait @60

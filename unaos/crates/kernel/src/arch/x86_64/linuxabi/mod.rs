@@ -36,6 +36,7 @@
 pub mod elf;
 pub mod fd;
 pub mod fpu;
+pub mod job; // SR11056: the group in front
 pub mod tty; // SR10929: the terminal's settings, and the line that is not finished
 pub mod keys; // SR10899: the one road from the keyboard to a program
 pub mod proc;
@@ -61,6 +62,8 @@ pub mod writeyield; // SR10885: `tests writeyield`
 pub mod spans; // SR10885: what keeps a core from its other tasks
 #[cfg(all(feature = "witness", feature = "wc", feature = "login"))]
 mod lockkeys; // SR10899: `tests lockkeys`
+#[cfg(all(feature = "witness", feature = "wc", feature = "login"))]
+mod jobwit; // SR11056: `tests linuxjobs`
 #[cfg(all(feature = "witness", feature = "wc", feature = "login"))]
 mod echowit; // SR10929: `tests linuxecho`
 #[cfg(feature = "witness")]
@@ -775,6 +778,7 @@ pub fn register_selfbuild(f: fn(&'static str, fn())) {
     f("lockkeys", lockkeys::selftest);
     #[cfg(all(feature = "witness", feature = "wc", feature = "login"))]
     f("linuxecho", echowit::selftest);
+    f("linuxjobs", jobwit::selftest);
     #[cfg(feature = "witness")]
     f("keptpages", keptpages::selftest);
 }
@@ -913,7 +917,13 @@ fn pump_keys(keys: &keys::Keys, edit: &mut String, pend: &mut String, out: &mut 
         }
         {
             match c {
-                _ if t.intr(c) => return true,
+                _ if t.intr(c) => {
+                    edit.clear(); // what was typed and not read goes, as with any terminal
+                    fd::stdin_clear();
+                    if job::interrupt() {
+                        return true;
+                    }
+                }
                 _ if t.eof(c) => {
                     // LINUXABI3 M5: Ctrl-D — a partial line is sent as-is (no newline); on an empty line it is end of input.
                     if edit.is_empty() {

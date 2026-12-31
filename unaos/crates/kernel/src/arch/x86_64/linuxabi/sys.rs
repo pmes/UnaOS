@@ -552,6 +552,12 @@ pub fn do_read(p: &mut LinuxProc, fd: u64, buf: u64, cnt: u64, off: Option<u64>)
     let file = match &*fd::lk(&d.k) {
         Kind::File { read: false, .. } => return -EBADF,
         Kind::File { pin, .. } => Some(pin.clone()),
+        Kind::Console => {
+            if super::proc::cur_info().is_some_and(|me| !super::job::may_read(&me)) {
+                return -EIO; // another group has the keys (SR11056)
+            }
+            None
+        }
         _ => None,
     };
     let data: Vec<u8> = if let Some(pin) = file {
@@ -1315,7 +1321,7 @@ pub fn handle(p: &mut LinuxProc, info: &Arc<ProcInfo>, ktop: u64, nr: u64, a: [u
                 return r;
             }
             let is_con = get(p, a[0]).is_some_and(|d| matches!(&*fd::lk(&d.k), Kind::Console));
-            if let Some(r) = is_con.then(|| super::tty::ioctl(p, a[1] & 0xffff_ffff, a[2])).flatten() {
+            if let Some(r) = is_con.then(|| super::tty::ioctl(p, a[1] & 0xffff_ffff, a[2]).or_else(|| super::job::ioctl(p, info, a[1] & 0xffff_ffff, a[2]))).flatten() {
                 r
             } else if is_con && a[1] == 0x5413 {
                 // only a terminal has a size: `isatty` of musl is this call alone (SR10881)

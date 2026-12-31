@@ -64,6 +64,7 @@ fn set(t: Tio) {
 /// A run begins.
 pub fn reset() {
     set(NEW);
+    super::job::reset();
     FLUSH.store(false, Release);
 }
 
@@ -134,20 +135,27 @@ impl Tio {
     }
 }
 
-/// `TCGETS`, `TCSETS`, `TCSETSW`, `TCSETSF` on the console. `None`: another request.
+/// `TCGETS`, `TCSETS`, `TCSETSW`, `TCSETSF` on the console, and the same four with `2` (`struct termios2`: two speeds behind it), which glibc asks since 2.42. `None`: another request.
 pub fn ioctl(p: &mut LinuxProc, req: u64, arg: u64) -> Option<i64> {
     const EFAULT: i64 = 14;
     Some(match req {
         0x5401 => {
             if p.asp.copy_out(arg, &now().bytes(), false) { 0 } else { -EFAULT }
         }
-        0x5402..=0x5404 => {
+        0x802C_542A => {
+            let mut b = [0u8; SIZE + 8];
+            b[..SIZE].copy_from_slice(&now().bytes());
+            b[SIZE..SIZE + 4].copy_from_slice(&38400u32.to_le_bytes());
+            b[SIZE + 4..].copy_from_slice(&38400u32.to_le_bytes());
+            if p.asp.copy_out(arg, &b, false) { 0 } else { -EFAULT }
+        }
+        0x5402..=0x5404 | 0x402C_542B..=0x402C_542D => {
             let mut b = [0u8; SIZE];
             if !p.asp.copy_in(arg, &mut b) {
                 return Some(-EFAULT);
             }
             set(now().with(&b));
-            if req == 0x5404 {
+            if matches!(req, 0x5404 | 0x402C_542D) {
                 super::fd::stdin_clear();
                 FLUSH.store(true, Release);
             }

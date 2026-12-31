@@ -65,7 +65,8 @@ fn take(c: u8) -> bool {
     if !open() {
         return false;
     }
-    if c == 3 && (!READS.load(Acquire) || super::tty::now().intr(3)) {
+    let intr = c == 3 && (!READS.load(Acquire) || super::tty::now().intr(3));
+    if intr && !(super::job::is_front() && READS.load(Acquire) && !SHUT.load(Acquire) && !WIRE.load(Acquire)) {
         return stop(); // a program that cleared ISIG reads Ctrl-C as a key; Command+. and closing the window end it all the same
     }
     if SESSION.load(Acquire) != crate::fs::pathauth::session_gen() as u64 {
@@ -75,7 +76,14 @@ fn take(c: u8) -> bool {
         return false; // the shell's own line: this window has no program that reads
     }
     if !STOP.load(Acquire) {
-        queue(|q| if q.len() < CAP { q.push_back(c) });
+        queue(|q| {
+            if intr {
+                q.clear(); // a job is in front: the pump tells it, before anything typed ahead (SR11056)
+            }
+            if q.len() < CAP {
+                q.push_back(c)
+            }
+        });
     } // else it is ending: the key is nobody's
     true
 }
