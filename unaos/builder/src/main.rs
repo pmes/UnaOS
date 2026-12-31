@@ -19,7 +19,15 @@ mod test_fetch;
 
 use std::process::{Command, Stdio};
 
+mod elf_out;
+mod card;
+mod entry_check;
+mod kernel_gates;
+mod src_along;
+mod user_elfs;
+mod vendor_along;
 mod vm_image;
+mod witness_owners;
 // KELFHASH (rmbp-ledger B709): the KELF.SHA record — ONE file the UEFI loader (which checks it before the jump) and
 // this builder (which writes it) both compile, so the writer and the reader cannot disagree.
 #[allow(dead_code)]
@@ -337,6 +345,7 @@ fn stage_testf(list: &std::path::Path, cache: &std::path::Path, volume: &std::pa
 }
 
 fn main() {
+    if src_along::command() || witness_owners::command() || user_elfs::command() || vendor_along::command() || kernel_gates::command() || entry_check::command() || card::command() { return; }
     let workspace_dir = std::fs::canonicalize("..").unwrap();
     let target_dir = workspace_dir.join("target");
     let esp_dir = target_dir.join("x86_64_esp");
@@ -1779,7 +1788,8 @@ fn main() {
     // + deterministic-GUID seed); arroyo's `vm-image` sets it. See builder/src/vm_image.rs.
     if std::env::var("UNAOS_VM_IMAGE").is_ok() {
         let git7 = std::env::var("UNAOS_VM_GIT7").unwrap_or_else(|_| "0000000".into());
-        let img = vm_image::build(&target_dir, &esp_dir, &git7);
+        let date = src_along::commit_time(&workspace_dir.join("..")).unwrap_or_else(|e| panic!("the image's files take the commit's date: {e}"));
+        let img = vm_image::build(&target_dir, &esp_dir, &git7, date);
         println!("✅ VM image packaged at {}", img.display());
         return;
     }

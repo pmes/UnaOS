@@ -19,6 +19,8 @@
 #![no_std]
 #![cfg_attr(not(test), forbid(unsafe_code))] // libs/test_fetch.rs, in the tests alone, names a link section
 
+pub mod sections;
+
 /// `p_type` — a loadable segment.
 pub const PT_LOAD: u32 = 1;
 /// `p_type` — the stack request (`-z stack-size=` writes its `p_memsz`).

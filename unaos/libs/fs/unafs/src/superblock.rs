@@ -26,7 +26,7 @@
 
 use crate::storage::{BLOCK_SIZE, Error as StorageError};
 use alloc::vec::Vec;
-use thiserror::Error;
+// SuperblockError's Display, Error and From are in errors.rs.
 
 /// The Magic Number for UnaFS: "UNAFS" in ASCII.
 pub const MAGIC: [u8; 5] = *b"UNAFS";
@@ -135,21 +135,21 @@ pub const MAX_BLOCK_COUNT: u64 = REFMAP_LEAVES_PER_INDEX * MAX_BLOCK_COUNT_ONE_L
 /// subtree count inside the u32 an entry stores, top included).
 pub const MAX_BLOCK_COUNT_PAGED: u64 = 1 << 31;
 
-#[derive(Error, Debug)]
+#[derive(Debug)]
 pub enum SuperblockError {
-    #[error("Invalid magic number")]
+    /// Prints `Invalid magic number`.
     InvalidMagic,
-    #[error("Invalid version: {0}")]
+    /// Prints `Invalid version: {0}`.
     InvalidVersion(u32),
-    #[error("Block size mismatch: expected {0}, found {1}")]
+    /// Prints `Block size mismatch: expected {0}, found {1}`.
     BlockSizeMismatch(u32, u32),
-    #[error("Serialization error: {0}")]
-    Serialization(#[from] crate::codec::CodecError),
-    #[error("Storage error: {0}")]
-    Storage(#[from] StorageError),
-    #[error("Superblock too large: {0} bytes")]
+    /// Prints `Serialization error: {0}`.
+    Serialization(crate::codec::CodecError),
+    /// Prints `Storage error: {0}`.
+    Storage(StorageError),
+    /// Prints `Superblock too large: {0} bytes`.
     TooLarge(usize),
-    #[error("Superblock geometry invalid: {0}")]
+    /// Prints `Superblock geometry invalid: {0}`.
     Geometry(&'static str),
 }
 

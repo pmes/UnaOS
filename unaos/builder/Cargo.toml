@@ -5,11 +5,29 @@ edition = "2024"
 license = "GPL-3.0-or-later"
 
 [dependencies]
-# VMIMAGE-1: pure-Rust image packaging. `fatfs` formats + populates the FAT32 ESP;
-# `crc32fast` computes the GPT header/entry-array CRC-32s. The GPT + protective MBR are
-# hand-written (vm_image.rs) so the disk/partition GUIDs are DETERMINISTIC from the git hash.
-fatfs = { version = "0.3", default-features = false, features = ["std", "alloc"] }
 crc32fast = "1"
 # VEINTLS (SR36): the trust bundle's sha256 is checked against its pin with UnaOS's own SHA-256 (in-tree,
-# zero third-party crates) before system/trust/roots.pem is staged.
+# zero third-party crates) before system/trust/roots.pem is staged. SRC.SHA's digest is the same SHA-256's.
 crypto_core = { path = "../libs/sys/crypto_core" }
+# SELFTAR (SR2161, SR2162): `builder src-along` packs SRC.TGZ itself: the commit and its files from git_core, the
+# archive from tar_core.
+git_core = { path = "../libs/vcs/git_core", features = ["std"] }
+tar_core = { path = "../libs/fs/tar_core" }
+# SELFFAT (SR2163): the image's FAT32 volume is written by amber_core, the writer tools/una-card uses too.
+amber_core = { path = "../libs/sys/amber_core" }
+# SELFELF, SELFNAMES, SELFRES (SR2183, SR2184, SR2186): `builder user-elfs` reads and strips the ring-3 programs, writes
+# their symbols and stamps their resources itself.
+elf_core = { path = "../libs/sys/elf_core" }
+x86_core = { path = "../libs/sys/x86_core" }
+demangle_core = { path = "../libs/sys/demangle_core" }
+una-res = { path = "../../tools/una-res" }
+# SELFELFS (SR2187): the ring-3 window's numbers, from the one place that has them.
+una-abi = { path = "../crates/una-abi" }
+# The card (SR2227). unafs without `std`, as the kernel links it: that feature brings 120 crates the machine's lock has not.
+unafs = { path = "../libs/fs/unafs", default-features = false }
+unafs_stage = { path = "../libs/fs/unafs_stage", features = ["std"] }
+una-card = { path = "../../tools/una-card" }
+
+[dev-dependencies]
+# A FAT reader that is not ours, to read the image back with.
+fatfs = { version = "0.3", default-features = false, features = ["std", "alloc"] }

@@ -91,7 +91,9 @@ impl Geometry {
         let spc = spc as u32;
         let tmp1 = tot_sec - RESERVED;
         let tmp2 = (256 * spc + NUM_FATS) / 2;
-        let fat_sz = tmp1.div_ceil(tmp2);
+        // The data area starts on a whole cluster, as mkfs.vfat lays it: a FAT longer than needed is within the spec
+        // ("Because it is OK to have a FATSz that is too large"). RESERVED is whole clusters up to 16 KiB ones.
+        let fat_sz = tmp1.div_ceil(tmp2).next_multiple_of(spc.min(RESERVED));
         let data_start = RESERVED + NUM_FATS * fat_sz;
         if data_start >= tot_sec {
             return Err(FatError::TooSmall);

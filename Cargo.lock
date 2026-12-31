@@ -278,6 +278,7 @@ dependencies = [
  "crypto_core",
  "demux_core",
  "libm",
+ "math_core",
 ]
 
 [[package]]
@@ -1115,6 +1116,10 @@ name = "data-url"
 version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "be1e0bca6c3637f992fc1cc7cbc52a78c1ef6db076dbf1059c4323d6a2048376"
+
+[[package]]
+name = "demangle_core"
+version = "0.1.0"
 
 [[package]]
 name = "demux_core"
@@ -2297,7 +2302,7 @@ version = "0.1.0"
 name = "icc_core"
 version = "0.1.0"
 dependencies = [
- "libm",
+ "math_core",
 ]
 
 [[package]]
@@ -2747,6 +2752,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "math_core"
+version = "0.1.0"
+dependencies = [
+ "libm",
+]
+
+[[package]]
 name = "matrix"
 version = "0.1.0"
 dependencies = [
@@ -2835,6 +2847,7 @@ dependencies = [
  "anyhow",
  "jobs_core",
  "unafs",
+ "unafs_stage",
 ]
 
 [[package]]
@@ -4548,6 +4561,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "tar_core"
+version = "0.1.0"
+dependencies = [
+ "git_core",
+ "pixel_core",
+]
+
+[[package]]
 name = "target-lexicon"
 version = "0.13.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4645,6 +4666,7 @@ dependencies = [
  "demux_core",
  "keyname_core",
  "libm",
+ "math_core",
  "pixel_core",
  "timeline_core",
  "yuv_core",
@@ -4907,8 +4929,8 @@ dependencies = [
  "crypto_core",
  "gneiss_pal",
  "libm",
+ "math_core",
  "memmap2",
- "thiserror 2.0.21",
  "una-abi",
 ]
 
@@ -4922,6 +4944,7 @@ dependencies = [
  "tokio",
  "type_registry_core",
  "unafs",
+ "unafs_stage",
 ]
 
 [[package]]
@@ -4931,6 +4954,15 @@ dependencies = [
  "anyhow",
  "dirs",
  "rand",
+ "unafs",
+]
+
+[[package]]
+name = "unafs_stage"
+version = "0.1.0"
+dependencies = [
+ "jobs_core",
+ "type_registry_core",
  "unafs",
 ]
 
@@ -5764,6 +5796,10 @@ dependencies = [
  "curve25519-dalek",
  "rand_core",
 ]
+
+[[package]]
+name = "x86_core"
+version = "0.1.0"
 
 [[package]]
 name = "xml-rs"

@@ -1,0 +1,17 @@
+[package]
+name = "unafs_stage"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+description = "SELFSTAGE (LEDGER SR2226): what a card's UnaFS volume is filled with: folders, the FILETYPES registry, the jobs. One code for tools/unafs, handlers/mica and unaos/builder."
+
+# unafs as the kernel links it. Its `std` feature brings 120 registry crates that the machine's lock does not have, so it must
+# not be asked for here; a tool that wants its FileDevice asks for it itself.
+[dependencies]
+unafs = { path = "../unafs", default-features = false }
+jobs_core = { path = "../../sys/jobs_core", default-features = false }
+type_registry_core = { path = "../../sys/type_registry_core" }
+
+[features]
+# The half that reads the host's folders. Without it the crate is no_std.
+std = []

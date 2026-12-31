@@ -1,8 +1,8 @@
 //! The transcendental functions the lossy codecs need, for `no_std` (core has no `f64::sin`), in double
 //! precision — they only build tables and gains, never touch a lossless path. MATH-ONE (LEDGER SR362): the
-//! transcendentals and sqrt are libm's (the one f64 math, no_std, `default-features = false`); the names and
+//! transcendentals and sqrt are math_core's (libm 0.2.16's own routines, bit for bit, SR2197); the names and
 //! signatures stay (every decoder, `ramp::gain_q16` and the AAC encoder call them), the exact rounding ops,
-//! `ldexp` and `bessel_i0` (no libm twin) stay ours. Tested against `std` below.
+//! `ldexp` and `bessel_i0` (no twin there) stay ours. Tested against `std` below.
 
 pub const PI: f64 = core::f64::consts::PI;
 
@@ -20,17 +20,17 @@ pub fn round(x: f64) -> f64 { if x >= 0.0 { floor(x + 0.5) } else { -floor(-x + 
 #[inline]
 pub fn fabs(x: f64) -> f64 { x.abs() }
 
-pub fn sqrt(x: f64) -> f64 { libm::sqrt(x) }
+pub fn sqrt(x: f64) -> f64 { math_core::sqrt(x) }
 
 /// sin and cos of `x` (radians).
-pub fn sincos(x: f64) -> (f64, f64) { libm::sincos(x) }
+pub fn sincos(x: f64) -> (f64, f64) { math_core::sincos(x) }
 #[inline]
 pub fn sin(x: f64) -> f64 { sincos(x).0 }
 #[inline]
 pub fn cos(x: f64) -> f64 { sincos(x).1 }
 
 /// e^x.
-pub fn exp(x: f64) -> f64 { libm::exp(x) }
+pub fn exp(x: f64) -> f64 { math_core::exp(x) }
 
 /// x * 2^e.
 pub fn ldexp(mut x: f64, mut e: i32) -> f64 {
@@ -40,23 +40,23 @@ pub fn ldexp(mut x: f64, mut e: i32) -> f64 {
 }
 
 /// Natural log.
-pub fn ln(x: f64) -> f64 { libm::log(x) }
+pub fn ln(x: f64) -> f64 { math_core::log(x) }
 #[inline]
-pub fn log2(x: f64) -> f64 { libm::log2(x) }
+pub fn log2(x: f64) -> f64 { math_core::log2(x) }
 #[inline]
-pub fn log10(x: f64) -> f64 { libm::log10(x) }
+pub fn log10(x: f64) -> f64 { math_core::log10(x) }
 #[inline]
-pub fn exp2(x: f64) -> f64 { libm::exp2(x) }
+pub fn exp2(x: f64) -> f64 { math_core::exp2(x) }
 
 /// x^y (a negative base answers only for an integer y; the codecs never raise a negative base to a fractional power).
 pub fn pow(x: f64, y: f64) -> f64 {
     if y == 0.0 { return 1.0; }
     if x == 0.0 { return if y > 0.0 { 0.0 } else { f64::INFINITY }; }
-    libm::pow(x, y)
+    math_core::pow(x, y)
 }
 
 /// atan(x).
-pub fn atan(x: f64) -> f64 { libm::atan(x) }
+pub fn atan(x: f64) -> f64 { math_core::atan(x) }
 
 /// The modified Bessel function of the first kind, order 0 (NLE4B, SR222: the Kaiser window's), as its power series
 /// `sum_k ((x/2)^2)^k / (k!)^2`, summed until a term no longer moves the sum.

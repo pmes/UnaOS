@@ -88,8 +88,11 @@ fn word(b: &[u8], at: usize, n: usize) -> i64 {
     v
 }
 
-/// A thread that sleeps `ms` and ends itself.
+static mut NAMES: [u8; 390] = [0; 390];
+
+/// A thread that asks the lane one thing, sleeps and ends itself.
 unsafe extern "C" fn sleeper() -> ! {
+    s3(63, (&raw mut NAMES) as u64, 0, 0);
     let t = [0u64, 400_000_000];
     s3(35, t.as_ptr() as u64, 0, 0);
     s3(60, 0, 0, 0);
@@ -244,6 +247,81 @@ extern "C" fn main(sp: *const u64) -> ! {
             say("missing", s3(4, b"nope\0".as_ptr() as u64, bp, 0));
             say("access_x", s3(21, b"plain\0".as_ptr() as u64, 1, 0));
             say("access_w", s3(21, b"/etc/passwd\0".as_ptr() as u64, 2, 0));
+        }
+        "stamps" => {
+            let at = |p: &[u8], b: &mut [u8]| {
+                s3(4, p.as_ptr() as u64, b.as_mut_ptr() as u64, 0);
+                word(b, 88, 8) * 1_000_000_000 + word(b, 96, 8)
+            };
+            at(b"../elsewhere\0", &mut b); // a file of another volume, dated ahead
+            // written a, b, c in one breath, asked for in the other order
+            for p in [b"a\0", b"b\0", b"c\0"] {
+                let f = open(p, RW) as u64;
+                s3(1, f, p.as_ptr() as u64, 1);
+                s3(3, f, 0, 0);
+            }
+            let (tc, tb, ta) = (at(b"c\0", &mut b), at(b"b\0", &mut b), at(b"a\0", &mut b));
+            say("rising", (ta < tb && tb < tc) as i64);
+            say("a_ns", ta % 1_000_000_000);
+            say("a_sec", ta / 1_000_000_000);
+            say("b_ns", tb % 1_000_000_000);
+            say("c_above_b", (tc > tb) as i64);
+            say("again", (at(b"b\0", &mut b) == tb) as i64);
+            let f = open(b"b\0", 0) as u64;
+            s3(5, f, b.as_mut_ptr() as u64, 0);
+            say("by_fd", (word(&b, 88, 8) * 1_000_000_000 + word(&b, 96, 8) == tb) as i64);
+            // utimensat: a given time, UTIME_OMIT, UTIME_NOW
+            let mut t = [0u64, 0x3fff_fffe, 1_000_000_000, 7];
+            say("set", sys(280, [CWD, b"a\0".as_ptr() as u64, t.as_ptr() as u64, 0, 0, 0]));
+            say("given", at(b"a\0", &mut b));
+            t[3] = 0x3fff_fffe;
+            sys(280, [CWD, b"a\0".as_ptr() as u64, t.as_ptr() as u64, 0, 0, 0]);
+            say("omitted", at(b"a\0", &mut b));
+            // a given time ahead (by less than what would count as a clock set back) is no part of the sequence: what is stamped after is below it
+            let ahead = tc + 1_500_000_000;
+            let far = [0u64, 0x3fff_fffe, (ahead / 1_000_000_000) as u64, (ahead % 1_000_000_000) as u64];
+            sys(280, [CWD, b"c\0".as_ptr() as u64, far.as_ptr() as u64, 0, 0, 0]);
+            t[3] = 0x3fff_ffff;
+            sys(280, [CWD, b"a\0".as_ptr() as u64, t.as_ptr() as u64, 0, 0, 0]);
+            say("fresh", (at(b"a\0", &mut b) > tc) as i64);
+            say("below_given", (at(b"a\0", &mut b) < ahead) as i64);
+            t[3] = 1_000_000_000;
+            say("odd", sys(280, [CWD, b"a\0".as_ptr() as u64, t.as_ptr() as u64, 0, 0, 0]));
+            // utimes and futimesat, in seconds and microseconds, where the copy has them
+            let u = [5u64, 6, 1_000_000_000, 8];
+            say("utimes", s3(235, b"a\0".as_ptr() as u64, u.as_ptr() as u64, 0));
+            say("by_utimes", at(b"a\0", &mut b));
+            let u = [5u64, 6, 1_000_000_001, 9];
+            say("futimesat", s3(261, CWD, b"a\0".as_ptr() as u64, u.as_ptr() as u64));
+            say("by_futimesat", at(b"a\0", &mut b));
+            let u = [5u64, 6, 7, 1_000_000];
+            say("utimes_odd", s3(235, b"a\0".as_ptr() as u64, u.as_ptr() as u64, 0));
+            s3(3, f, 0, 0);
+            // a rename over a file: the one that was written keeps its stamp
+            say("over", s3(82, b"c\0".as_ptr() as u64, b"b\0".as_ptr() as u64, 0));
+            say("over_kept", (at(b"b\0", &mut b) == ahead) as i64);
+        }
+        "reuse" => {
+            // a thread's number, once the thread has ended, becomes a process's
+            let t = thread(0);
+            let ms = [0u64, 800_000_000];
+            s3(35, ms.as_ptr() as u64, 0, 0);
+            let (mut n, mut v) = ([0u8; 8], t - 1);
+            for i in (0..8).rev() {
+                n[i] = b'0' + (v % 10) as u8;
+                v /= 10;
+            }
+            let f = open(b"/proc/sys/kernel/ns_last_pid\0", 1);
+            s3(1, f as u64, n.as_ptr() as u64, 8);
+            s3(3, f as u64, 0, 0);
+            if fork() == 0 {
+                say("same_number", (s3(39, 0, 0, 0) == t) as i64);
+                let f = open(b"plain\0", 0) as u64;
+                say("fstat", s3(5, f, bp, 0));
+                say("size", word(&b, 48, 8));
+                s3(231, 0, 0, 0);
+            }
+            sys(61, [u64::MAX, 0, 0, 0, 0, 0]);
         }
         "paths" => {
             say("null", open(b"/dev/null\0", 0));

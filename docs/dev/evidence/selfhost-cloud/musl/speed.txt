@@ -1,0 +1,4 @@
+glibc: plain: exit 0 wall 83.2 s, user 81.1 system 2.6, largest process 444 MiB
+musl: plain: exit 0 wall 146.6 s, user 139.1 system 8.3, largest process 391 MiB
+glibc: plain: exit 0 wall 85.5 s, user 83.2 system 2.7, largest process 444 MiB
+musl: plain: exit 0 wall 139.4 s, user 131.8 system 7.8, largest process 390 MiB

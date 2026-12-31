@@ -8,8 +8,8 @@
 // VirtualBox/VMware with EFI enabled — zero UnaOS tooling on the consumer's machine.
 //
 // Design notes:
-//   * The FAT32 filesystem is built with the pure-Rust `fatfs` crate (no host mkfs.vfat /
-//     hdiutil), so the image builds identically on any host with a Rust toolchain.
+//   * The FAT32 volume is written by `amber_core::fat32_tree`, the writer `tools/una-card` uses (SELFFAT, LEDGER
+//     SR2163): no host mkfs.vfat / hdiutil, and the same files give the same bytes.
 //   * The GPT + protective MBR are written by hand here (not via a crate) for two reasons:
 //     total control of the layout, and DETERMINISTIC GUIDs derived from the git hash — a
 //     given source tree always packages a byte-identical partition table, which makes the
@@ -20,6 +20,10 @@
 use std::fs;
 use std::io::{Seek, SeekFrom, Write};
 use std::path::Path;
+
+use amber_core::block::{Block, MemBlock};
+use amber_core::fat32_format::FormatParams;
+use amber_core::fat32_host::HostTree;
 
 // Layout constants (512-byte logical sectors throughout).
 const SECTOR: u64 = 512;
@@ -38,8 +42,8 @@ const EFI_SYSTEM_TYPE_GUID: [u8; 16] = [
 ];
 
 /// Package the boot tree at `esp_dir` into `target/vm/unaos-x86-<git7>.img` and return the
-/// image path. `git7` is the short git hash (identity + deterministic-GUID seed).
-pub fn build(target_dir: &Path, esp_dir: &Path, git7: &str) -> std::path::PathBuf {
+/// image path. `git7` is the short git hash (identity + deterministic-GUID seed), `date` the commit's, in seconds since 1970.
+pub fn build(target_dir: &Path, esp_dir: &Path, git7: &str, date: u64) -> std::path::PathBuf {
     let esp_sectors = ESP_BYTES / SECTOR;
     let esp_lba_end = ESP_LBA_START + esp_sectors - 1; // inclusive last LBA of the ESP
     // Disk = primary GPT (LBA0 MBR, LBA1 header, LBA2..33 array) + ESP + backup array + backup header.
@@ -47,8 +51,7 @@ pub fn build(target_dir: &Path, esp_dir: &Path, git7: &str) -> std::path::PathBu
     let total_bytes = total_sectors * SECTOR;
 
     // 1) Build the FAT32 partition image in memory, then splice it into the disk.
-    let mut fat = vec![0u8; ESP_BYTES as usize];
-    format_and_fill_fat(&mut fat, esp_dir, git7);
+    let fat = fat_volume(esp_dir, git7, date);
 
     // 2) Assemble the whole disk image.
     let out_dir = target_dir.join("vm");
@@ -98,49 +101,17 @@ pub fn build(target_dir: &Path, esp_dir: &Path, git7: &str) -> std::path::PathBu
 
 // --- FAT32 filesystem ---
 
-fn format_and_fill_fat(buf: &mut [u8], esp_dir: &Path, git7: &str) {
-    {
-        let mut cursor = std::io::Cursor::new(&mut buf[..]);
-        fatfs::format_volume(
-            &mut cursor,
-            fatfs::FormatVolumeOptions::new()
-                .fat_type(fatfs::FatType::Fat32)
-                .volume_label(*b"UNAOS      "),
-        )
-        .expect("FAT32 format failed");
-    }
-    let cursor = std::io::Cursor::new(&mut buf[..]);
-    let fs = fatfs::FileSystem::new(cursor, fatfs::FsOptions::new()).expect("FAT mount failed");
-    {
-        let root = fs.root_dir();
-        copy_tree(esp_dir, &root);
-        // README-VM.txt lives at the FAT root — the consumer's companion doc.
-        let mut readme = root.create_file("README-VM.txt").unwrap();
-        readme.truncate().unwrap();
-        readme.write_all(readme_text(git7).as_bytes()).unwrap();
-    }
-    fs.unmount().expect("FAT unmount failed");
-}
-
-fn copy_tree<'a, T: fatfs::ReadWriteSeek>(src: &Path, dst: &fatfs::Dir<'a, T>) {
-    let mut entries: Vec<_> = fs::read_dir(src).unwrap().map(|e| e.unwrap()).collect();
-    entries.sort_by_key(|e| e.file_name()); // stable order => reproducible image
-    for entry in entries {
-        let name = entry.file_name().into_string().unwrap();
-        // Skip macOS metadata so the distributed tree is clean.
-        if name.starts_with("._") || name == ".DS_Store" {
-            continue;
-        }
-        if entry.file_type().unwrap().is_dir() {
-            let sub = dst.create_dir(&name).unwrap();
-            copy_tree(&entry.path(), &sub);
-        } else {
-            let data = fs::read(entry.path()).unwrap();
-            let mut f = dst.create_file(&name).unwrap();
-            f.truncate().unwrap();
-            f.write_all(&data).unwrap();
-        }
-    }
+fn fat_volume(esp_dir: &Path, git7: &str, date: u64) -> Vec<u8> {
+    let mut files = HostTree::new();
+    files.date(date);
+    files.add_folder(esp_dir, &|_| false).unwrap();
+    // README-VM.txt lives at the FAT root — the consumer's companion doc.
+    files.add_bytes("README-VM.txt", readme_text(git7).into_bytes()).unwrap();
+    let params = FormatParams { sectors_per_cluster: None, ..FormatParams::installer_esp(ESP_LBA_START) };
+    let mut vol = MemBlock::new(ESP_BYTES / SECTOR);
+    let plan = files.plan(vol.sectors(), &params).unwrap_or_else(|e| panic!("the boot tree does not fit the image: {e}"));
+    files.write(&plan, &mut vol).unwrap_or_else(|e| panic!("the image's FAT32 volume: {e}"));
+    vol.data
 }
 
 // --- GPT / MBR ---
@@ -213,7 +184,7 @@ fn derive_guid(label: &[u8], git7: &str) -> [u8; 16] {
     let mut g = [0u8; 16];
     let src: Vec<u8> = label.iter().chain(git7.as_bytes()).copied().collect();
     for (i, b) in g.iter_mut().enumerate() {
-        *b = src.get(i).copied().unwrap_or((0x11 * (i as u8 + 1)) ^ 0x5A);
+        *b = src.get(i).copied().unwrap_or(0x11u8.wrapping_mul(i as u8 + 1) ^ 0x5A);
     }
     g[7] = (g[7] & 0x0F) | 0x40; // version 4
     g[8] = (g[8] & 0x3F) | 0x80; // variant RFC 4122
@@ -281,4 +252,66 @@ saves that boot log to UNAOS.LOG on the image.\n\
 Report results back to whoever gave you this image — attach UNAOS.LOG if you have it, and\n\
 include your VM (QEMU/UTM/VirtualBox/VMware) and its version.\n"
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::BTreeMap;
+    use std::io::Read;
+
+    fn walk<T: fatfs::ReadWriteSeek>(d: &fatfs::Dir<T>, at: &str, out: &mut BTreeMap<String, Vec<u8>>) {
+        for e in d.iter().map(Result::unwrap).filter(|e| e.file_name() != "." && e.file_name() != "..") {
+            let path = format!("{at}{}", e.file_name());
+            if e.is_dir() {
+                walk(&e.to_dir(), &format!("{path}/"), out);
+            } else {
+                let mut b = Vec::new();
+                e.to_file().read_to_end(&mut b).unwrap();
+                assert_eq!(b.len() as u64, e.len());
+                out.insert(path, b);
+            }
+        }
+    }
+
+    /// SELFFAT (LEDGER SR2163): a FAT reader that is not ours finds every file in the volume, and the free count; the same
+    /// tree gives the same image.
+    #[test]
+    fn another_reader_finds_every_file_of_the_image() {
+        let dir = std::env::temp_dir().join(format!("vm-image-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let mut want = BTreeMap::from([("README-VM.txt".to_string(), readme_text("0123456").into_bytes())]);
+        for (p, n) in [("EFI/BOOT/BOOTX64.EFI", 300_001usize), ("kernel.elf", 2_500_000), ("HELLO.BIN", 512), ("empty", 0), ("a longer name than eight.three", 77), ("a longer name than eight.four", 78)] {
+            let data: Vec<u8> = (0..n).map(|i| (i ^ (i >> 8)) as u8).collect();
+            fs::create_dir_all(dir.join("esp").join(p).parent().unwrap()).unwrap();
+            fs::write(dir.join("esp").join(p), &data).unwrap();
+            want.insert(p.into(), data);
+        }
+        for i in 0..200 {
+            fs::create_dir_all(dir.join("esp/many")).unwrap();
+            fs::write(dir.join(format!("esp/many/module {i:03}.ko")), [i as u8; 9]).unwrap();
+            want.insert(format!("many/module {i:03}.ko"), vec![i as u8; 9]);
+        }
+        let img = fs::read(build(&dir, &dir.join("esp"), "0123456", 1_798_642_625)).unwrap();
+        assert!(img == fs::read(build(&dir, &dir.join("esp"), "0123456", 1_798_642_625)).unwrap(), "the same tree gave another image");
+        let mut vol = img[(ESP_LBA_START * SECTOR) as usize..][..ESP_BYTES as usize].to_vec();
+        let fat = fatfs::FileSystem::new(std::io::Cursor::new(&mut vol[..]), fatfs::FsOptions::new()).unwrap();
+        assert_eq!((fat.fat_type(), fat.volume_label().as_str(), fat.read_volume_label_from_root_dir().unwrap().as_deref()), (fatfs::FatType::Fat32, "UNAOS", Some("UNAOS")));
+        for e in fat.root_dir().iter().map(Result::unwrap) {
+            // 2026-12-30 14:57:05 UTC, in FAT's steps of two seconds.
+            let (m, c) = (e.modified(), e.created());
+            assert_eq!(((m.date.year, m.date.month, m.date.day), (m.time.hour, m.time.min, m.time.sec)), ((2026, 12, 30), (14, 57, 4)), "{}", e.file_name());
+            assert_eq!((c.date.year, c.time.min, e.accessed().day), (2026, 57, 30));
+        }
+        let mut got = BTreeMap::new();
+        walk(&fat.root_dir(), "", &mut got);
+        assert!(got == want, "{:?}", got.keys().collect::<Vec<_>>());
+        // fatfs' count (it trusts FSInfo) against the used clusters counted from the files: 512-byte clusters here.
+        let s = fat.stats().unwrap();
+        let files: usize = want.values().map(|d| d.len().div_ceil(512)).sum();
+        let folders = s.total_clusters() as usize - s.free_clusters() as usize - files;
+        // In entries: the root 19, two clusters; EFI and EFI/BOOT one each; many 2 + 200 x 2, 26 clusters.
+        assert_eq!((s.cluster_size(), folders), (512, 2 + 2 + 26));
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

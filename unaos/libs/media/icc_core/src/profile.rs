@@ -91,7 +91,7 @@ impl Curve {
     /// The curve at `x` (clamped to 0..=1 on the way in; the result is clamped too).
     pub fn eval(&self, x: f32) -> f32 {
         let x = if x.is_nan() { 0.0 } else { x.clamp(0.0, 1.0) };
-        let pw = |b: f32, g: f32| if b <= 0.0 { 0.0 } else { libm::powf(b, g) };
+        let pw = |b: f32, g: f32| if b <= 0.0 { 0.0 } else { math_core::powf(b, g) };
         let y = match self {
             Curve::Identity => x,
             Curve::Gamma(g) => pw(x, *g),
@@ -388,7 +388,7 @@ impl Profile {
         if self.space != Space::Rgb || self.pcs != Pcs::Xyz {
             return false;
         }
-        let close = |a: f32, b: f32, t: f32| libm::fabsf(a - b) <= t;
+        let close = |a: f32, b: f32, t: f32| math_core::fabsf(a - b) <= t;
         for i in 0..3 {
             for c in 0..3 {
                 if !close(m[i][c], sm[i][c], 0.01) {
@@ -548,7 +548,7 @@ pub mod kat {
     use alloc::vec::Vec;
 
     fn s15(v: f32) -> [u8; 4] {
-        (libm::roundf(v * 65536.0) as i32).to_be_bytes()
+        (math_core::roundf(v * 65536.0) as i32).to_be_bytes()
     }
 
     /// An `XYZ ` tag.
@@ -564,7 +564,7 @@ pub mod kat {
     pub fn curv_gamma(g: f32) -> Vec<u8> {
         let mut t = b"curv\0\0\0\0".to_vec();
         t.extend(1u32.to_be_bytes());
-        t.extend((libm::roundf(g * 256.0) as u16).to_be_bytes());
+        t.extend((math_core::roundf(g * 256.0) as u16).to_be_bytes());
         t
     }
 
@@ -650,7 +650,7 @@ pub mod kat {
 
     /// sRGB as a v2 profile: the D50 colorants and a 1024-entry curv table of the sRGB curve.
     pub fn srgb_v2() -> Vec<u8> {
-        let t: Vec<u16> = (0..1024).map(|i| libm::roundf(super::SRGB_TRC.eval(i as f32 / 1023.0) * 65535.0) as u16).collect();
+        let t: Vec<u16> = (0..1024).map(|i| math_core::roundf(super::SRGB_TRC.eval(i as f32 / 1023.0) * 65535.0) as u16).collect();
         matrix_trc_v2([[0.4361, 0.2225, 0.0139], [0.3851, 0.7169, 0.0971], [0.1431, 0.0606, 0.7141]], curv_table(&t))
     }
 
@@ -664,7 +664,7 @@ pub mod kat {
         let super::Model::MatrixTrc { m, .. } = &super::SRGB.model else { unreachable!() };
         let lin = rgb.map(|c| super::SRGB_TRC.eval(c));
         let x: [f32; 3] = core::array::from_fn(|i| m[i][0] * lin[0] + m[i][1] * lin[1] + m[i][2] * lin[2]);
-        let f = |t: f32| if t > 216.0 / 24389.0 { libm::cbrtf(t) } else { (24389.0 / 27.0 * t + 16.0) / 116.0 };
+        let f = |t: f32| if t > 216.0 / 24389.0 { math_core::cbrtf(t) } else { (24389.0 / 27.0 * t + 16.0) / 116.0 };
         let (fx, fy, fz) = (f(x[0] / 0.9642), f(x[1]), f(x[2] / 0.8249));
         [116.0 * fy - 16.0, 500.0 * (fx - fy), 200.0 * (fy - fz)]
     }
@@ -689,7 +689,7 @@ pub mod kat {
             let lab = srgb_to_lab([(1.0 - bit(0)) * k, (1.0 - bit(1)) * k, (1.0 - bit(2)) * k]);
             let enc = [lab[0] / 100.0 * 65280.0, (lab[1] + 128.0) * 256.0, (lab[2] + 128.0) * 256.0];
             for v in enc {
-                t.extend((libm::roundf(v.clamp(0.0, 65535.0)) as u16).to_be_bytes());
+                t.extend((math_core::roundf(v.clamp(0.0, 65535.0)) as u16).to_be_bytes());
             }
         }
         for _ in 0..3 {

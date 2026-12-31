@@ -1,0 +1,10 @@
+base ['test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.31s']
+RED   serial made of the date ['a_date_moves_the_date_fields_and_nothing_else']
+RED   long slots dated ['a_long_name_is_the_specs_bytes', 'folders_lie_over_one_another_and_names_ignore_case', 'the_judge_sees_each_fault', 'a_date_moves_the_date_fields_and_nothing_else', 'a_tree_re
+RED   label dated like a file ['a_date_moves_the_date_fields_and_nothing_else']
+RED   written only ['a_date_moves_the_date_fields_and_nothing_else']
+RED   february counted to the year before ['a_date_moves_the_date_fields_and_nothing_else']
+RED   every fourth year leaps ['a_date_moves_the_date_fields_and_nothing_else']
+RED   no last year ['a_date_moves_the_date_fields_and_nothing_else']
+RED   seconds not halved ['a_date_moves_the_date_fields_and_nothing_else']
+restored True ['test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.42s']

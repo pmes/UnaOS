@@ -10,5 +10,6 @@ pub mod names;
 pub mod read;
 pub mod report;
 pub mod shape;
+pub mod stamps;
 pub mod sup;
 pub mod vdso;

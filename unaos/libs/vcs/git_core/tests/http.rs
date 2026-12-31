@@ -166,8 +166,97 @@ fn dumb_http_clone() {
     println!("dumb clone: {} objects ({} pack bytes) over {} requests, fsck clean", t.objects, t.pack_bytes, t.requests);
 }
 
+/// The remote's HEAD names a commit, not a branch (SR2136). `behind`: no branch holds that commit;
+/// `guess`: two branches do, neither git's default; `master`: three do, one of them `master`.
+fn detached_repo(root: &Path, case: &str) {
+    let src = source_repo(root);
+    let d = root.join(format!("{case}.git"));
+    std::fs::rename(&src, &d).unwrap();
+    let tip = String::from_utf8_lossy(&common::git(&d, &["rev-parse", "main"])).trim().to_string();
+    match case {
+        "behind" => _ = common::git(&d, &["update-ref", "refs/heads/main", "main~2"]),
+        c => {
+            for b in ["zed", "abc", "master"].iter().filter(|b| c == "master" || **b != "master") {
+                common::git(&d, &["update-ref", &format!("refs/heads/{b}"), &tip]);
+            }
+            common::git(&d, &["update-ref", "-d", "refs/heads/main"]);
+        }
+    }
+    common::git(&d, &["update-ref", "--no-deref", "HEAD", &tip]);
+    common::git(&d, &["update-server-info"]);
+}
+
+/// Our clone against git's of the same URL: HEAD, refs, remote and branch settings, objects, shallow.
+fn same_clone(what: &str, ours: &Path, git: &Path) {
+    let read = |d: &Path, f: &str| {
+        let g = if d.join(".git").is_dir() { d.join(".git") } else { d.to_path_buf() };
+        std::fs::read_to_string(g.join(f)).unwrap_or_default()
+    };
+    assert_eq!(read(ours, "HEAD"), read(git, "HEAD"), "{what}: HEAD");
+    let refs = |d: &Path| String::from_utf8_lossy(&common::git_raw(d, &["show-ref", "-d"], None).stdout).into_owned();
+    assert_eq!(refs(ours), refs(git), "{what}: refs");
+    let cfg = |d: &Path| {
+        let o = common::git_raw(d, &["config", "--local", "--get-regexp", "^(remote|branch)\\..*\\.(fetch|merge|remote)$"], None);
+        String::from_utf8_lossy(&o.stdout).into_owned()
+    };
+    assert_eq!(cfg(ours), cfg(git), "{what}: config");
+    let lines = |d: &Path| read(d, "shallow").lines().map(String::from).collect::<std::collections::BTreeSet<_>>();
+    assert_eq!(lines(ours), lines(git), "{what}: shallow boundary (as a set)");
+    assert_eq!(object_set(ours), object_set(git), "{what}: object sets");
+    let f = common::git_raw(ours, &["fsck", "--full", "--strict"], None);
+    assert!(f.status.success(), "{what}: {}", String::from_utf8_lossy(&f.stderr));
+    if ours.join(".git").is_dir() {
+        assert!(common::git(ours, &["status", "--porcelain"]).is_empty(), "{what}: worktree not clean");
+        assert_eq!(std::fs::read(ours.join("file.txt")).unwrap(), std::fs::read(git.join("file.txt")).unwrap(), "{what}: file.txt");
+    }
+}
+
+#[test]
+fn clone_of_a_detached_head_is_gits() {
+    for case in ["behind", "guess", "master"] {
+        let root = common::scratch(&format!("detached-{case}"));
+        detached_repo(&root, case);
+        let Some(srv) = serve(&root, "smart") else { return common::test_fetch::skipped("python3 unavailable") };
+        let url = format!("http://127.0.0.1:{}/{case}.git", srv.port);
+        for (bare, depth) in [(true, None), (true, Some(1)), (false, None), (false, Some(1))] {
+            let what = format!("{case} bare={bare} depth={depth:?}");
+            let (g, o) = (root.join(format!("git {what}")), root.join(format!("ours {what}")));
+            let mut args = vec!["clone", "-q"];
+            if bare {
+                args.push("--bare");
+            }
+            if depth.is_some() {
+                args.extend(["--depth", "1"]);
+            }
+            args.extend([&*url, g.to_str().unwrap()]);
+            common::git(&root, &args);
+            remote::clone(&url, &o, &CloneOptions { bare, depth }).unwrap();
+            same_clone(&what, &o, &g);
+        }
+    }
+}
+
+#[test]
+fn dumb_clone_of_a_detached_head_is_gits() {
+    for case in ["behind", "guess", "master"] {
+        let root = common::scratch(&format!("dumb-detached-{case}"));
+        detached_repo(&root, case);
+        let Some(srv) = serve(&root, "dumb") else { return common::test_fetch::skipped("python3 unavailable") };
+        let url = format!("http://127.0.0.1:{}/{case}.git", srv.port);
+        let (g, o) = (root.join("git.git"), root.join("ours.git"));
+        common::git(&root, &["clone", "-q", "--bare", &url, "git.git"]);
+        remote::dumb_clone(&url, &o).unwrap();
+        same_clone(case, &o, &g);
+        // A HEAD that names a path outside refs/ is not followed.
+        std::fs::write(root.join(format!("{case}.git/HEAD")), "ref: refs/heads/../../../evil\n").unwrap();
+        remote::dumb_clone(&url, &root.join("evil.git")).unwrap();
+        assert_eq!(std::fs::read_to_string(root.join("evil.git/HEAD")).unwrap(), "ref: refs/heads/main\n");
+    }
+}
+
 /// This repository's own history (a depth-50 bare clone of itself) cloned over smart HTTP by
-/// git and by git_core: object sets, packed-refs, HEAD and shallow boundary byte-equal.
+/// git and by git_core: object sets, packed-refs, HEAD and shallow boundary byte-equal. Twice: with
+/// HEAD on a branch, then with HEAD detached on a commit no branch holds, whatever the checkout is on.
 #[test]
 fn smart_http_clone_of_self() {
     let root = common::scratch("httpself");
@@ -177,13 +266,29 @@ fn smart_http_clone_of_self() {
         common::test_fetch::skipped("self clone failed");
         return;
     }
+    let me = root.join("self.git");
+    let tip = String::from_utf8_lossy(&common::git(&me, &["rev-parse", "HEAD"])).trim().to_string();
+    for b in String::from_utf8_lossy(&common::git(&me, &["for-each-ref", "--format=%(refname)", "refs/heads"])).lines() {
+        common::git(&me, &["update-ref", "--no-deref", "HEAD", &tip]);
+        common::git(&me, &["update-ref", "-d", b]);
+    }
+    common::git(&me, &["update-ref", "refs/heads/trunk", &tip]);
+    common::git(&me, &["symbolic-ref", "HEAD", "refs/heads/trunk"]);
     let Some(srv) = serve(&root, "smart") else { return common::test_fetch::skipped("python3 unavailable") };
     let url = format!("http://127.0.0.1:{}/self.git", srv.port);
-    common::git(&root, &["clone", "-q", "--bare", &url, "git.git"]);
+    self_clone(&root, &url, "branch");
+    common::git(&me, &["update-ref", "--no-deref", "HEAD", &tip]);
+    common::git(&me, &["update-ref", "refs/heads/trunk", &format!("{tip}~3")]);
+    self_clone(&root, &url, "detached");
+    assert_eq!(std::fs::read_to_string(root.join("ours-detached.git/HEAD")).unwrap(), format!("{tip}\n"));
+}
+
+fn self_clone(root: &Path, url: &str, case: &str) {
+    let (g, o) = (root.join(format!("git-{case}.git")), root.join(format!("ours-{case}.git")));
+    common::git(root, &["clone", "-q", "--bare", url, g.to_str().unwrap()]);
     let t0 = std::time::Instant::now();
-    let (_, t) = remote::clone(&url, &root.join("ours.git"), &CloneOptions { bare: true, depth: None }).unwrap();
+    let (_, t) = remote::clone(url, &o, &CloneOptions { bare: true, depth: None }).unwrap();
     let el = t0.elapsed();
-    let (g, o) = (root.join("git.git"), root.join("ours.git"));
     assert_eq!(object_set(&o), object_set(&g));
     for f in ["packed-refs", "HEAD"] {
         assert_eq!(std::fs::read(o.join(f)).ok(), std::fs::read(g.join(f)).ok(), "{f}");
@@ -201,5 +306,5 @@ fn smart_http_clone_of_self() {
     let same = pk(&o) == pk(&g);
     let f = common::git_raw(&o, &["fsck", "--full"], None);
     assert!(f.status.success(), "{}", String::from_utf8_lossy(&f.stderr));
-    println!("self over HTTP: {} objects, {} pack bytes in {el:?}; object set, packed-refs, HEAD, shallow equal to git clone; pack bytes identical: {same}", t.objects, t.pack_bytes);
+    println!("self over HTTP, {case}: {} objects, {} pack bytes in {el:?}; object set, packed-refs, HEAD, shallow equal to git clone; pack bytes identical: {same}", t.objects, t.pack_bytes);
 }

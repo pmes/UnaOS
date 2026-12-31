@@ -33,7 +33,7 @@
 | Aulë | Forge | `aule` | selfhost (`unaos/crates/kernel/src/selfhost/`) — owner `unverified` |
 | Comscan | Signals | `comscan` | none found |
 | Facet | Images | `facet` | kernel viewer `unaos/crates/kernel/src/video/facet.rs` (charter Facet) |
-| Geode | Archives | `geode` | `geode_core` (shared-core, GEODEMOD SR157) in `unaos/crates/kernel/src/fs/geodew.rs` (GEODEBACKUP B740: Settings > Storage backs the home up and restores it); host crate `handlers/geode`: the `.geode` v1 archive carrying UnaFS records whole, GEODEMETA SR148 |
+| Geode | Archives | `geode` | `geode_core` (shared-core, GEODEMOD SR157) in `unaos/crates/kernel/src/fs/geodew.rs` (GEODEBACKUP B740: Settings > Storage backs the home up and restores it); host crate `handlers/geode`: the `.geode` v1 archive carrying UnaFS records whole, GEODEMETA SR148; tar and its gzip frame: `tar_core` (`unaos/libs/fs/tar_core`, SELFTAR SR2161), face `unaos/builder/src/src_along.rs` (SRC.TGZ, SR2162) |
 | Facet | Images | `facet` | kernel viewer `unaos/crates/kernel/src/video/facet.rs` (charter Facet); camera raw through `unaos/libs/media/raw_core` (shared-core) in `unaos/crates/kernel/src/video/facet_raw.rs`: the embedded preview FAST, the half-size white-balanced develop when a file has none (B711) through the colour matrix (DNG ColorMatrix2, else dcraw's Sony rows; B724); Canon CR2 (lossless JPEG, slices) and Nikon NEF (Huffman or uncompressed, the maker note's curve) decoded into the same mosaic (B724) |
 | Helm | Control | `helm` | `unaos/libs/sys/helm` (host workspace only) |
 | Holocron | Secrets | `holocron` | `APPS/HOLOCRON.ELF`; login screen charter (`unaos/crates/kernel/src/video/login.rs`) |

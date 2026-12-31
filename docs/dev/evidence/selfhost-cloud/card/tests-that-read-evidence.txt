@@ -1,0 +1,22 @@
+# Test files that compile a file of docs/dev/evidence in (include_str!), read at 5b056ff9b.
+# That folder stays off the card (SR2181), so these tests do not build from a card's own source. No product code is among them.
+handlers/aether/tests/canvas_clean.rs
+handlers/aether/tests/conform_rows.rs
+handlers/aether/tests/cors_pictures.rs
+handlers/aether/tests/top_sandbox.rs
+unaos/libs/cad/doc_core/tests/cone.rs
+unaos/libs/cad/doc_core/tests/conic.rs
+unaos/libs/cad/doc_core/tests/knob.rs
+unaos/libs/cad/doc_core/tests/lifted.rs
+unaos/libs/cad/doc_core/tests/rim_after.rs
+unaos/libs/cad/doc_core/tests/shell.rs
+unaos/libs/cad/doc_core/tests/study_thin.rs
+unaos/libs/cad/doc_core/tests/sweep.rs
+unaos/libs/cad/doc_core/tests/thin_fillet.rs
+unaos/libs/cad/vugface_core/tests/export.rs
+unaos/libs/cad/vugface_core/tests/sweep.rs
+vessels/vug-view/tests/export.rs
+vessels/vug-view/tests/shell_frames.rs
+vessels/vug-view/tests/thin_frames.rs
+vessels/vug-view/tests/vugmesh_frames.rs
+vessels/vug-view/tests/vugmesh_solid_frames.rs

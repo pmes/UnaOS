@@ -1,0 +1,16 @@
+== go-red msg (errors.rs changed, run, put back, sha256 equal)
+test boxes_as_a_std_error ... FAILED
+test filesystem_messages ... FAILED
+  left: "entry not found"
+ right: "Entry not found"
+  left: "entry not found"
+ right: "Entry not found"
+test result: FAILED. 5 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+== go-red source (errors.rs changed, run, put back, sha256 equal)
+test filesystem_messages ... FAILED
+  left: []
+ right: ["Storage error: IO Error: y", "IO Error: y"]
+test result: FAILED. 6 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+== go-red from (errors.rs changed, run, put back, sha256 equal)
+test from_conversions ... FAILED
+test result: FAILED. 6 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s

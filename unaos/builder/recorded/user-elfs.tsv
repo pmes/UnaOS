@@ -1,0 +1,144 @@
+/home/user/exec/selfcard		rustc	--print	sysroot
+/home/user/exec/selfcard		rustc	-vV
+$W/crates/user-blob-x86	-C link-arg=-T$W/crates/user-blob-x86/user-blob-x86.ld	cargo	build	--release	-Z	json-target-spec
+$W		llvm-objcopy	-O	binary	--only-section=.text	$W/crates/user-blob-x86/target/x86_64-unknown-none/release/user-blob-x86	$W/target/hello.bin
+$W		rustc	--print	sysroot
+$W		rustc	-vV
+$W/crates/user-stat	-C link-arg=-T$W/crates/user-stat/user-stat-x86.ld -C link-arg=-z -C link-arg=max-page-size=0x1000	cargo	build	--release	-Z	json-target-spec	--target	$W/x86_64-unknown-none.json
+$W		rustc	--print	sysroot
+$W		rustc	-vV
+$W		llvm-nm	-n	-C	--defined-only	$W/crates/user-stat/target/x86_64-unknown-none/release/user-stat
+$W		llvm-objcopy	--strip-all	$W/crates/user-stat/target/x86_64-unknown-none/release/user-stat	$W/target/STAT-X86.ELF
+$W		user_elf_window_check	$W/target/STAT-X86.ELF	STAT-X86.ELF
+$W		rustc	--print	sysroot
+$W		rustc	-vV
+$W/crates/user-vug	-C link-arg=-T$W/crates/user-vug/user-vug-x86.ld -C link-arg=-z -C link-arg=max-page-size=0x1000	cargo	build	--release	-Z	json-target-spec	--target	$W/x86_64-unknown-none.json	--target-dir	$W/crates/user-vug/target/x86
+$W		rustc	--print	sysroot
+$W		rustc	-vV
+$W		llvm-nm	-n	-C	--defined-only	$W/crates/user-vug/target/x86/x86_64-unknown-none/release/user-vug
+$W		llvm-objcopy	--strip-all	$W/crates/user-vug/target/x86/x86_64-unknown-none/release/user-vug	$W/target/VUG-X86.ELF
+$W		user_elf_window_check	$W/target/VUG-X86.ELF	VUG-X86.ELF
+$W		rustc	--print	sysroot
+$W		rustc	-vV
+$W/crates/user-vug	-C link-arg=-T$W/crates/user-vug/user-vug-x86.ld -C link-arg=-z -C link-arg=max-page-size=0x1000	cargo	build	--release	-Z	json-target-spec	--target	$W/x86_64-unknown-none.json	--target-dir	$W/crates/user-vug/target/x86-pinlo	--features	pinlo
+$W		rustc	--print	sysroot
+$W		rustc	-vV
+$W		llvm-nm	-n	-C	--defined-only	$W/crates/user-vug/target/x86-pinlo/x86_64-unknown-none/release/user-vug
+$W		llvm-objcopy	--strip-all	$W/crates/user-vug/target/x86-pinlo/x86_64-unknown-none/release/user-vug	$W/target/VUGC-X86.ELF
+$W		user_elf_window_check	$W/target/VUGC-X86.ELF	VUGC-X86.ELF
+$W		rustc	--print	sysroot
+$W		rustc	-vV
+$W/crates/user-vug	-C link-arg=-T$W/crates/user-vug/user-vug-x86.ld -C link-arg=-z -C link-arg=max-page-size=0x1000	cargo	build	--release	-Z	json-target-spec	--target	$W/x86_64-unknown-none.json	--target-dir	$W/crates/user-vug/target/x86-pinhi	--features	pinhi
+$W		rustc	--print	sysroot
+$W		rustc	-vV
+$W		llvm-nm	-n	-C	--defined-only	$W/crates/user-vug/target/x86-pinhi/x86_64-unknown-none/release/user-vug
+$W		llvm-objcopy	--strip-all	$W/crates/user-vug/target/x86-pinhi/x86_64-unknown-none/release/user-vug	$W/target/VUGX-X86.ELF
+$W		user_elf_window_check	$W/target/VUGX-X86.ELF	VUGX-X86.ELF
+$W		rustc	--print	sysroot
+$W		rustc	-vV
+$W/crates/user-vug	-C link-arg=-T$W/crates/user-vug/user-vug-x86.ld -C link-arg=-z -C link-arg=max-page-size=0x1000	cargo	build	--release	-Z	json-target-spec	--target	$W/x86_64-unknown-none.json	--target-dir	$W/crates/user-vug/target/x86-kvug	--features	kvug
+$W		rustc	--print	sysroot
+$W		rustc	-vV
+$W		llvm-nm	-n	-C	--defined-only	$W/crates/user-vug/target/x86-kvug/x86_64-unknown-none/release/user-vug
+$W		llvm-objcopy	--strip-all	$W/crates/user-vug/target/x86-kvug/x86_64-unknown-none/release/user-vug	$W/target/VUGK-X86.ELF
+$W		user_elf_window_check	$W/target/VUGK-X86.ELF	VUGK-X86.ELF
+$W		build_user_linux_hello_x86
+$W		rustc	--print	sysroot
+$W		rustc	-vV
+$W/crates/user-pulse	-C link-arg=-T$W/crates/user-pulse/user-pulse-x86.ld -C link-arg=-z -C link-arg=max-page-size=0x1000	cargo	build	--release	-Z	json-target-spec	--target	$W/x86_64-unknown-none.json
+$W		rustc	--print	sysroot
+$W		rustc	-vV
+$W		llvm-nm	-n	-C	--defined-only	$W/crates/user-pulse/target/x86_64-unknown-none/release/user-pulse
+$W		llvm-objcopy	--strip-all	$W/crates/user-pulse/target/x86_64-unknown-none/release/user-pulse	$W/target/PULSE-X86.ELF
+$W		user_elf_window_check	$W/target/PULSE-X86.ELF	PULSE-X86.ELF
+$W		rustc	--print	sysroot
+$W		rustc	-vV
+$W/crates/user-lumen	-C link-arg=-T$W/crates/user-lumen/user-lumen-x86.ld -C link-arg=-z -C link-arg=max-page-size=0x1000 -C link-arg=-z -C link-arg=stack-size=0x40000	cargo	build	--release	-Z	json-target-spec	--target	$W/x86_64-unknown-none.json	--features	cryptocore
+$W		rustc	--print	sysroot
+$W		rustc	-vV
+$W		llvm-nm	-n	-C	--defined-only	$W/crates/user-lumen/target/x86_64-unknown-none/release/user-lumen
+$W		llvm-objcopy	--strip-all	$W/crates/user-lumen/target/x86_64-unknown-none/release/user-lumen	$W/target/LUMEN-X86.ELF
+$W		user_elf_window_check	$W/target/LUMEN-X86.ELF	LUMEN-X86.ELF
+$W/..		cargo	run	--release	-q	-p	una-res	--	stamp	$W/crates/user-lumen/res	$W/target/LUMEN-X86.ELF
+$W		rustc	--print	sysroot
+$W		rustc	-vV
+$W/crates/user-midden	-C link-arg=-T$W/crates/user-midden/user-midden-x86.ld -C link-arg=-z -C link-arg=max-page-size=0x1000 -C link-arg=-z -C link-arg=stack-size=0x40000	cargo	build	--release	-Z	json-target-spec	--target	$W/x86_64-unknown-none.json
+$W		rustc	--print	sysroot
+$W		rustc	-vV
+$W		llvm-nm	-n	-C	--defined-only	$W/crates/user-midden/target/x86_64-unknown-none/release/user-midden
+$W		llvm-objcopy	--strip-all	$W/crates/user-midden/target/x86_64-unknown-none/release/user-midden	$W/target/MIDDEN-X86.ELF
+$W		user_elf_window_check	$W/target/MIDDEN-X86.ELF	MIDDEN-X86.ELF
+$W/..		cargo	run	--release	-q	-p	una-res	--	stamp	$W/crates/user-midden/res	$W/target/MIDDEN-X86.ELF
+$W		rustc	--print	sysroot
+$W		rustc	-vV
+$W/crates/user-una	-C link-arg=-T$W/crates/user-una/user-una-x86.ld -C link-arg=-z -C link-arg=max-page-size=0x1000 -C link-arg=-z -C link-arg=stack-size=0x40000	cargo	build	--release	-Z	json-target-spec	--target	$W/x86_64-unknown-none.json
+$W		rustc	--print	sysroot
+$W		rustc	-vV
+$W		llvm-nm	-n	-C	--defined-only	$W/crates/user-una/target/x86_64-unknown-none/release/user-una
+$W		llvm-objcopy	--strip-all	$W/crates/user-una/target/x86_64-unknown-none/release/user-una	$W/target/UNA-X86.ELF
+$W		user_elf_window_check	$W/target/UNA-X86.ELF	UNA-X86.ELF
+$W/..		cargo	run	--release	-q	-p	una-res	--	stamp	$W/crates/user-una/res	$W/target/UNA-X86.ELF
+$W		rustc	--print	sysroot
+$W		rustc	-vV
+$W/crates/user-aether	-C link-arg=-T$W/crates/user-aether/user-aether-x86.ld -C link-arg=-z -C link-arg=max-page-size=0x1000 -C link-arg=-z -C link-arg=stack-size=0x40000	cargo	build	--release	-Z	json-target-spec	--target	$W/x86_64-unknown-none.json
+$W		rustc	--print	sysroot
+$W		rustc	-vV
+$W		llvm-nm	-n	-C	--defined-only	$W/crates/user-aether/target/x86_64-unknown-none/release/user-aether
+$W		llvm-objcopy	--strip-all	$W/crates/user-aether/target/x86_64-unknown-none/release/user-aether	$W/target/AETHER-X86.ELF
+$W		user_elf_window_check	$W/target/AETHER-X86.ELF	AETHER-X86.ELF
+$W/..		cargo	run	--release	-q	-p	una-res	--	stamp	$W/crates/user-aether/res	$W/target/AETHER-X86.ELF
+$W		rustc	--print	sysroot
+$W		rustc	-vV
+$W/crates/user-stria	-C link-arg=-T$W/crates/user-stria/user-stria-x86.ld -C link-arg=-z -C link-arg=max-page-size=0x1000 -C link-arg=-z -C link-arg=stack-size=0x40000	cargo	build	--release	-Z	json-target-spec	--target	$W/x86_64-unknown-none.json
+$W		rustc	--print	sysroot
+$W		rustc	-vV
+$W		llvm-nm	-n	-C	--defined-only	$W/crates/user-stria/target/x86_64-unknown-none/release/user-stria
+$W		llvm-objcopy	--strip-all	$W/crates/user-stria/target/x86_64-unknown-none/release/user-stria	$W/target/STRIA-X86.ELF
+$W		user_elf_window_check	$W/target/STRIA-X86.ELF	STRIA-X86.ELF
+$W/..		cargo	run	--release	-q	-p	una-res	--	stamp	$W/crates/user-stria/res	$W/target/STRIA-X86.ELF
+$W		rustc	--print	sysroot
+$W		rustc	-vV
+$W/crates/user-net	-C link-arg=-T$W/crates/user-net/user-net-x86.ld -C link-arg=-z -C link-arg=max-page-size=0x1000 -C link-arg=-z -C link-arg=stack-size=0x40000	cargo	build	--release	-Z	json-target-spec	--target	$W/x86_64-unknown-none.json	--features	cryptocore
+$W		rustc	--print	sysroot
+$W		rustc	-vV
+$W		llvm-nm	-n	-C	--defined-only	$W/crates/user-net/target/x86_64-unknown-none/release/user-net
+$W		llvm-objcopy	--strip-all	$W/crates/user-net/target/x86_64-unknown-none/release/user-net	$W/target/NET-X86.ELF
+$W		user_elf_window_check	$W/target/NET-X86.ELF	NET-X86.ELF
+$W		rustc	--print	sysroot
+$W		rustc	-vV
+$W		python3	$W/scripts/witness-owners.py	$W	$W/target/witness-owners.txt
+$W/crates/user-diag	-C link-arg=-T$W/crates/user-diag/user-diag-x86.ld -C link-arg=-z -C link-arg=max-page-size=0x1000 -C link-arg=-z -C link-arg=stack-size=0x40000	cargo	build	--release	-Z	json-target-spec	--target	$W/x86_64-unknown-none.json	--features	cryptocore
+$W		llvm-objcopy	--strip-all	$W/crates/user-diag/target/x86_64-unknown-none/release/user-diag	$W/target/DIAG-X86.ELF
+$W		user_elf_window_check	$W/target/DIAG-X86.ELF	DIAG-X86.ELF
+$W		rustc	--print	sysroot
+$W		rustc	-vV
+$W/crates/user-holocron	-C link-arg=-T$W/crates/user-holocron/user-holocron-x86.ld -C link-arg=-z -C link-arg=max-page-size=0x1000 -C link-arg=-z -C link-arg=stack-size=0x40000	cargo	build	--release	-Z	json-target-spec	--target	$W/x86_64-unknown-none.json
+$W		rustc	--print	sysroot
+$W		rustc	-vV
+$W		llvm-nm	-n	-C	--defined-only	$W/crates/user-holocron/target/x86_64-unknown-none/release/user-holocron
+$W		llvm-objcopy	--strip-all	$W/crates/user-holocron/target/x86_64-unknown-none/release/user-holocron	$W/target/HOLOCRON-X86.ELF
+$W		user_elf_window_check	$W/target/HOLOCRON-X86.ELF	HOLOCRON-X86.ELF
+$W		rustc	--print	sysroot
+$W		rustc	-vV
+$W/crates/user-prefs	-C link-arg=-T$W/crates/user-prefs/user-prefs-x86.ld -C link-arg=-z -C link-arg=max-page-size=0x1000	cargo	build	--release	-Z	json-target-spec	--target	$W/x86_64-unknown-none.json
+$W		rustc	--print	sysroot
+$W		rustc	-vV
+$W		llvm-nm	-n	-C	--defined-only	$W/crates/user-prefs/target/x86_64-unknown-none/release/user-prefs
+$W		llvm-objcopy	--strip-all	$W/crates/user-prefs/target/x86_64-unknown-none/release/user-prefs	$W/target/PREFS-X86.ELF
+$W		user_elf_window_check	$W/target/PREFS-X86.ELF	PREFS-X86.ELF
+$W		rustc	--print	sysroot
+$W		rustc	-vV
+$W/crates/user-big	-C link-arg=-T$W/crates/user-big/user-big-x86.ld -C link-arg=-z -C link-arg=max-page-size=0x1000 -C link-arg=-z -C link-arg=stack-size=0x40000	cargo	build	--release	-Z	json-target-spec	--target	$W/x86_64-unknown-none.json
+$W		rustc	--print	sysroot
+$W		rustc	-vV
+$W		llvm-nm	-n	-C	--defined-only	$W/crates/user-big/target/x86_64-unknown-none/release/user-big
+$W		llvm-objcopy	--strip-all	$W/crates/user-big/target/x86_64-unknown-none/release/user-big	$W/target/BIG-X86.ELF
+$W		user_elf_window_check	$W/target/BIG-X86.ELF	BIG-X86.ELF
+$W		rustc	--print	sysroot
+$W		rustc	-vV
+$W/crates/user-micring3	-C link-arg=-T$W/crates/user-micring3/user-micring3-x86.ld -C link-arg=-z -C link-arg=max-page-size=0x1000 -C link-arg=-z -C link-arg=stack-size=0x40000	cargo	build	--release	-Z	json-target-spec	--target	$W/x86_64-unknown-none.json
+$W		rustc	--print	sysroot
+$W		rustc	-vV
+$W		llvm-nm	-n	-C	--defined-only	$W/crates/user-micring3/target/x86_64-unknown-none/release/user-micring3
+$W		llvm-objcopy	--strip-all	$W/crates/user-micring3/target/x86_64-unknown-none/release/user-micring3	$W/target/MICRING3-X86.ELF
+$W		user_elf_window_check	$W/target/MICRING3-X86.ELF	MICRING3-X86.ELF

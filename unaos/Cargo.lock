@@ -12,7 +12,7 @@ version = "0.1.0"
 dependencies = [
  "crypto_core",
  "demux_core",
- "libm",
+ "math_core",
 ]
 
 [[package]]
@@ -84,6 +84,10 @@ name = "crypto_core"
 version = "0.1.0"
 
 [[package]]
+name = "demangle_core"
+version = "0.1.0"
+
+[[package]]
 name = "demux_core"
 version = "0.1.0"
 
@@ -134,6 +138,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "git_core"
+version = "0.1.0"
+dependencies = [
+ "crypto_core",
+ "pixel_core",
+]
+
+[[package]]
 name = "h264_core"
 version = "0.1.0"
 
@@ -175,7 +187,7 @@ dependencies = [
 name = "icc_core"
 version = "0.1.0"
 dependencies = [
- "libm",
+ "math_core",
 ]
 
 [[package]]
@@ -237,6 +249,10 @@ name = "managed"
 version = "0.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0ca88d725a0a943b096803bd34e73a4437208b6077654cc4ecb2947a5f91618d"
+
+[[package]]
+name = "math_core"
+version = "0.1.0"
 
 [[package]]
 name = "midden_core"
@@ -404,23 +420,11 @@ dependencies = [
 ]
 
 [[package]]
-name = "thiserror"
-version = "2.0.21"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "09e52cb86a36cede5cb101bf8908837b3e4c6e5e59fe7fd85c23fb56200d189e"
+name = "tar_core"
+version = "0.1.0"
 dependencies = [
- "thiserror-impl",
-]
-
-[[package]]
-name = "thiserror-impl"
-version = "2.0.21"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fe5197923287db20a58125f0bc85c062f7f2c892de97b18c356f9efb14b28524"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn",
+ "git_core",
+ "pixel_core",
 ]
 
 [[package]]
@@ -429,7 +433,7 @@ version = "0.1.0"
 dependencies = [
  "demux_core",
  "keyname_core",
- "libm",
+ "math_core",
  "pixel_core",
  "yuv_core",
 ]
@@ -523,12 +527,36 @@ name = "una-abi"
 version = "0.1.0"
 
 [[package]]
+name = "una-card"
+version = "0.1.0"
+dependencies = [
+ "amber_core",
+]
+
+[[package]]
+name = "una-res"
+version = "0.1.0"
+dependencies = [
+ "midden_core",
+ "pixel_core",
+ "svg_core",
+]
+
+[[package]]
 name = "unafs"
 version = "0.1.0"
 dependencies = [
  "crypto_core",
- "libm",
- "thiserror",
+ "math_core",
+]
+
+[[package]]
+name = "unafs_stage"
+version = "0.1.0"
+dependencies = [
+ "jobs_core",
+ "type_registry_core",
+ "unafs",
 ]
 
 [[package]]
@@ -539,9 +567,20 @@ version = "0.1.0"
 name = "unaos-builder"
 version = "0.1.0"
 dependencies = [
+ "amber_core",
  "crc32fast",
  "crypto_core",
+ "demangle_core",
+ "elf_core",
  "fatfs",
+ "git_core",
+ "tar_core",
+ "una-abi",
+ "una-card",
+ "una-res",
+ "unafs",
+ "unafs_stage",
+ "x86_core",
 ]
 
 [[package]]
@@ -650,6 +689,10 @@ dependencies = [
  "rustversion",
  "volatile 0.4.6",
 ]
+
+[[package]]
+name = "x86_core"
+version = "0.1.0"
 
 [[package]]
 name = "xmas-elf"

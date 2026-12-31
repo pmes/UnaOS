@@ -54,6 +54,33 @@ is fixture discipline, not bytes.
 sha256 of `SRC.TGZ`. Those lines land in a bench MANIFEST by the ordinary copy-the-tail habit, so
 a flashed stick's source payload is identified by hash in the same record as its kernel.
 
+## Without git, tar or gzip
+
+`builder src-along <media-dir> [source root]` (`unaos/builder/src/src_along.rs`, SELFSRC, LEDGER SR2162) writes the same
+pair and starts no program. `arroyo` still calls git and gzip; it is one line to change.
+
+- In a checkout (a `.git` at the source root itself) it packs HEAD's commit, as above. The unpacked archive is
+  `git archive`'s, byte for byte, with one more file at its end: `.src-manifest`, which holds the commit, its time, and
+  the mode, blob id and path of every file (and a link's target).
+- In an unpacked `SRC.TGZ` it packs what the manifest lists. Modes and links come from the manifest, so a file system that
+  keeps neither loses nothing. An unchanged tree gives the same archive, byte for byte. Changed files, new files that no
+  `.gitignore` excludes and deleted files make the tree edited: it is packed as it stands, and `describe` ends in `-dirty`
+  in this archive's stamp and in every one made from it.
+- With neither, or with a tree it cannot pack truly (a submodule, `export-ignore`, a file that changes meanwhile, a
+  manifest that disagrees with itself, an archive over 512 MiB), it refuses by name and leaves no pair on the media.
+
+`docs/dev/evidence/` stays off the card (SELFSRC-LEFTOUT, LEDGER SR2181): it is the one entry of `LEFT_OUT` in
+`src_along.rs`, and nothing else is ever dropped. What was left out is said three times: by the run; by `SRC.SHA`, whose
+fifth line is `left-out <files> files <bytes> bytes <prefix>`; and by `.src-manifest` (version 2; version 1 is refused by
+name), whose line `left-out <files> <bytes> <prefix>` stands between `edited` and `files`. The unpacked archive is then
+`git archive HEAD -- . ':(exclude)docs/dev/evidence'`, byte for byte, and the manifest. An unpacked tree into which somebody
+puts that folder packs without it and is not edited by it. In a checkout, `-dirty` still answers for the whole worktree,
+that folder too. Twenty test files in `handlers/aether`, `doc_core`, `vugface_core` and `vug-view` compile pictures of that
+folder in, so those tests do not build from a card's own source; no product code does.
+
+`describe` is the first twelve digits of the commit. `branch` is `-` without a checkout: the archive depends on the
+commit alone and does not know the branch.
+
 ## Verifying a stick
 
 From the mounted volume:

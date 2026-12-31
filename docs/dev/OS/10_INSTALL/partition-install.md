@@ -484,7 +484,7 @@ The installer is a handler ensemble (R79; audit B296), delivered as the `UnaOS_I
 | :--- | :--- | :--- | :--- |
 | Partition table (GPT encode/decode, protective MBR, CRCs, LBA bounds) | **Amber Bytes** | `unaos/libs/sys/amber_core::gpt` — kernel `install/gpt.rs`, `tools/una-card`, `amber_bytes gpt show` | the type-GUID editor's I/O and write order |
 | Partition plan (`Plan`, its `Display`) | **Amber Bytes** | `amber_core::plan` — the dry run, the installer window (`i`), `tools/una-card` | — |
-| Format (FAT32 BPB/FSInfo/FAT0, geometry) | **Amber Bytes** | `amber_core::fat32` (encode only) | the FAT tree writer (`install/fat32.rs` TreeWriter), the host's mkfs.vfat/mcopy |
+| Format (FAT32 BPB/FSInfo/FAT0, geometry) | **Amber Bytes** | `amber_core::fat32`, `fat32_format`; folders and files `fat32_tree`, the read-back judge `fat32_check` (SELFFAT, LEDGER SR2163) — `tools/una-card`, the builder's VM image | the kernel's own FAT tree writer (`install/fat32.rs` TreeWriter: 8.3 names, one sector per cluster) |
 | Clone (span → span, bytes, ETA) | **Amber Bytes** | `amber_core::clone::ClonePlan` | the sector I/O and the root-block fence (`install/unafsmirror.rs`), the FAT file mirror (`install/clone.rs`) |
 | Image/archive format | **Geode** | — | `selfhost/extract.rs` (no core yet) |
 | Diagnosis (SH-4) | **Vein** | — | — |

@@ -72,6 +72,14 @@ those three, building the kernel loads no proc-macro, runs no build script and l
 
 Memory: `core` at release takes 1,062 MiB in one rustc (`syscalls.md`). What the kernel crate takes was not measured; it is three and a half times `core` in lines.
 
+**Added 2026-12-30, after the cut (SELFCUT, LEDGER SR2196 to SR2200).** Two counts above are short.
+1. The image line has two more build scripts: `smoltcp` 0.14.0 and `heapless` 0.9.3, with `managed`, `hash32`, `byteorder` and `stable_deref_trait`. The builder pushes
+   the feature `smolnet` unless `UNAOS_NOSMOLNET` is set (`unaos/builder/src/main.rs:1163`), and this sheet's feature list was read from the plain `is_ok` lines alone, as it says under
+   "What was built". On by default and missed the same way: `ehcihid`, `kbdwit`, `sdwrite`, `sdw`, `sdhcblk`; those bring no crate.
+2. `compiler_builtins` has a build script, from `rust-src`, and `build-std` runs it in every kernel build. So "runs no build script and links no host program" was not reachable by the three cuts.
+`thiserror` and `libm` are gone from the closure since. What is left: x86_64 plain `const_fn`, `rustversion` (each a proc-macro with a build script) and `compiler_builtins`; the image line
+those and `smoltcp`, `heapless`; aarch64 plain `compiler_builtins` alone (`docs/dev/evidence/wave36-seat/selfcut/host-programs.txt`, read from cargo's own unit graph).
+
 ## The whole vendor directory
 
 | | crates | Rust lines | C lines | assembly lines | bytes | proc-macros | build scripts |

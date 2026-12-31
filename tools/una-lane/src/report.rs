@@ -77,6 +77,8 @@ pub struct Stats {
     pub peak_rss_kib: u64,
     pub wall: f64,
     pub code: i32,
+    /// The file-time set's own words, if one was asked for.
+    pub stamps: String,
 }
 
 fn table(out: &mut String, title: &str, m: &BTreeMap<String, Stat>) {
@@ -104,6 +106,7 @@ pub fn render(t: &Table, s: &Stats, off: bool) -> String {
             p.code.map_or("-".into(), |c| c.to_string()), p.program, p.label);
     }
     let _ = writeln!(o, "  sum of all at one moment (sampled): {} MiB resident", s.peak_rss_kib / 1024);
+    o += &s.stamps;
     let _ = writeln!(o, "\nUNSHAPED, not judged by this run:");
     for (k, what, why) in UNSHAPED {
         let n = s.unshaped.get(*k).map_or(0, |s| s.count);

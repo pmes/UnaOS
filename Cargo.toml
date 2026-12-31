@@ -7,6 +7,7 @@ members = [
     "libs/elessar",
     "libs/resonance",
     "unaos/libs/fs/unafs",
+    "unaos/libs/fs/unafs_stage", # SELFSTAGE (SR2226): what a card's volume is filled with, one code for tools/unafs, mica and the builder
     "unaos/libs/media/demux_core",
     "libs/input/ibus",
     "unaos/libs/sys/helm",
@@ -29,6 +30,7 @@ members = [
     "unaos/libs/sys/diag_core",
     "unaos/libs/sys/amber_core",
     "unaos/libs/sys/tls_core",
+    "unaos/libs/sys/math_core", # MATHCORE (SR2197): the one float math of the no_std cores, libm 0.2.16's bits with no build script
     "unaos/libs/sys/crypto_core",
     # FONTCORE (SR48): the no_std font core (OpenType/TrueType/CFF, rasterizer, shaper, UAX #14).
     "unaos/libs/text/font_core",
@@ -37,6 +39,8 @@ members = [
     "unaos/libs/web/js_core", # JSCORE (SR55): ECMAScript 2025 from the specification, no_std, zero deps
 
     "unaos/libs/sys/elf_core", # STORMFAULT (B351): the ring-3 ELF segment plan both loaders share
+    "unaos/libs/sys/demangle_core", # SELFNAMES (SR2184): Rust symbol names as llvm-nm -C writes them
+    "unaos/libs/sys/x86_core", # SELFENTRY (SR2195): the length of one x86-64 instruction, for the entry gate
     "unaos/libs/sys/type_core", # TYPECORE (B450): the one extension-to-MIME table, sniff order and ELF split both rings read
     "unaos/libs/sys/type_registry_core", # CARDREGISTRY (B833): the FILETYPES facts, built-in blocks and stamp the kernel and tools/unafs share
     "unaos/libs/sys/ldso_core", # SELFBUILD6 (B360): the dynamic loader core the kernel shim and the host runner share
@@ -64,6 +68,7 @@ members = [
     "unaos/libs/cad/photo_core", # VUGPHOTOGRID (SR503): Vug's no_std photo core (a flat part on graph paper: grid lines, the lattice homography with its residual as the uncertainty, the silhouette, the contour, lines / arcs / circles, a sketch_core sketch with inferred constraints); deps geom_core + sketch_core + pixel_core + libm; the timeline_core shape
     "tools/photo", # VUGPHOTOGRID (SR503): Vug's headless photo face — a photo in, photo_core's measurement out as a doc_core document (the sketch, an extrude with --thickness) and a residual report
     "unaos/libs/fs/zip_core", # VUG3MF (SR486): the no_std ZIP container (methods 0 / 8, no ZIP64, refusals by name) over pixel_core's inflater + CRC and git_core's deflate; mesh_core's 3MF reads and writes through it; the timeline_core shape
+    "unaos/libs/fs/tar_core", # SELFTAR (SR2161): the no_std tar archive as git archive writes it, and its gzip frame, over git_core's deflate and pixel_core's CRC and inflater; the builder packs SRC.TGZ with it; the zip_core shape
     "unaos/libs/cad/doc_core", # VUGDOC (SR480): Vug's no_std design document (text, one statement per line: sketches, the nineteen constraints, extrude / revolve, ONE machine and its Ops on features, scan references) with read / write / replay through sketch_core, brep_core, make_core; the timeline_core shape
     "unaos/libs/cad/mesh_core", # VUGMESH (SR466): the no_std triangle mesh (half-edge, normals, BVH pick, weld, STL/OBJ/PLY) and the viewport's f32 buffers; geom_core's seam is src/geom.rs (geom_core by path, SR473), deps geom_core + libm
     "unaos/libs/cad/sketch_core", # VUGSKETCH (SR465): the no_std 2D constraint solver (entities, constraints, weighted min-norm LM, DOF / redundancy / conflict named, drag solve, profiles) Vug's sketch links
@@ -194,3 +199,8 @@ opt-level = 2
 # the `"*"` rule above does not reach it. Optimised in dev too, or a debug `holocron unlock` takes seconds.
 [profile.dev.package.crypto_core]
 opt-level = 3
+
+# MATHCORE (SR2197): libm, whose routines these are, is a registry crate and so had the `"*"` rule's level; math_core is a
+# member and would run at 0 under every debug decoder and rasteriser. The same level as before.
+[profile.dev.package.math_core]
+opt-level = 2

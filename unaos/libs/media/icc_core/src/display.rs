@@ -124,9 +124,9 @@ impl DisplayTransform {
             return Err(Refusal::Unsupported("display matrix singular"));
         }
         let t = mul(&pi, &colorants(&SRGB_XY)?);
-        let near_i = (0..3).all(|i| (0..3).all(|j| libm::fabsf(t[i][j] - if i == j { 1.0 } else { 0.0 }) <= 0.01));
+        let near_i = (0..3).all(|i| (0..3).all(|j| math_core::fabsf(t[i][j] - if i == j { 1.0 } else { 0.0 }) <= 0.01));
         let srgb_trc = trc.iter().all(|c| {
-            (0..=16).all(|k| libm::fabsf(c.eval(k as f32 / 16.0) - SRGB_TRC.eval(k as f32 / 16.0)) <= 1.0 / 255.0)
+            (0..=16).all(|k| math_core::fabsf(c.eval(k as f32 / 16.0) - SRGB_TRC.eval(k as f32 / 16.0)) <= 1.0 / 255.0)
         });
         if near_i && srgb_trc {
             return Ok(DisplayTransform::identity());

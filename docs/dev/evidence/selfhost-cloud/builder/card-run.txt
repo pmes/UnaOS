@@ -1,0 +1,24 @@
+   BOOTLIST (B817/B874): staged TESTS.LIST onto target/x86_64_esp (the kernel runs it at [desktop] built; @board lines filtered there)
+⚡ ROOTDISK2: UnaFS volume 4096 MiB (content 8 MiB: apps + lib + system; floor 4096)
+⚡ TRUST: not needed (no NETRING3)
+⚡ UNAFSX86: formatting the x86 UnaFS system volume (4096 MiB)...
+   v7 · 1048576 blocks · generation 1 · 1044464 free
+⚡ ROOTDISK2: x86_64_esp/APPS into /apps (1 dirs, 17 files, 8500392 bytes)
+⚡ ROOTDISK2: x86_64_esp/system into /system (1 dirs, 1 files, 308750 bytes)
+[unafs-tool] filetypes staged n=32 created=32 stamp=v1 h=ff16278f6b0ece8b n=32
+⚡ ROOTACL: /apps owner=system
+⚡ ROOTACL: /system owner=system
+[jobs] built ../target/unafs-x86.img volume=/jobs records=5142
+:: UNAOSVOLUME: records=5142 claims=417 queue=573 export=identical verify=198/198 ::
+plan: 2 parts on 8677376 sectors (4237 MiB)
+  p1 esp   lba 2048..286719 139 MiB UNAOS-ESP
+  p2 unafs lba 286720..8675327 4096 MiB UNAOS-UNAFS
+:: X86-CARD: p1=esp lba=2048 sectors=284672 p2=unafs lba=286720 sectors=8388608 total_mb=4237 ::
+:: X86-CARD: p1 skipped=APPS,LIB,system (ROOTDISK2, R94: they live on the UnaFS volume) ::
+✅ x86 CARD (UnaFS root): ../target/unaos-x86-card.img
+   sha256: b1e145be0686846401e7a456eaae1ead7120317c81afec90ad59d4310c820323
+   p1 = ESP (FAT32, loader + kernel + firmware + EL0 fixtures; R99: no APPS/LIB/system) · p2 = UnaFS system volume (4096 MiB: /apps /lib /system)
+
+real	0m31.613s
+user	0m27.344s
+sys	0m4.122s
