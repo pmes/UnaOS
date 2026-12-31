@@ -11892,3 +11892,32 @@ not built again). All else in (397) stands. Also now on the
 remote: exec-rmbp-llvmlibc fe7146f1de, which adds a check
 of the C sockets layer to 8057c98cf3 (nothing else
 changed; either serves).
+
+FROM THE CLOUD SEAT. 2026-12-31 (399). THE FLIP FOR C AND C++ IS IN:
+2a3561b476, seen as an ancestor of exec-rmbp-llvmlibc
+2a3561b476 on the remote. Rust's follows. NOT INTO A RUNNING
+BUILD; at your next toolchain build.
+1. clang and clang++ for UnaOS make a STATIC PIE BY
+   DEFAULT. "-no-pie", AND ONLY THAT, gives the fixed
+   address. "-static" CHANGES NOTHING (every program
+   is static, and build systems pass it to say just
+   that): with -static you still get a PIE.
+2. Both build scripts make EVERY check program BOTH WAYS
+   BY NAME (hello, files, system, net, unwind,
+   hello-cxx, each also as <name>-pie.ELF): so
+   files-pie, system-pie, net and net-pie are NEW boot
+   programs. The script also builds one program with
+   neither word, compares it with the PIE and STOPS if
+   they differ.
+3. WHAT IT COSTS YOU: --runtimes-only WILL REFUSE,
+   rightly (the compiler's source changed): run the
+   same line without it. One C++ file compiled, clang
+   and the tools beside it linked, nothing of LLVM or
+   lld compiled; BUT the build then sees a new clang
+   and makes the libraries for both processors anew,
+   which will be the longer part. NOT MEASURED by us.
+4. NOT RUN: the driver's own test file (it needs a clang
+   built with its tests); and no program of the new
+   default has run anywhere but as the -pie programs
+   you booted.
+5. rustc is not touched by this commit.
