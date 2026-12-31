@@ -75,7 +75,7 @@ fn put(p: &LinuxProc, va: u64, b: &[u8]) -> i64 {
 }
 
 /// `clone` (fork-shaped) tid stores: CLONE_PARENT_SETTID writes the child's tid at `a[2]` in the parent, CLONE_CHILD_SETTID at
-/// `a[3]` in the child (the child is pinned to this core and has not run yet: the forking syscall does not yield).
+/// `a[3]` in the child (pinned to this core: as a rule it has not run yet, but a store that needs a page may wait and let it).
 pub fn clone_settid(p: &mut LinuxProc, flags: u64, a: [u64; 6], pid: i64) {
     const CLONE_PARENT_SETTID: u64 = 0x0010_0000;
     const CLONE_CHILD_SETTID: u64 = 0x0100_0000;
@@ -88,7 +88,7 @@ pub fn clone_settid(p: &mut LinuxProc, flags: u64, a: [u64; 6], pid: i64) {
     }
     if flags & CLONE_CHILD_SETTID != 0 && a[3] != 0 {
         if let Some(c) = super::proc::snapshot().into_iter().find(|i| i.pid as i64 == pid) {
-            let _ = super::fd::lk(&c.lp).asp.copy_out(a[3], &tid, false);
+            c.store(a[3], &tid);
         }
     }
 }

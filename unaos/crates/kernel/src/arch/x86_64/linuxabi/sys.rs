@@ -394,9 +394,11 @@ fn do_open(p: &mut LinuxProc, dirfd: i64, path_va: u64, flags: u64, _mode: u64) 
                 return una_abi::ENOMEM;
             }
             // One list at a time: it is on the program's books only when it is there and its size is known (SR10974).
+            let since = crate::arch::ms();
             let _turn = loop {
                 match Listing::take() {
                     Some(t) => break t,
+                    None if crate::arch::ms() - since > crate::fs::diskwait::BOUND_MS => return -EAGAIN, // as for a disk that stays busy
                     None if crate::fs::diskwait::pause() => return -EINTR,
                     None => {}
                 }

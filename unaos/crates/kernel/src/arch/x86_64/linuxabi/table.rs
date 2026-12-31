@@ -34,8 +34,8 @@ pub struct ProcInfo {
     pub kill: Arc<KillSwitch>,
     /// The switch of every task it was given: its memory goes back when none of them is left, and not before.
     tasks: crate::sync::Mutex<Vec<Arc<KillSwitch>>>,
-    /// Set before anyone of it is asked to end, and never taken back: it gets no new task and no child.
-    ending: AtomicBool,
+    /// `arch::ms` when it was asked to end, 0 = not. Set before anyone of it is asked, and never taken back: it gets no new task and no child.
+    ending: AtomicU64,
     pub lp: Arc<crate::sync::Mutex<LinuxProc>>,
     /// LNXZEROPAGE (SR10336): `LinuxProc::principal`, which never changes, readable while a syscall holds `lp` for the disk.
     pub owner: String,
@@ -99,7 +99,7 @@ impl ProcInfo {
     pub fn finish(&self, status: i64) {
         if self.state.compare_exchange(LIVE, status, Ordering::AcqRel, Ordering::Acquire).is_ok() {
             self.exit_tick.store(crate::arch::ticks(), Ordering::Release);
-            orphans(self.pid);
+            orphans(self);
         }
     }
 }
@@ -113,7 +113,21 @@ impl ProcInfo {
     }
 
     pub fn is_ending(&self) -> bool {
+        self.ended_at() != 0
+    }
+
+    /// `arch::ms` when it was asked to end; 0 = it was not.
+    pub fn ended_at(&self) -> u64 {
         self.ending.load(Ordering::Acquire)
+    }
+
+    /// Write to its memory, from another process's call. That one may have waited before: this one has ended, it may be, and its tables are
+    /// gone.
+    pub fn store(&self, va: u64, b: &[u8]) {
+        let lp = super::fd::lk(&self.lp);
+        if self.is_live() && !self.freed.load(Ordering::Acquire) {
+            let _ = lp.asp.copy_out(va, b, false);
+        }
     }
 
     /// No task of it is left on any core, nor will be.
@@ -134,7 +148,7 @@ impl ProcInfo {
 
     /// The process ends: every task of it but `but`, which leaves by itself. Nothing here asks the heap (SR10933).
     pub fn end(&self, but: Option<&Arc<KillSwitch>>) {
-        self.with_tasks(|_| self.ending.store(true, Ordering::Release));
+        self.with_tasks(|_| if !self.is_ending() { self.ending.store(crate::arch::ms().max(1), Ordering::Release) });
         let mut k = 0;
         // The list does not change any more. The switch is thrown without its lock: that takes the scheduler's.
         while let Some(t) = self.with_tasks(|t| t.get(k).cloned()) {
@@ -155,7 +169,12 @@ impl ProcInfo {
         lp.exe_obj = None;
         self.freed.store(true, Ordering::Release);
         self.forget_address();
+        // Its own frames, from the books: others may take and give while this rests.
+        let back = (super::holders::comes_back(1 << self.books.number) + self.books.tables.load(Ordering::Acquire) as u64) * super::PAGE;
         lp.asp.free_frames();
+        if self.oom.load(Ordering::Acquire) != 0 {
+            super::memcard::came_back(self, back);
+        }
     }
 
     /// Take its address out of every table that has it for a key: the registers a new task starts with, FS_BASE, the FP state, threads,
@@ -289,8 +308,13 @@ pub fn dead_group(pid: u32, to: Option<u32>) -> Option<u32> {
 }
 
 /// `me` has ended: its children are under the first process now, and no one is left to wait for any of them: ended, they leave nothing.
-fn orphans(me: u32) {
+/// Numbers begin again with each run: one that a disk held until the next has begun is not of its table, and touches nobody there.
+fn orphans(i: &ProcInfo) {
+    let me = i.pid;
     table(|t| {
+        if !t.procs.iter().any(|p| core::ptr::eq(&**p, i)) {
+            return;
+        }
         t.dead.retain(|d| d.ppid != me);
         t.procs.iter().filter(|c| c.ppid.load(Ordering::Acquire) == me && c.pid != me).for_each(|c| {
             c.ppid.store(1, Ordering::Release);
@@ -410,12 +434,12 @@ pub fn left_say() {
     serial_println!("[linuxabi] killed at Log Out, a call still finishing:{}", out);
 }
 
-/// `i`, a child of `parent` or the first of a run, joins the table; the caller starts its task next. `false`: the run or the parent
-/// ends, or the table has no room: nothing is started, and the caller gives back what it made.
+/// `i`, a child of `parent` or the first of a run, joins the table; the caller starts its task next. `false`: the run, the parent or the
+/// thread that asks ends, or the table has no room: nothing is started, and the caller gives back what it made.
 pub fn register(i: &Arc<ProcInfo>, parent: Option<&ProcInfo>) -> bool {
     table(|t| {
-        let may = !t.over && parent.is_none_or(|p| !p.is_ending() && p.is_live()) && t.procs.len() < RECORDS && t.procs.iter().filter(|i| i.is_live()).count() < super::proc::MAX_PROCS;
-        may && t.procs.try_reserve(1).is_ok() && { t.procs.push(i.clone()); true }
+        let may = !t.over && parent.is_none_or(|p| !p.is_ending() && p.is_live() && !crate::arch::sched::current_kill_armed()) && t.procs.len() < RECORDS && t.procs.iter().filter(|i| i.is_live()).count() < super::proc::MAX_PROCS;
+        may && t.procs.try_reserve(1).is_ok() && { t.procs.push(i.clone()); super::holders::made(i.books.number); true }
     })
 }
 
@@ -448,7 +472,7 @@ pub fn make_info(
         orphan: AtomicBool::new(false),
         freed: AtomicBool::new(false),
         tasks: crate::sync::Mutex::new(alloc::vec![kill.clone()]),
-        ending: AtomicBool::new(false),
+        ending: AtomicU64::new(0),
         kill,
         owner: lp.principal.clone(),
         wait_t0: AtomicU64::new(0),
@@ -463,6 +487,7 @@ pub fn make_info(
 /// Sweep: a task the scheduler reaped (kill) becomes a zombie; a zombie whose last task has left has its
 /// address space and descriptors released. Called from every dispatch retry and from the verb loop.
 pub fn gc() {
+    super::thread::give_back_ended();
     let now = crate::arch::ticks();
     let mut lost: Option<(alloc::string::String, super::vm::Home)> = None; // a run's processes are one person's
     for i in snapshot() {

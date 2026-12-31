@@ -67,6 +67,8 @@ pub struct Books {
 /// quarter of the kernel heap: many programs may not do what one may not (SR10974).
 const KEPT_MOST: usize = 32 << 20;
 const KEPT_ALL_MOST: usize = 64 << 20;
+/// Of that, what each of the most programs there may be is sure of, whatever the others have: 8 socket pairs.
+const KEPT_SURE: usize = 1 << 20;
 static KEPT_ALL: AtomicUsize = AtomicUsize::new(0);
 
 fn take(from: &AtomicUsize, n: usize, most: usize) -> bool {
@@ -103,11 +105,13 @@ impl Books {
     /// `n` bytes of the kernel heap for the program, at most [`KEPT_MOST`], and only when the heap has them to spare; `None`: -ENOMEM.
     /// It answers for them also when another program has the thing by then.
     pub fn keep(self: &Arc<Self>, n: usize) -> Option<Charge> {
-        if !vm::heap_has(n) || !take(&KEPT_ALL, n, KEPT_ALL_MOST) {
+        if !vm::heap_has(n) || !take(&self.kept, n, KEPT_MOST) {
             return None;
         }
-        if !take(&self.kept, n, KEPT_MOST) {
-            KEPT_ALL.fetch_sub(n, Ordering::Relaxed);
+        // Past its sure part a program leaves the others theirs.
+        let all = if self.kept.load(Ordering::Relaxed) <= KEPT_SURE { KEPT_ALL_MOST } else { KEPT_ALL_MOST - super::proc::MAX_PROCS * KEPT_SURE };
+        if !take(&KEPT_ALL, n, all) {
+            self.kept.fetch_sub(n, Ordering::Relaxed);
             return None;
         }
         Some(Charge { books: self.clone(), n })

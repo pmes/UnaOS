@@ -274,6 +274,11 @@ pub fn dispatch(nr: u64, a0: u64, a1: u64, a2: u64, a3: u64, a4: u64, a5: u64) -
     let rc = loop {
         let rc = {
             let mut p = fd::lk(&lp);
+            if crate::arch::sched::current_kill_armed() {
+                // Ended while it waited for the lock: by another thread's `execve`, it may be, and then the program is a new one (SR10970).
+                drop(p);
+                proc::killed((info, lp, me));
+            }
             thread::sleep_in(&me, &mut p);
             p.asp.vm.disk.set(0);
             info.wait_t0.store(0, Ordering::Release);

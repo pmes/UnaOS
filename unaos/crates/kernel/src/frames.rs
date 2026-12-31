@@ -64,6 +64,7 @@ static ROOM: Shared<[u64; WORDS]> = Shared(UnsafeCell::new([0; WORDS]));
 /// window's surface needs whole granules in one row, and enough free ones may lie in many short ranges (SR10959).
 static ROW: [AtomicUsize; 2] = [const { AtomicUsize::new(0) }; 2];
 static FREE_BYTES: AtomicU64 = AtomicU64::new(0);
+static LOOSE: AtomicU64 = AtomicU64::new(0);
 static TOTAL_BYTES: AtomicU64 = AtomicU64::new(0);
 static LIVE_PAGES: AtomicU64 = AtomicU64::new(0);
 static SOURCE: AtomicU8 = AtomicU8::new(0);
@@ -146,6 +147,13 @@ fn page_mark(m: *mut Map, k: u32, taken: bool) {
     }
 }
 
+/// Under the lock: the free pages of the broken granule `g` went from `old` to `new`.
+fn loose_now(g: usize, old: u32, new: u32) {
+    if (ROW[0].load(Ordering::Relaxed)..ROW[1].load(Ordering::Relaxed)).contains(&g) {
+        LOOSE.store(LOOSE.load(Ordering::Relaxed) + new as u64 * PAGE - old as u64 * PAGE, Ordering::Relaxed);
+    }
+}
+
 /// Under the lock: split free granule `g` into pages (writes the map, then SPLIT and USED). Costs the map page.
 fn split_granule(st: &mut St, g: usize) {
     let m = map(g);
@@ -159,6 +167,7 @@ fn split_granule(st: &mut St, g: usize) {
     St::set(st.room, g, true);
     St::set(st.used, g, true);
     FREE_BYTES.fetch_sub(PAGE, Ordering::Relaxed);
+    loose_now(g, 0, PAGES_PER - 1);
 }
 
 /// The highest start page `k >= 1` of `n` contiguous free pages in map `m`.
@@ -225,6 +234,7 @@ fn take_pages(st: &mut St, n: u32, keep: u64) -> Option<u64> {
         page_mark(m, p, true);
     }
     let left = unsafe { (*m).free -= n; (*m).free };
+    loose_now(g, left + n, left);
     if left == 0 {
         St::set(st.room, g, false);
     }
@@ -297,6 +307,7 @@ fn release_pages(st: &mut St, pa: u64, n: u32) -> Result<(), Why> {
         page_mark(m, p, false);
     }
     let free = unsafe { (*m).free += n; (*m).free };
+    loose_now(g, free - n, if free == PAGES_PER - 1 { 0 } else { free });
     St::set(st.room, g, true);
     FREE_BYTES.fetch_add(n as u64 * PAGE, Ordering::Relaxed);
     LIVE_PAGES.fetch_sub(n as u64, Ordering::Relaxed);
@@ -409,6 +420,7 @@ pub fn alloc_run_top(bytes: u64) -> Option<Run> {
                     (g..g + n as usize).for_each(|x| St::set(st.used, x, true));
                     FREE_BYTES.fetch_sub(n as u64 * GRANULE, Ordering::Relaxed);
                     LIVE_PAGES.fetch_add(n as u64 * PAGES_PER as u64, Ordering::Relaxed);
+                    crate::usermem::drawn(n as u64 * GRANULE);
                     return Some(granule_pa(g));
                 }
             }
@@ -455,6 +467,8 @@ pub fn span() -> (u64, u64) {
     let r = ranges();
     (r.iter().map(|r| r.0).min().unwrap_or(0), r.iter().map(|r| r.1).max().unwrap_or(0))
 }
+/// Bytes free in broken granules of [`ROW`]: no Linux program can have them (SR10950).
+pub fn loose() -> u64 { LOOSE.load(Ordering::Relaxed) }
 pub fn free_bytes() -> u64 { FREE_BYTES.load(Ordering::Relaxed) }
 /// Granules x 2 MiB after the cuts; fixed at `init` (a split's map page counts only against `free_bytes`).
 pub fn pool_total() -> u64 { TOTAL_BYTES.load(Ordering::Relaxed) }

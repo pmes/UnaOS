@@ -50,6 +50,8 @@ struct All {
     /// Asks refused since the last sweep, of private pages and of file pages.
     refused: [u32; 2],
     spaces: u64,
+    /// Of a space that a fork is filling, whose program is in no table yet: the space it is copied from; else itself.
+    maker: [u8; SPACES],
 }
 
 static ALL: crate::sync::Mutex<Option<All>> = crate::sync::Mutex::new(None);
@@ -65,7 +67,7 @@ pub(super) fn ready(lo: u64, n: usize) -> bool {
     if all(|_| ()).is_some() {
         return true;
     }
-    let mut a = All { lo, of: Vec::new(), sets: Vec::new(), who: Vec::new(), frames: Vec::new(), heads: [0; HEADS], unused: 0, unused_n: 0, refused: [0; 2], spaces: 0 };
+    let mut a = All { lo, of: Vec::new(), sets: Vec::new(), who: Vec::new(), frames: Vec::new(), heads: [0; HEADS], unused: 0, unused_n: 0, refused: [0; 2], spaces: 0, maker: core::array::from_fn(|s| s as u8) };
     if a.of.try_reserve_exact(n).is_err() || a.sets.try_reserve_exact(SETS).is_err() || a.who.try_reserve_exact(SETS).is_err() || a.frames.try_reserve_exact(SETS).is_err() {
         return false;
     }
@@ -97,7 +99,16 @@ pub(super) fn leave(s: u8) {
             WRONG.fetch_add(1, Relaxed);
         }
         a.spaces &= !(1 << s);
+        a.maker[s as usize] = s;
     });
+}
+
+/// A fork fills `s` with the pages of `from`: what both have comes back with `from`, until `s` is [`made`] a program's.
+pub(super) fn under_way(s: u8, from: u8) {
+    all(|a| a.maker[s as usize] = from);
+}
+pub(super) fn made(s: u8) {
+    all(|a| a.maker[s as usize] = s);
 }
 
 /// The space `s` holds `f` once more.
@@ -127,7 +138,10 @@ pub(super) fn freed(f: u64) {
 /// The frames that come back if the spaces `who`, a bit for each, end; what the cache keeps of them is given when it is asked.
 #[allow(dead_code)] // the rule of who ends asks it once it is decided (VICTIM-RULE.md)
 pub fn comes_back(who: u64) -> u64 {
-    all(|a| a.who.iter().zip(&a.frames).skip(UNKNOWN as usize + 1).map(|(w, n)| if w & !who == 0 { *n as u64 } else { 0 }).sum()).unwrap_or(0)
+    all(|a| {
+        let who = a.maker.iter().enumerate().fold(who, |w, (s, m)| w | (who >> m & 1) << s);
+        a.who.iter().zip(&a.frames).skip(UNKNOWN as usize + 1).map(|(w, n)| if w & !who == 0 { *n as u64 } else { 0 }).sum()
+    }).unwrap_or(0)
 }
 
 /// `(sets in use, frames whose holders are not known)`.

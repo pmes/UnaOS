@@ -24,7 +24,14 @@ fn using(name: &Name, held: u64, all: u64) -> String {
 /// kernel heap (SR10940).
 pub(super) fn ended(i: &ProcInfo) {
     let mut s = Line { b: [0; 128], n: 0 };
-    let _ = write!(s, "{} was stopped: the memory for programs is full. It held {} MB.\n", name(i), Num(held(i) >> 20));
+    let _ = write!(s, "{} was stopped: the memory for programs is full.\n", name(i));
+    fd::out_push(&s.b[..s.n]);
+}
+
+/// Its memory has gone back: how much there is more of, which is less than it held when others have a part of it too (SR10973).
+pub(super) fn came_back(i: &ProcInfo, bytes: u64) {
+    let mut s = Line { b: [0; 128], n: 0 };
+    let _ = write!(s, "{} gave back {} MB.\n", name(i), Num(bytes >> 20));
     fd::out_push(&s.b[..s.n]);
 }
 

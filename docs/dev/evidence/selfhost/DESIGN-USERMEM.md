@@ -100,4 +100,15 @@ Host tests are in `unaos/crates/linuxmem-host`; none of this section has been bo
   has its time to give it (SR10977).
 * **Every walk over pages rests** after some thousand of them, `mprotect`, `msync`, the write-back of an ended program and the forgetting of a
   changed file too (SR10978). The host's times are for 1 GiB and 1.5 ms at most between two rests; no machine has been timed.
+* **An ending task does nothing more** (SR10970): one that `execve` ended while it waited for the process's lock leaves before its call is
+  carried out, and its place goes back when it runs no more. A process of the last run touches nobody of the next.
+* **Pipes and folders:** of the 64 MB for all, each of 16 programs is sure of 1 MB, whatever the others hold (SR10974).
+* **What a native program was promised** is kept from Linux programs until it is drawn, and only its own drawing counts. The kernel's own
+  taking while such a grant is open is still taken for a part of it, by at most the grant. What is loose in the row that Linux programs keep
+  out of is not told them as room (SR10975).
+* **The terminal** says that a program was stopped, and when its memory is back how much came back, measured.
+* **Typed in one shell:** programs that a person started one by one are nobody's swarm; the largest ends alone, the shell stays.
+* **Whole 2 MiB pieces are not made again** once a program has left single pages in them. It would take: on the run's own core, with no Linux
+  task in ring 3, move lone private pages out of mostly empty pieces (copy, change the entry, flush), and a way for a native ask on another
+  core to request that and wait. About 120 lines and a wait protocol; not done.
 * **As it stands:** a program that lives keeps its pages where they are; the holder counts and sets take 4 bytes for every page of the pool; Activity lists 12 programs at most; a surface waiting to be freed is counted twice against the room, which errs to refusing.

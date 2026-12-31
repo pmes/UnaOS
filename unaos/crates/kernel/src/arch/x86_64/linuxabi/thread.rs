@@ -258,9 +258,10 @@ pub fn clone_thread(
     if flags & SETTLS != 0 && x86_64::VirtAddr::try_new(tls).is_err() {
         return -EINVAL;
     }
-    if info.is_ending() || live_threads() >= MAX_THREADS {
+    if info.is_ending() || crate::arch::sched::current_kill_armed() || live_threads() >= MAX_THREADS {
         return -EAGAIN;
     }
+    give_back_ended();
     let _leader = ensure_leader(info);
     let used: Vec<u64> = with(|v| v.iter().filter(|t| t.pid == info.pid && t.key_live.load(Ordering::Acquire)).map(|t| t.key).collect());
     let Some(idx) = (1..=MAX_THREADS as u64).find(|i| !used.contains(&(info.pml4 + i))) else { return -EAGAIN };
@@ -291,8 +292,8 @@ pub fn clone_thread(
         let _ = put_u32(p, ctid, tid);
     }
     let kill = Arc::new(KillSwitch::new());
-    if !info.admit(&kill) {
-        super::fs_tab_clear(key); // the process was ended while one of these stores waited (SR10970)
+    if crate::arch::sched::current_kill_armed() || !info.admit(&kill) {
+        super::fs_tab_clear(key); // the process or this thread was ended while one of these stores waited (SR10970)
         super::fpu::release_slot(key);
         return -EAGAIN;
     }
@@ -463,6 +464,16 @@ impl Tasks {
 
 pub fn tasks_of(pid: u32) -> Tasks {
     Tasks(of_pid(pid))
+}
+
+/// The places of threads that another one's `execve` ended, once they run no more: nobody else gives them back (SR10970). The first
+/// thread's record stays, it says who the process is.
+pub fn give_back_ended() {
+    while NTHR.load(Ordering::Acquire) != 0 {
+        let Some(t) = with(|v| v.iter().position(|t| !t.leader && t.kill.is_gone()).map(|k| v.remove(k))) else { return };
+        super::signal::thread_end(t.pid, t.tid);
+        release_key(&t);
+    }
 }
 
 /// Process freed: release every thread key, forget its threads, waiters and signal state.

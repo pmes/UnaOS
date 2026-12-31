@@ -79,6 +79,9 @@ pub fn others() {
     }
 }
 
+/// The kernel takes memory until Linux programs have less than `mib` MiB of room.
+fn full(mib: u64) { while usermem::room_linux() > mib * MB { std::mem::forget(frames::alloc_run(2 * MB).unwrap()) } }
+
 /// What the terminal got.
 fn said() -> String { let mut b = vec![0; 4096]; let n = fd::out_take(&mut b); b.truncate(n); String::from_utf8(b).unwrap() }
 fn used() -> u64 { vm::POOL_PAGES_USED.load(Relaxed) }
@@ -158,6 +161,8 @@ fn thread_once(i: &Arc<ProcInfo>, ktop: u64) {
 
 #[path = "advtests.rs"]
 mod advtests;
+#[path = "advtests2.rs"]
+mod advtests2;
 #[path = "victim.rs"]
 mod victim;
 
@@ -575,6 +580,177 @@ tests! {
         assert!(!asked(&big) && !asked(&p), "MAP_POPULATE ended a program");
     }
 
+    /// The reader's b03, its last step apart: there the room is eaten to nothing first, and then `big` ends for a page that is not there.
+    /// Here the page is asked for while the 61 MB are there; after that the room is eaten, and nothing is left above the reserve.
+    f34_two_native_growths_are_counted_once {
+        boot(2048);
+        let big = holding("big", 700);
+        let small = new("small");
+        let sv = map(&small, MB, true) as u64;
+        let mut own = vec![];
+        let mut take = |mb: u64| (0..mb * 256).for_each(|_| own.push(frames::alloc_page().unwrap()));
+        while usermem::room_linux() > 122 * MB { take(2) }
+        let grant = || usermem::ask(usermem::Ask { slot: 3, pool: usermem::Pool::Frames, bytes: 60 * MB, kernel_extra: 0, limit: u64::MAX, what: usermem::What::Heap }).ok().unwrap();
+        let (a, b) = (grant(), grant());
+        take(60);
+        usermem::cancel(b);
+        let room = usermem::room_linux() / MB;
+        assert!((58..=62).contains(&room), "{room}");
+        assert!(touch(&small, sv) && !asked(&big) && !asked(&small));
+        while usermem::room_linux() > 0 { take(2) }
+        let over = frames::free_bytes() as i64 / MB as i64 - usermem::reserve(2048 * MB) as i64 / MB as i64;
+        println!("   room {room} MB; eaten to nothing, {over} MB are free above the reserve");
+        assert!(over <= 0);
+        usermem::settle(a, 60 * MB);
+    }
+
+    /// The harness writer's 2: a program that makes one thread and calls `execve`, over and over, uses up no places.
+    f35_threads_that_exec_ends_give_their_places_back {
+        boot(1024);
+        let p = new("p");
+        let k = Box::leak(Box::new([0u64; 32])).as_ptr() as u64 + 256;
+        for n in 0..300 {
+            let r = as_task(&p, || thread::clone_thread(&mut p.lp.lock(), &p, k, 0x10f00, 0x1000, 0, 0, 0, [0; 6]));
+            assert!(r > 0, "clone number {} answers {r}", n + 1);
+            sched::SPAWNED.lock().unwrap().take();
+            as_task(&p, || thread::exec_kill_others(&p));
+            others();
+        }
+    }
+
+    /// Its 4: a process of the last run ends after the next has begun, and has the number of one there.
+    f36_a_late_end_takes_no_child_of_the_next_run {
+        boot(1024);
+        let _old = [new("old1"), new("old2")];
+        let old = new("old3");
+        proc::reset_session();
+        let _new = [new("sh"), new("make")];
+        let c = new("cargo");
+        assert_eq!(c.pid, old.pid);
+        let kid = fork(&c, "rustc").unwrap();
+        old.finish(9);
+        assert_eq!(kid.ppid.load(SeqCst), c.pid);
+        c.finish(0);
+        assert_eq!(kid.ppid.load(SeqCst), 1);
+    }
+
+    /// Its 3: the kernel takes memory while only a Linux page is being asked for; a native grant after it is still kept from Linux programs.
+    f37_a_native_promise_is_kept_beside_a_linux_ask {
+        boot(1024);
+        let ask = |what: usermem::What<'static>, bytes: u64| usermem::ask(usermem::Ask { slot: usermem::SLOT_NONE, pool: usermem::Pool::Frames, bytes, kernel_extra: 0, limit: u64::MAX, what }).ok().unwrap();
+        let linux = ask(usermem::What::Linux, PAGE);
+        let run = frames::alloc_run(64 * MB).unwrap();
+        let before = usermem::room_linux();
+        let native = ask(usermem::What::Heap, 60 * MB);
+        assert_eq!((before - usermem::room_linux()) / MB, 60);
+        usermem::commit(linux); // no page was taken for it, so there is one more
+        assert_eq!((before + PAGE - usermem::room_linux()) / MB, 60);
+        usermem::cancel(native);
+        frames::free_run(run);
+    }
+
+    /// Its 5: native programs have broken pieces of the row that Linux programs keep out of. What is loose there is not told as room.
+    f38_the_room_that_is_told_is_there {
+        boot(1024);
+        let mut runs: Vec<_> = (0..384).map_while(|_| frames::alloc_run_top(2 * MB)).collect();
+        let mut pages = vec![];
+        while let Some(f) = frames::alloc_page() { pages.push(f) }
+        let kept: Vec<u64> = pages.iter().copied().step_by(64).collect();
+        pages.iter().filter(|f| !kept.contains(f)).for_each(|f| { frames::free_page(*f); });
+        runs.drain(..150).for_each(|r| { frames::free_run(r); });
+        while usermem::room_linux() >= PAGE { assert!(vm::pool_alloc().is_some(), "{} MB of room are told and no page is given", usermem::room_linux() / MB) }
+        // All given back: the count of what is loose is 0 again, and the room as at the start.
+        kept.iter().for_each(|f| { frames::free_page(*f); });
+        runs.drain(..).for_each(|r| { frames::free_run(r); });
+        assert_eq!(frames::loose(), 0);
+    }
+
+    /// Its change 3: in the rests of a fork the pages that parent and child have by then come back with the parent.
+    f39_a_fork_under_way_is_its_makers {
+        boot(2048);
+        let h = holding("hog", 800);
+        let n = h.books.number;
+        let least = std::sync::Arc::new(AtomicU64::new(u64::MAX));
+        static AT: AtomicU64 = AtomicU64::new(0);
+        static LEAST: AtomicU64 = AtomicU64::new(u64::MAX);
+        AT.store(n as u64, Relaxed);
+        *fs::diskwait::HOOK.lock().unwrap() = Some(|| { LEAST.fetch_min(l::holders::comes_back(1 << AT.load(Relaxed)), Relaxed); });
+        let c = fork(&h, "copy").unwrap();
+        *fs::diskwait::HOOK.lock().unwrap() = None;
+        least.store(LEAST.load(Relaxed), Relaxed);
+        println!("   least in the rests: {} MB of 800; after it {} MB", least.load(Relaxed) / 256, l::holders::comes_back(1 << n) / 256);
+        assert!((800 * 256..u64::MAX).contains(&least.load(Relaxed)));
+        assert!(l::holders::comes_back(1 << n) < 256, "the child is a program of its own now");
+        assert!(l::holders::comes_back(1 << n | 1 << c.books.number) >= 800 * 256);
+    }
+
+    /// a03, a05, a06 and a11 again, as the second reader ruled: a shell is the first program, as on the machine, and in a06 the twelve have one
+    /// starter. What they ask is unchanged, and the originals stand in `advtests.rs`. They wait for the rule of VICTIM-RULE.md.
+    r03_a_hog_whose_lock_is_held_still_ends {
+        boot(1024);
+        let _sh = holding("sh", 2);
+        let hog = holding("hog", 300);
+        for _ in 0..2 { let c = fork(&hog, "c").unwrap(); exits(&c); others(); proc::reap(c.pid); others() }
+        let cargo = holding("cargo", 60);
+        let small = new("small");
+        full(8);
+        let held = hog.lp.lock();
+        let at = fill(&small);
+        (0..4).for_each(|k| { touch(&small, at + k * PAGE); });
+        drop(held);
+        assert!(asked(&hog) && !asked(&cargo));
+    }
+    r05_the_family_that_holds_the_memory_ends {
+        boot(1024);
+        let _sh = holding("sh", 2);
+        let parent = holding("parent", 300);
+        let _kids: Vec<_> = (0..12).map(|_| fork(&parent, "kid").unwrap()).collect();
+        let cargo = holding("cargo", 40);
+        let small = new("small");
+        full(4);
+        let at = fill(&small);
+        (0..4).for_each(|k| { touch(&small, at + k * PAGE); });
+        assert!(!asked(&cargo), "a program of 40 MB ended for a family of 300 MB");
+    }
+    r06_many_small_ones_do_not_end_the_one {
+        boot(1024);
+        let sh = holding("sh", 2);
+        let cargo = holding("cargo", 40);
+        let starter = holding("starter", 1);
+        let bomb: Vec<_> = (0..12).map(|_| { let i = mk("bomb", starter.pid, AddrSpace::new().unwrap(), Some(&starter)).unwrap(); let v = map(&i, 34 * MB, true) as u64; (0..34 * 256).for_each(|k| assert!(touch(&i, v + k * PAGE))); i }).collect();
+        full(2);
+        let at = fill(&bomb[0]);
+        (0..4).for_each(|k| { touch(&bomb[0], at + k * PAGE); });
+        assert!(!asked(&cargo) && !asked(&sh));
+    }
+    r11_the_mapper_of_a_file_is_reckoned_at_what_its_end_gives {
+        boot(4096);
+        let _sh = holding("sh", 2);
+        let m = new("mapper");
+        let f = map_file(&m, 512 * MB, 1);
+        (0..300 * 256).for_each(|k| assert!(as_task(&m, || vm::fault(f + k * PAGE, 4))));
+        let cargo = holding("cargo", 200);
+        let small = new("small");
+        full(8);
+        let at = fill(&small);
+        (0..4).for_each(|k| { touch(&small, at + k * PAGE); });
+        assert!(asked(&m) && !asked(&cargo));
+    }
+    /// A promise of its own: programs that a person typed one by one in one shell are nobody's swarm. The largest ends, whatever it is, and
+    /// the shell and the others go on.
+    r07_typed_in_one_shell_the_largest_ends_alone {
+        boot(1024);
+        let sh = holding("sh", 2);
+        let cargo = holding("cargo", 40);
+        let jobs: Vec<_> = (0..12).map(|_| holding("job", 34)).collect();
+        full(2);
+        let small = new("small");
+        let at = map(&small, 64 * MB, true) as u64;
+        let mut k = 0;
+        while ended() == 0 { touch(&small, at + k * PAGE); k += 1 }
+        assert!(asked(&cargo) && !asked(&sh) && jobs.iter().all(|j| !asked(j)));
+    }
+
     /// Finding 16: a program is ended for want of memory while the kernel heap has nothing.
     f16_the_ending_needs_no_heap {
         boot(1024);
@@ -585,7 +761,7 @@ tests! {
         DRY.store(false, Relaxed);
         assert!(!r && asked(&big));
         let said = said();
-        assert!(said.contains("big was stopped: the memory for programs is full. It held "), "{said:?}");
+        assert!(said.contains("big was stopped: the memory for programs is full."), "{said:?}");
     }
 
     /// No call keeps the core long, however large the program (SR10956): the longest piece of each, with 1 GiB held, on the host.
@@ -969,7 +1145,8 @@ tests! {
             while let Some(c) = p.books.keep(fd::PIPE_CAP) { kept.push(c) }
             println!("   after program {k}: {} MB", kept.len() / 16);
         }
-        assert_eq!(kept.len() * fd::PIPE_CAP, 64 << 20);
+        // Two at 24 MB each and what the first did not leave; every other one its sure MB.
+        assert_eq!(kept.len() * fd::PIPE_CAP, (48 + 4) << 20);
         kept.clear();
         let p = new("q");
         allocator::FREE.store((33 << 20) + 1, SeqCst);

@@ -226,6 +226,9 @@ pub fn slot_end(s: usize) {
             let pd = PEND[p][s].swap(0, AcqRel);
             if pd != 0 {
                 sub(&TOT_P[p], pd);
+                if p == Pool::Frames as usize {
+                    sub(&NATIVE, pd); // Linux programs have no slot
+                }
                 back += pd;
                 maybe_disarm(p);
             }
@@ -296,7 +299,8 @@ fn global_room(p: Pool, x: u64, linux: bool) -> (u64, u64) {
     let (h, pd) = (TOT_H[i].load(Relaxed), TOT_P[i].load(Relaxed));
     let lim = LIMIT[i].load(Relaxed);
     let f_eff = if lim != 0 { f.min(lim.saturating_sub(h + pd)) } else { f };
-    let pd = if linux && p == Pool::Frames && lim == 0 { pd.saturating_sub(DRAWN.load(Relaxed)) } else { pd };
+    // For Linux programs: less what is drawn of the native part already, and what is free where no page of theirs goes.
+    let (pd, f_eff) = if linux && p == Pool::Frames && lim == 0 { (pd.saturating_sub(DRAWN.load(Relaxed).min(NATIVE.load(Relaxed))), f_eff.saturating_sub(crate::frames::loose())) } else { (pd, f_eff) };
     let r = if p == Pool::Frames && lim == 0 { reserve(crate::frames::pool_total()) } else { 0 }; // a pool modelled by a test: the plain rule
     (rule(linux, f_eff, h, HL[i].load(Relaxed), K[i].load(Relaxed), pd, x, r), f_eff)
 }
@@ -382,6 +386,9 @@ pub fn ask(a: Ask) -> Result<Grant, Refusal> {
             return Err((Why::Global, room, held, f));
         }
         TOT_P[i].fetch_add(a.bytes + a.kernel_extra, Relaxed);
+        if a.pool == Pool::Frames && !matches!(a.what, What::Linux) && NATIVE.fetch_add(a.bytes + a.kernel_extra, Relaxed) == 0 {
+            DRAWN.store(0, Relaxed); // the last one before may have gone with its slot
+        }
         if s < N {
             PEND[i][s].fetch_add(a.bytes + a.kernel_extra, Relaxed);
         }
@@ -438,16 +445,18 @@ static DRIFT_SAID_N: AtomicU64 = AtomicU64::new(0);
 /// in what Linux programs have no room for (SR10975). It may count a page the kernel took for itself: that errs by as much, for as long
 /// as the grant is open. Back at 0 with the last one.
 static DRAWN: AtomicU64 = AtomicU64::new(0);
+/// Of the pending bytes of the frames pool, those that are not for Linux programs: only they can have been drawn.
+static NATIVE: AtomicU64 = AtomicU64::new(0);
 
 /// `n` bytes of frames were taken, not for a Linux program ([`crate::frames`]).
 pub fn drawn(n: u64) {
-    if TOT_P[Pool::Frames as usize].load(Relaxed) != 0 {
+    if NATIVE.load(Relaxed) != 0 {
         DRAWN.fetch_add(n, Relaxed);
     }
 }
 
-/// The grant leaves the pending books; `false` = stale (its slot ended since: `slot_end` already returned it).
-fn unpend(g: &Grant) -> bool {
+/// The grant leaves the pending books, and the `took` bytes that were taken by it the drawn ones; `false` = stale (its slot ended since: `slot_end` already returned it).
+fn unpend(g: &Grant, took: u64) -> bool {
     let i = g.pool as usize;
     if g.slot < N && SGEN[g.slot].load(Relaxed) != g.sgen {
         return false;
@@ -460,8 +469,9 @@ fn unpend(g: &Grant) -> bool {
         }
     }
     if g.pool == Pool::Frames && !g.linux {
-        let none = TOT_P[i].load(Relaxed) == 0;
-        let _ = DRAWN.fetch_update(Relaxed, Relaxed, |x| Some(if none { 0 } else { x.saturating_sub(g.bytes + g.kernel_extra) }));
+        sub(&NATIVE, g.bytes + g.kernel_extra);
+        let none = NATIVE.load(Relaxed) == 0;
+        let _ = DRAWN.fetch_update(Relaxed, Relaxed, |x| Some(if none { 0 } else { x.saturating_sub(took) }));
     }
     if d {
         DRIFT_AT.store(1, Relaxed);
@@ -481,7 +491,7 @@ fn maybe_disarm(i: usize) {
 pub fn settle(g: Grant, used: u64) {
     let over = used > g.bytes;
     let d = budget(|| {
-        if !unpend(&g) {
+        if !unpend(&g, used + g.kernel_extra) {
             return false;
         }
         let i = g.pool as usize;
@@ -515,7 +525,7 @@ pub fn commit(g: Grant) {
 /// The grant is not used (a transient ask's work is done, or the caller gave up).
 pub fn cancel(g: Grant) {
     let d = budget(|| {
-        unpend(&g);
+        unpend(&g, 0);
         maybe_disarm(g.pool as usize);
         DRIFT_AT.swap(0, Relaxed) != 0
     });

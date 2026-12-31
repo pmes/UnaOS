@@ -37,7 +37,7 @@ pub fn again(w: &mut Wait, asp: Option<&AddrSpace>) -> bool {
     }
     let all = proc::snapshot();
     let ending = |i: &Arc<ProcInfo>, now: u64| {
-        let t = i.oom.load(Ordering::Acquire);
+        let t = i.ended_at(); // for want of memory, by a `kill` or with its run: its memory is on its way (SR10977)
         i.books.tables.load(Ordering::Acquire) != 0 // the last table goes when all is given back
             && if t != 0 { now < t + ENDING_MS } else { !i.is_live() && crate::arch::ticks() < i.exit_tick.load(Ordering::Acquire) + ENDING_MS }
     };
@@ -91,7 +91,7 @@ fn end(i: &Arc<ProcInfo>) {
     if i.oom.swap(crate::arch::ms().max(1), Ordering::AcqRel) != 0 {
         return;
     }
-    let mib = i.books.size() >> 20;
+    let mib = i.books.size() >> 20; // with what others hold too
     ENDED.fetch_add(1, Ordering::Relaxed);
     i.killsig.store(9, Ordering::Release);
     serial_println!("[linuxabi] memory full: pid={} ended, held_mib={} pool_pages={} free_mib={}", i.pid, mib, vm::POOL_PAGES_USED.load(Ordering::Relaxed), crate::frames::free_bytes() >> 20);

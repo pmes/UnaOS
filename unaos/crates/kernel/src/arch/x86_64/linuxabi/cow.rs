@@ -159,6 +159,7 @@ impl AddrSpace {
         }
         let vm = self.vm.copy()?;
         let mut c = AddrSpace::new()?;
+        super::holders::under_way(c.books.number, self.books.number); // the rests below let others ask what comes back
         c.vm = vm;
         let keep = P | W | U | NX | vm::SWN | COW | CW;
         let mut n = 0u64;
