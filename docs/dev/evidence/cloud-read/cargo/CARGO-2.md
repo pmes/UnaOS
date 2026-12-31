@@ -6,8 +6,8 @@ Branch `exec-rmbp-cargo`, 2026-12-31. Follows CARGO-1.md. `R` is the pinned Rust
 | --- | --- |
 | Our runner builds the aarch64 kernel on Linux, 42 rustc | the same bytes as cargo's, in two different pairs of folders |
 | The runner for `x86_64-` and `aarch64-unknown-unaos` | builds and links; 121 and 113 KB |
-| The runner on the test kernel, with the rustc for UnaOS that has no LLVM | @TK@ |
-| Those files against the released rustc's | the same, once two named causes are taken out (section 2) |
+| The runner on the test kernel, with the rustc for UnaOS that has no LLVM | type-checks all 41 crates of the aarch64 kernel's list, 232 s |
+| Those files against the released rustc's | the same, once one named cause is taken out (section 2) |
 | Lists | 32: the kernels (aarch64, x86_64, Pi 4), both bootloaders, user_blob, the x86 `hello.bin` and 25 ELF programs of ring 3 |
 | Machine code by a rustc on UnaOS | NOT RUN: needs LLVM |
 
@@ -29,34 +29,64 @@ The list (`main.rs` describes the records) has two roots, `{SRC}` and `{OUT}`. `
 
 ## 2. rustc FOR UnaOS, STARTED BY THE RUNNER
 
-On the test kernel, with the rustc of `rustctarget/keep`: no LLVM, not optimised, one record after the other. The list's lines with `--emit=metadata` in place of the link, so types and borrows are checked, and no machine code is made.
+On the test kernel, with the rustc of `rustctarget/keep` (sha256 `39e778cff6ea...`, built at d6e6a272d3): no LLVM, optimised at level 1. The lines of the aarch64 kernel's list with `--emit=metadata`, so types and borrows are checked and no machine code is made. **All 41 crates pass, the kernel's own among them, in 232 s.**
 
 | | rustc for UnaOS, test kernel | released rustc, Linux |
 | --- | --- | --- |
-| core | 649 s | 19 s |
-| compiler_builtins | 111 s | 2 s |
-| alloc | 130 s | 4 s |
-| the 37 other library crates | 843 s together | |
-| the kernel crate | @TKRN@ | 49 s |
+| core | 48.5 s | 14.7 s |
+| compiler_builtins | 7.0 s | 1.7 s |
+| alloc | 9.1 s | 3.1 s |
+| the kernel crate | 110.3 s | 40.4 s |
+| all 41 | 232 s | 78 s |
 
-The newer test kernel (`native/testkernel`) stopped the first run after core was written, since it lacks call 98, mapping a file.
+(The unoptimised build before it needed 649 s for core.) Call 98, mapping a file, must be there: `native/testkernel` lacks it, and rustc stops after it has written core.
 
-**Every byte that differs from the released rustc has a cause:**
+**The files against the released rustc's.** Without conditions none of the 41 is the same, and the cause is one: the order of the names in `doc(auto_cfg(hide(..)))`. Rust keeps them in a hash set of symbols (`R/compiler/rustc_attr_parsing/src/attributes/doc.rs:432`, `488`), so the order depends on how many names the compiler knows. `unaos/rustc` now keeps the order of the source. In core the released order is another one: 2 bytes of 52,097,870 differ, and the 16 of the crate's hash, which every crate that uses core carries on. Proof: with two names swapped in a copy of core's `lib.rs`, so that both orders are one, **41 of 41 files are the same byte for byte**.
 
-1. **Two variables missing when that rustc was built**: `CFG_DEFAULT_NEXT_SOLVER_GLOBALLY` and `CFG_DEFAULT_POLONIUS_NEXT`, which `R/src/bootstrap/src/core/build_steps/compile.rs:1373-1377` sets for a nightly. `rustctarget/env.sh` runs cargo itself and does not. So that rustc uses the old trait solver. `libcore.rmeta` is 1,776 bytes shorter. Proof: the released rustc with `-Znext-solver=coherence -Zpolonius=off` writes the same 52,096,094 bytes.
-2. **A slip in Rust**: `R/compiler/rustc_attr_parsing/src/attributes/doc.rs:432` keeps the names of `doc(auto_cfg(hide(..)))` in an `FxHashSet<Symbol>`, and line 488 walks it in hash order. The order depends on how many names the compiler knows, and our tree adds `unaos`. In alloc three names come in another order; 11 crates that use alloc have its hash. Proof: the released rustc with one more name (`--check-cfg 'cfg(target_os, values("unaos"))'`) writes our alloc. An `FxIndexSet` would keep the order of the source, which the released rustc happens to write. Not changed here: it is for `unaos/rustc`, and worth a report upstream.
+Without the change core agrees and alloc does not, as our tree knows one name more. So no choice gives the released files in both, and the yardstick is a rustc from our own tree on Linux (section 6).
 
-With both conditions given to the released rustc, @SAME@.
+A second cause is gone: the first rustc in `keep` had been built without `CFG_DEFAULT_NEXT_SOLVER_GLOBALLY` and `CFG_DEFAULT_POLONIUS_NEXT`, which bootstrap sets for a nightly (`R/src/bootstrap/src/core/build_steps/compile.rs:1373-1377`), and used the old trait solver.
 
-Ruled out: the folders, the number of threads, the host. A stage 1 of our tree on Linux writes alloc's names in our order too. It is no yardstick for whole files: its version ends in "(built from a source tarball)", which is in every file.
+Ruled out by experiment: the folders, the number of threads, the host. The version text does matter: it is in each file and in each crate's id.
 
 ## 3. THE LISTS
 
 In `unaos/cargo/lists`, each made with the arguments of `unaos/arroyo`. `L` is rustc for the target, `H` for the host.
 
-| List | L | H | Source read | Run by the runner on Linux |
+| List | L | H | Source read | Our runner on Linux, against cargo's bytes |
 | --- | --- | --- | --- | --- |
-@LISTS@
+| bootloader-aarch64 | 16 | 6 | 915 files, 21.3 MB | same, 57 s |
+| bootloader-x86_64 | 17 | 6 | 973 files, 21.8 MB | same, 54 s |
+| kernel-aarch64 | 42 | 0 | 2,000 files, 40.6 MB | same, 275 s |
+| kernel-pi4 | 42 | 0 | 2,019 files, 43.2 MB | same, 312 s |
+| kernel-x86_64 | 52 | 2 | 2,203 files, 47.9 MB | same, 294 s |
+| user-abiprobe-x86_64 | 4 | 0 | 602 files, 16.3 MB | same, 24 s |
+| user-aether-aarch64 | 31 | 0 | 1,206 files, 27.6 MB | same, 163 s |
+| user-aether-x86_64 | 31 | 0 | 1,261 files, 28.0 MB | same, 160 s |
+| user-big-x86_64 | 5 | 0 | 688 files, 18.5 MB | same, 21 s |
+| user-blob | 7 | 0 | 550 files, 15.9 MB | same, 19 s |
+| user-blob-x86-x86_64 | 4 | 0 | 602 files, 16.3 MB | same, 22 s |
+| user-diag-x86_64 | 11 | 0 | 803 files, 19.6 MB | same, 49 s |
+| user-elf-aarch64 | 4 | 0 | 547 files, 15.9 MB | same, 32 s |
+| user-holocron-aarch64 | 10 | 0 | 738 files, 19.1 MB | same, 41 s |
+| user-holocron-x86_64 | 10 | 0 | 793 files, 19.5 MB | same, 27 s |
+| user-lumen-aarch64 | 14 | 0 | 798 files, 20.6 MB | same, 58 s |
+| user-lumen-x86_64 | 14 | 0 | 853 files, 21.0 MB | same, 53 s |
+| user-micring3-x86_64 | 4 | 0 | 602 files, 16.3 MB | same, 24 s |
+| user-midden-aarch64 | 15 | 0 | 793 files, 20.7 MB | same, 57 s |
+| user-midden-x86_64 | 15 | 0 | 848 files, 21.1 MB | same, 53 s |
+| user-net-x86_64 | 10 | 0 | 795 files, 19.5 MB | same, 31 s |
+| user-prefs-x86_64 | 4 | 0 | 602 files, 16.3 MB | same, 20 s |
+| user-pulse-aarch64 | 4 | 0 | 547 files, 15.9 MB | same, 21 s |
+| user-pulse-x86_64 | 4 | 0 | 602 files, 16.3 MB | same, 19 s |
+| user-stat-aarch64 | 4 | 0 | 547 files, 15.9 MB | same, 20 s |
+| user-stat-x86_64 | 4 | 0 | 602 files, 16.3 MB | same, 19 s |
+| user-stria-aarch64 | 16 | 0 | 840 files, 22.0 MB | same, 62 s |
+| user-stria-x86_64 | 16 | 0 | 895 files, 22.4 MB | same, 62 s |
+| user-una-aarch64 | 23 | 0 | 869 files, 21.8 MB | same, 70 s |
+| user-una-x86_64 | 23 | 0 | 924 files, 22.2 MB | same, 74 s |
+| user-vug-aarch64 | 4 | 0 | 547 files, 16.1 MB | same, 19 s |
+| user-vug-x86_64 | 4 | 0 | 602 files, 16.5 MB | same, 22 s |
 
 - **user_blob.bin needs no objcopy.** `-C link-arg=--oformat=binary` makes rust-lld write the flat file itself. For all four programs of the crate (51, 128, 74 and 4,076 bytes) it is byte for byte what `llvm-objcopy -O binary --only-section=.text` gives; the linker script already drops everything else. `user-blob.list` is made so. For the Pi 4 kernel's list, `user_blob` goes to `{SRC}/UnaOS/unaos/target/user_blob.bin` first.
 - `kernel8.img` is the Pi 4 kernel after `llvm-objcopy -O binary`. Whether the linker's flat file is equal there was not tried.
@@ -65,12 +95,12 @@ In `unaos/cargo/lists`, each made with the arguments of `unaos/arroyo`. `L` is r
 - A list is of one commit: the kernels have `UNAOS_GIT_SHA` in them, and a new crate or feature needs a new list.
 - `user-holocron` for x86_64 is built by arroyo (4586) but has no row in its check table (6396).
 
-**The bootloader is not reproducible, with cargo either.** lld writes the time into an EFI file, and a debug id that comes from the name of rustc's temporary folder. The same link twice: 10 to 12 of 108,544 bytes differ. With `-C link-arg=/Brepro -C link-arg=/DEBUG:NONE`: none. With `/Brepro` alone: 20. Both lists run here to the end, on a machine that did not make them; equal bytes can only be shown with those flags, which are the kernel seat's to decide.
+**The bootloader was not reproducible, with cargo either.** lld wrote the time into the EFI file, and a debug id that comes from the name of rustc's temporary folder: 10 to 12 of 108,544 bytes from one link to the next. The kernel seat put `/Brepro` and `/DEBUG:NONE` into `unaos/crates/bootloader/.cargo/config.toml` (`/Brepro` alone is not enough), and both lists give cargo's bytes, on their machine and on this one.
 
 **The two bootloaders were made on another machine**, by these lines. Here cargo stops at `r-efi-alloc 2.1.0`, which is not in this machine's registry, and nothing was downloaded. The bootloader does not name it: std's own `Cargo.toml` does, for UEFI, and cargo wants every package of std's lock file for the target there, even if `-Z build-std` leaves std out. On a **Linux** machine whose cargo has built the bootloaders before (one procedural macro is in the list by its file name, `.so` on Linux and `.dylib` on macOS), at the top of the repository:
 
 ```
-export RUSTUP_TOOLCHAIN=nightly-2026-10-26; unset RUSTFLAGS
+export RUSTUP_TOOLCHAIN=nightly-2026-10-26; unset RUSTFLAGS   # the variable would replace the flags of config.toml
 for a in x86_64 aarch64; do
   unaos/cargo/rustc-list.py make unaos/cargo/lists/bootloader-$a.list <empty scratch folder>/$a unaos/crates/bootloader --target $a-unknown-uefi -Z build-std=core,compiler_builtins,alloc -Z build-std-features=compiler-builtins-mem
 done
@@ -87,7 +117,7 @@ unaos/cargo/rustc-list.py gather <scratch>/sources unaos/cargo/lists/bootloader-
 <scratch>/runner/release/rustc-list "$(rustc --print sysroot)/bin/rustc" unaos/cargo/lists/bootloader-x86_64.list <scratch>/sources <scratch>/out
 ```
 
-For every list but the bootloaders', the last SHA-256 printed is to be the one in the list's line `# cargo made`.
+The last SHA-256 printed is to be the one in the list's line `# cargo made`.
 
 ## 4. WHAT IS TO BE BROUGHT ALONG
 
@@ -179,3 +209,63 @@ All are permissive but two: **fdt and ucs2 are MPL-2.0**, which asks that their 
 - Without it cargo builds, and shows no progress bar unless `term.progress.width` is set.
 
 **arroyo as a native Rust program**: section 6 of CARGO-1.md shows nothing against it. The lanes that build start programs, move files and check bytes, and `builder/src/vm_image.rs` already makes a disk image without outside tools. It still leaves: cargo and rustc; git, for the build's id and the source archive; llvm-nm, llvm-objcopy and llvm-strip, or our own code that reads and writes ELF; code for FAT, partition tables and gzip; HTTPS for the downloads. The lanes for tests, QEMU and the self-build were not read for this.
+
+## 6. THE SAME WITH A LINUX rustc FROM OUR TREE
+
+For the kernel seat's machine, which has `stage1/bin/rustc` with LLVM, built by `x.py` at d6e6a272d3. In the repository, at the tip of `exec-rmbp-cargo`:
+
+**First, the version.** For a source tarball `x.py` adds "(built from a source tarball)" to it (`R/src/bootstrap/src/core/session.rs:366`), and the version goes into every crate's id, so into symbol names and the order of code. In `bootstrap.toml`, under `[build]`, add `description = ""` and run the same `x.py build` again; LLVM is not built again. `rustc --version` must then say exactly `rustc 1.101.0-nightly (76456a688 2026-10-25)`.
+
+```
+export RUSTUP_TOOLCHAIN=nightly-2026-10-26
+W=<empty scratch folder>; OURS=<build>/x86_64-unknown-linux-gnu/stage1/bin/rustc; LAID=<the tree laid for x.py>
+E=docs/dev/evidence/cloud-read/cargo; NIGHTLY="$(rustc --print sysroot)"
+"$OURS" --version
+CARGO_TARGET_DIR=$W/runner cargo build --release --offline --manifest-path unaos/crates/user-rustc-list/Cargo.toml
+RUN=$W/runner/release/rustc-list
+unaos/cargo/rustc-list.py gather $W/src unaos/cargo/lists/kernel-aarch64.list unaos/cargo/lists/kernel-x86_64.list
+for c in core alloc compiler-builtins; do diff -r "$LAID/library/$c" $W/src/rust-src/library/$c; done
+export PATH="$PATH:$NIGHTLY/lib/rustlib/x86_64-unknown-linux-gnu/bin"
+```
+
+The runner takes the rustc as its first argument and rust-src from `{SRC}/rust-src`, which `gather` copies from the nightly. The `diff` shows that it is the same as our tree's: one line in `compiler-builtins/compiler-builtins/build.rs`, which no list runs, and nothing else. `PATH` is for `rust-lld`, if the stage 1 has none of its own.
+
+**(1) The linked kernels.**
+
+```
+for a in aarch64 x86_64; do
+  "$RUN" "$NIGHTLY/bin/rustc" unaos/cargo/lists/kernel-$a.list $W/src $W/nightly-$a > $W/nightly-$a.log 2>&1; tail -2 $W/nightly-$a.log
+  "$RUN" "$OURS" unaos/cargo/lists/kernel-$a.list $W/src $W/ours-$a > $W/ours-$a.log 2>&1; tail -2 $W/ours-$a.log
+  n="$(find $W/nightly-$a -type f -name unaos_kernel)"; o="$(find $W/ours-$a -type f -name unaos_kernel)"
+  cmp -l "$n" "$o" | wc -l
+  python3 $E/elf-sections.py "$n" | diff $E/kernel-$a.sections - && echo "the nightly's kernel is the one made here"
+  python3 $E/elf-sections.py "$o" | diff $E/kernel-$a.sections -
+done
+```
+
+`kernel-$a.sections` is of the kernels made here with the nightly: `dc72b267ab59...` (aarch64) and `576b59e73bb2...` (x86_64). `elf-sections.py` prints a hash for each section, and the texts of `.comment`.
+
+Expected of the last `diff`: only `.comment`, and there only the line "Linker: LLD 23.1.4 (/checkout/src/llvm-project/llvm f738f3b0...)", which the linker of a tarball build writes without the commit. With another length of that line, everything after it in the file moves, and `cmp -l` counts very many bytes: the sections decide, not that number. How to read it:
+
+| Differs | Means |
+| --- | --- |
+| `.comment` alone | the names of the tools. The kernel in memory is the same |
+| `.strtab`, `.symtab` too, and no section marked `memory` | symbol names, so crate ids: the version text or `-Cmetadata` differ |
+| `.text`, `.rodata`, `.data`, `.rela.dyn` ... | a real difference of the compiler or its LLVM. A finding |
+
+For the last, the same list again with `--emit=...,llvm-ir` added on both sides tells whether it comes before LLVM or in it.
+
+x86_64 also needs the stage 1's own std for Linux, for its two procedural macros.
+
+**(2) The metadata files against those of the rustc for UnaOS.** `kernel-aarch64.rmeta.sha256` has the 41 that it wrote on the test kernel. The flags have to be the same, so also the backend that makes nothing:
+
+```
+grep '^target' unaos/cargo/lists/kernel-aarch64.list | grep -v $'\t--emit=dep-info,link\t' |
+  sed $'s/\t--emit=[^\t]*/\t--emit=metadata/; s/$/\t-Zunstable-options\t-Zcodegen-backend=dummy/' > $W/metadata.list
+"$RUN" "$OURS" $W/metadata.list $W/src $W/metadata > $W/metadata.log 2>&1; tail -1 $W/metadata.log
+sums="$PWD/$E/kernel-aarch64.rmeta.sha256"; (cd $W/metadata && sha256sum --quiet -c "$sums" && echo "41 of 41")
+```
+
+Expected: 41 of 41. If none is right, look at the version first.
+
+For x86_64 there are no such files: two of its crates are procedural macros, which the rustc without LLVM cannot make, and what depends on them cannot be checked.
