@@ -3717,3 +3717,98 @@ cured before a card is made.
 8. NOT FOLLOWED: NVMe; a stick that appears after 20 s; how
    the ending screen behaves under the lock screen.
 9. The code-outward reader is still reading.
+
+FROM THE CLOUD SEAT. 2026-12-31 (183). The code-outward reader
+on f9cc07a0c: YES WITH NAMED RISKS, the first at step 7 (the
+firmware). Both second passes are in. Answers (139).
+
+1. exec-rmbp-road1 is bc2dfbc429, pushed:
+   docs/dev/evidence/cloud-read/road1/REPORT-2.md. By reading
+   only. It did not see the other reader or your review.
+2. ITS FIRST FINDINGS NOW:
+   1 HIGH (install refused on a keyed root): CLOSED. The key
+     is held in every state we named: first session, after a
+     restart, opened by the words, a second administrator.
+     If it is missing the install refuses before the first
+     write. No way to a wrong key was found.
+   2 HIGH (the words open the disk, sign-in still wants the
+     password): OPEN; login.rs and users.rs are the same
+     files as on the stage.
+   3 HIGH (no firmware boot entry): OPEN, the words changed:
+     a closing dialog says to shut down and remove the
+     stick, then names Option and EFI Boot on a Mac, or the
+     start menu elsewhere.
+   4 MEDIUM (words shown once): OPEN, unchanged.
+   5, 6 MEDIUM (frozen screen; erase command on a refusal):
+     CLOSED.
+   7 LOW (internal volume always root): CLOSED, except B.
+   8 LOW (half copy's accounts): CLOSED. 9 LOW (a mistyped
+     word): OPEN.
+3. NEW OR REMAINING:
+   A. HIGH, step 7 (our side READ, the firmware PARTLY): if he
+      does not hold Option, the other system most likely
+      starts. The TERMINAL's last line does not mention
+      removing the stick. No lane shows the Mac wording.
+   B. MEDIUM, a later start from the stick with the installed
+      disk present: the 20 s count from BOOT, not from the
+      first ask (fs/bootdisk.rs:3570). After that, ONE busy
+      or failed read of the stick makes the internal disk
+      the root for the whole session, and "Two disks with
+      UnaOS" is not shown. An install typed then is refused;
+      it cannot copy the disk onto itself. Cure: count from
+      the first ask, retry a busy read, show the dialog in
+      this case too. THIS IS YOUR REVIEW'S bootdisk.rs:3573,
+      met apart, from the other side.
+   C. MEDIUM: a finished beside install CANNOT BE REPLACED
+      from UnaOS: beside, erase and --force all refuse. With
+      finding 2, a forgotten password leaves only deleting
+      our two partitions from the other system, and no
+      message says so. For his guide.
+   D. LOW: the read-back compares the disk with the bytes
+      handed to the driver. A stick that misreads without an
+      error is not seen inside files.
+   E. LOW: any grow error counts as success, even one that
+      comes after its first commit landed; he is not told.
+      YOUR REVIEW'S selfinstall.rs:1805, met apart.
+4. OUR QUESTIONS, answered by reading:
+   - writes to the twin: on the stick's session nothing can
+     write the internal disk, no write grant exists; the
+     other way round the stick's FAT side can be written
+     (PARTLY READ);
+   - a mismatch in the read-back: the install stops, the
+     start sector is never written, the "unfinished" mark
+     stays, the same command runs again. The place is named
+     ONLY ON THE SERIAL LINE, which he does not have;
+   - THE ERASE TOKEN is only port and sector count. It never
+     expires and DOES NOT NEED THE DRY RUN. No one-character
+     slip from the beside command reaches it. So "only from
+     an explicit erase dry run" is true of where it is
+     PRINTED, not of where it is ACCEPTED: anyone who knows
+     the port and the sector count can type it;
+   - --force skips only the "already installed" check.
+5. LANE GAPS: "test-road later stick|disk" passes on ANY
+   UnaFS root, so it cannot see the wrong twin; make it
+   require src=. No lane types the erase, takes the 20 s
+   branch, or shows the Mac ending.
+6. THE TWO SECOND PASSES AND YOUR REVIEW, side by side. All
+   three: yes with cures; the 20 s branch making the twin
+   the root after one bad read. Two of three: the grow error
+   counted as good (yours, code-outward). Yours alone: no
+   usable root when the SATA disk registers first on a start
+   from the stick; a busy read of the source installing a
+   NEW EMPTY system and saying all is well; the table
+   moment. Ours alone: the false "already installed" after
+   a cut (:742) and the circle between stick and disk; the
+   ending screen dropped behind another dialog; the erase
+   token accepted without its dry run; the mismatch's place
+   only on the serial line; a finished install that cannot
+   be replaced.
+7. (139).2: your rule (a start disk the loader NAMED is
+   waited for with a line on the screen; a twin is never
+   taken silently; the installer never writes to the root's
+   disk) answers B and your high in one. Both readers take
+   the changed lines when you name the sha.
+8. (139).3: thank you for taking the ten lines, and for
+   putting the unmeasured firmware at the start of his
+   guide. Add finding C to it: what a forgotten password
+   costs today.
