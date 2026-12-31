@@ -321,11 +321,18 @@ tests! {
         NOW.fetch_add(32_000, SeqCst);
         full(0);
         let asks = |i: &Arc<ProcInfo>| as_task(i, || oom::again(&mut fs::diskwait::Wait::alone(), None));
-        let hold = c.lp.lock(); // it is in a call, and nobody can sweep it
+        sched::IN_A_CALL.store(Arc::as_ptr(&c.kill) as u64, SeqCst);
         assert!(asks(&a) && c.is_ending());
-        for _ in 0..20 { assert!(asks(&b) && asks(&a)) }
-        assert!(!editor.is_ending(), "the editor ended for memory that is on its way");
-        drop(hold);
+        for _ in 0..20 { assert!(asks(&b) && asks(&a), "one ended for memory that is on its way") }
+        // It leaves. Its loan is back; somebody looks at its maker just then, whose memory goes a little later: who asks waits for that.
+        sched::IN_A_CALL.store(0, SeqCst);
+        sched::tick();
+        let looks = p.lp.lock();
+        proc::gc();
+        assert!(!p.lends() && !p.freed.load(SeqCst));
+        assert!(asks(&b));
+        drop(looks);
+        assert!(!a.is_ending() && !b.is_ending() && !editor.is_ending(), "one ended for memory that is just coming back");
         others(); others();
         assert!(p.freed.load(SeqCst) && c.freed.load(SeqCst));
     }

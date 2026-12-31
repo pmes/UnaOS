@@ -14,6 +14,8 @@ use core::sync::atomic::Ordering;
 
 const EAGAIN: i64 = 11;
 const ENOEXEC: i64 = 8;
+/// What a program ends with that its loader could not start, on Linux.
+const NOT_LOADED: i64 = 127 << 8;
 
 /// What `execve` has found out, once, before it asks the caller's other threads to end (SR11045).
 pub struct New {
@@ -34,7 +36,8 @@ pub struct New {
 ///
 /// `execve` is in two parts. The first, `proc::execve`, does all that can fail, and changes nothing. What it found is kept, and the second,
 /// [`replace`], asks the other threads to end: from there on there is no way back into the old program, whose threads may have held its locks.
-/// So the passes that wait for them do nothing else, and what fails after them ends the program, as on Linux (SR11045).
+/// So the passes that wait for them do nothing else, and what fails after them ends the program, as on Linux (SR11045): its pages cannot be had, or
+/// a library is missing. That is said on its descriptor 2 (SR11126).
 pub fn call(p: &mut LinuxProc, info: &Arc<ProcInfo>, ktop: u64, nr: u64, a: [u64; 6]) -> i64 {
     if info.next(|n| n.is_none()) {
         let (nr, a) = if nr == 58 { (56, [super::loan::VFORK, 0, 0, 0, 0, 0]) } else { (nr, a) }; // `vfork()`
@@ -90,19 +93,20 @@ fn replace(p: &mut LinuxProc, info: &Arc<ProcInfo>, ktop: u64) -> i64 {
         p.asp.writeback(0, CANON_MAX, Some(&mut crate::fs::diskwait::Wait::new())).tell(&p.principal);
     }
     super::thread::forget_waits(info.pid); // SR11046: their waits for a word at an address that is the new program's now
-    info.give_loan_back(p); // a child of `vfork` leaves the memory it ran in as it is
+    info.give_loan_back(); // a child of `vfork` leaves the memory it ran in as it is
     // ---- the old image goes (same PML4, so Task.user_cr3 stays valid) ----
     p.asp.reset();
     super::table::starts(info); // SR11028: a node of its own, for the choice of who ends
+    let loader = img.is_none();
     let (full, plan) = match proc::load(p, info, full, img, &pin) {
         Ok(x) => x,
-        Err((full, why)) => return no_way_back(info, &full, &why),
+        Err((full, why)) => return no_way_back(p, info, &full, &why, loader),
     };
     let argv: Vec<&str> = args.iter().map(|s| s.as_str()).collect();
     let envp: Vec<&str> = envs.iter().map(|s| s.as_str()).collect();
     let sp = match elf::build_stack(&mut p.asp, &plan, &full, &argv, &envp) {
         Ok(s) => s,
-        Err(e) => return no_way_back(info, &full, e),
+        Err(e) => return no_way_back(p, info, &full, e, false),
     };
     p.brk = BRK_BASE;
     p.brk_mapped = BRK_BASE;
@@ -134,10 +138,30 @@ fn replace(p: &mut LinuxProc, info: &Arc<ProcInfo>, ktop: u64) -> i64 {
     0
 }
 
-/// The old program is gone and the new one cannot run: the process ends, by SIGSEGV as on Linux when nothing else has ended it.
-fn no_way_back(info: &ProcInfo, full: &str, why: &str) -> i64 {
+/// The old program is gone and the new one cannot run: the process ends, by SIGSEGV as on Linux when nothing else has ended it. When it was the
+/// `loader` that failed, it ends with 127, for on Linux that is a program and has begun. Why, is written to its descriptor 2 in one line, in the
+/// words of Linux's loader: to whoever started it all this looks like a crash else (SR11126).
+fn no_way_back(p: &LinuxProc, info: &ProcInfo, full: &str, why: &str, loader: bool) -> i64 {
     serial_println!("[linuxabi] execve {}: {}: process {} ends", full, why, info.pid);
-    if !info.is_ending() {
+    if info.is_ending() {
+        return -ENOEXEC;
+    }
+    // "<who>: needed <library> not found (search: ...)" is the one that a person meets.
+    let missing = why.split_once(": needed ").and_then(|w| w.1.split_once(" not found")).map(|w| w.0);
+    let line = match missing {
+        Some(lib) if loader => alloc::format!("{full}: error while loading shared libraries: {lib}: cannot open shared object file\n"),
+        _ if loader => alloc::format!("{full}: error while loading shared libraries: {why}\n"),
+        _ => alloc::format!("{full}: {why}\n"),
+    };
+    if let Some(d) = sys::get(p, 2) {
+        sys::write_desc(&d, line.as_bytes(), None, &p.principal); // a pipe that is full does not take it: then the log alone has it
+    }
+    if loader {
+        info.finish(NOT_LOADED);
+        if !info.orphan.load(Ordering::Acquire) {
+            super::signal::post(info.ppid.load(Ordering::Acquire), 17);
+        }
+    } else {
         info.killsig.store(11, Ordering::Release);
     }
     info.end(None);

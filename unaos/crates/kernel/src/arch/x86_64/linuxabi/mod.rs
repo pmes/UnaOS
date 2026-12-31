@@ -682,6 +682,7 @@ fn run_inner(path: &str, argv: &[&str], deadline_ms: u64, interactive: bool, out
                     lost.join(lp.asp.writeback(0, CANON_MAX, Some(&mut crate::fs::diskwait::Wait::new()))); // the last chance: bounded, then said
                     i.give_back(&mut lp); // under its lock: `write_home` takes nothing from it any more
                 } else {
+                    i.give_loan_back();
                     serial_println!("[linuxabi] pid={} ended holding its own lock: its memory is not given back", i.pid);
                 }
             } else {

@@ -18,7 +18,7 @@
 use super::{fd, table::ProcInfo, space::Books, sys, LinuxProc};
 use alloc::sync::Arc;
 use alloc::vec::Vec;
-use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
 pub const CLONE_VM: u64 = 0x100;
 pub const CLONE_VFORK: u64 = 0x4000;
@@ -38,13 +38,15 @@ pub struct Loans {
     has: crate::sync::Mutex<Option<Loan>>,
     /// So many run in its memory.
     lent: AtomicU32,
+    /// `arch::ms` when the last of them gave it back: from then on the memory of one that has ended can go.
+    back: AtomicU64,
     /// Its threads that wait for a child: the task, the child, and whether it lets go.
     held: crate::sync::Mutex<Vec<(u64, u32, Arc<AtomicBool>)>>,
 }
 
 impl Loans {
     pub const fn new() -> Loans {
-        Loans { has: crate::sync::Mutex::new(None), lent: AtomicU32::new(0), held: crate::sync::Mutex::new(Vec::new()) }
+        Loans { has: crate::sync::Mutex::new(None), lent: AtomicU32::new(0), back: AtomicU64::new(0), held: crate::sync::Mutex::new(Vec::new()) }
     }
 }
 
@@ -61,6 +63,11 @@ impl ProcInfo {
     /// Does somebody else run in its memory?
     pub fn lends(&self) -> bool {
         self.loans.lent.load(Ordering::Acquire) != 0
+    }
+
+    /// When a loan of it last came back; 0 = none did.
+    pub fn back_at(&self) -> u64 {
+        self.loans.back.load(Ordering::Acquire)
     }
 
     /// The memory it runs in, by the address of the top page table of the one whose it is: two that share it wake each other.
@@ -108,12 +115,14 @@ impl ProcInfo {
         })
     }
 
-    /// The loan is over, by `execve` or because the process has ended: its top table, in `p`, leads to nothing of the lender's any more, and its maker
-    /// goes on. The caller has `p` locked, and nothing of this process is in ring 3.
-    pub(super) fn give_loan_back(&self, p: &LinuxProc) {
+    /// The loan is over, by `execve` or because the process has ended: its top table leads to nothing of the lender's any more, and its maker
+    /// goes on. Nothing of this process is in ring 3, nor will be before it has a memory of its own. Its lock is not needed: a task that is ended
+    /// after a long wait for the lender's dies with its own taken, and the loan has to come back all the same (SR11125).
+    pub(super) fn give_loan_back(&self) {
         let Some(l) = masked(|| self.loans.has.lock().take()) else { return };
         if let Some(o) = &l.of {
-            p.asp.share_no_more();
+            super::space::leads_nowhere(self.pml4);
+            o.loans.back.store(crate::arch::ms(), Ordering::Release);
             o.loans.lent.fetch_sub(1, Ordering::AcqRel);
         }
         l.over.store(true, Ordering::Release);

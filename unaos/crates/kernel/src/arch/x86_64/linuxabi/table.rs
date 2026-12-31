@@ -201,7 +201,7 @@ impl ProcInfo {
         lp.fds = Vec::new();
         lp.exe_obj = None;
         drop(self.next(|n| n.take()));
-        self.give_loan_back(lp);
+        self.give_loan_back();
         self.freed.store(true, Ordering::Release);
         self.forget_address();
         // Its own frames, from the books: others may take and give while this rests.
@@ -750,6 +750,8 @@ pub fn gc() {
                 }
                 super::reclock::release(i.pid, None);
                 i.give_back(&mut lp);
+            } else {
+                i.give_loan_back(); // the task that had it may have been ended with it, and then it is never free (SR11125)
             }
         }
     }

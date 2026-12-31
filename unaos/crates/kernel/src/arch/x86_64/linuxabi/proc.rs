@@ -226,6 +226,9 @@ pub fn execve(p: &mut LinuxProc, info: &Arc<ProcInfo>, path_va: u64, argv_va: u6
         Err(e) if e.contains("-EIO") => return -5, // LNXZEROPAGE (SR10336): the disk's error, not a bad program
         Err(_) => return -ENOEXEC,
     }) };
+    if img.as_ref().is_some_and(|i| super::exec::fits(i).is_err()) {
+        return -ENOEXEC;
+    }
     // LNXZEROPAGE (SR10336): the old image's changed mapped pages go home while there is still a program to tell.
     if info.lender().is_none() && !p.asp.may_go(0, CANON_MAX) {
         return -5;

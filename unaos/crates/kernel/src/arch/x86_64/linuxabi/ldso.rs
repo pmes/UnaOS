@@ -229,7 +229,12 @@ impl Space for KSpace<'_> {
 pub fn wants(pin: &crate::fs::openobj::Pin) -> Result<bool, i64> {
     let head = crate::fs::diskwait::run(|| crate::fs::openobj::read_obj(pin, 0, PAGE as usize)).map_err(super::sys::obj_errno)?; // PATHAUTH3 R2.4: the bound image
     let Ok(eh) = ldso_core::elf::parse(&head, u64::MAX) else { return Ok(false) };
-    Ok(eh.phdrs.iter().any(|p| p.ty == ldso_core::elf::PT_INTERP))
+    if !eh.phdrs.iter().any(|p| p.ty == ldso_core::elf::PT_INTERP) {
+        return Ok(false);
+    }
+    // A file cut short is refused while the old program still runs (SR11126). Its interpreter is this loader: there is no file of it to open.
+    let size = crate::fs::diskwait::run(|| crate::fs::openobj::stat_obj(pin)).map_err(super::sys::obj_errno)?.1;
+    ldso_core::elf::parse(&head, size).map(|_| true).map_err(|_| -8)
 }
 
 /// Load the dynamic program at `full` into `asp` (empty, or just `reset`). Returns the plan `elf::build_stack` takes: the entry

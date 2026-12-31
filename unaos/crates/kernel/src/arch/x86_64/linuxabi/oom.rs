@@ -122,7 +122,8 @@ pub fn coming(i: &ProcInfo, now: u64) -> Option<bool> {
         0 => now.saturating_sub(crate::arch::ticks().saturating_sub(i.exit_tick.load(Ordering::Acquire))),
         t => t,
     };
-    Some(now < since.max(i.books.wrote.load(Ordering::Relaxed)) + ENDING_MS)
+    // The time of one that had lent its memory begins when that comes back: until then nothing of it could go (SR11124).
+    Some(now < since.max(i.back_at()).max(i.books.wrote.load(Ordering::Relaxed)) + ENDING_MS)
 }
 
 /// What all that are ending will have given back together (SR11025).
@@ -151,7 +152,7 @@ pub fn all_coming(all: &proc::Procs, now: u64) -> Coming {
         match coming(i, now) {
             None => {}
             Some(true) => {
-                c.who.add(i.books.number as usize);
+                c.who.add(i.answers().number as usize); // of one that ends in another's memory that one comes back (SR11124)
                 c.any |= i.freed.load(Ordering::Acquire); // the last of it goes back just now
                 c.writes |= now < i.books.wrote.load(Ordering::Relaxed) + crate::fs::diskwait::BOUND_MS;
             }

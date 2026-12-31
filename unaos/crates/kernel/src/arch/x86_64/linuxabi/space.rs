@@ -165,6 +165,21 @@ pub(super) const MINE: u64 = 1 << 52;
 /// Bit 52 of a leaf: this space holds the page, once.
 pub(super) const OWN: u64 = 1 << 52;
 
+/// Entry `i` of the top table `pml4` as the kernel has it. PML4[2] is the shared U1a window / the slots' private window: never inherited.
+fn kernels(pml4: u64, i: usize) {
+    // SAFETY: both are whole page tables behind the identity map and `i` < 512; this space's is written by its one owner.
+    unsafe {
+        let k = (memory::kernel_cr3() & ADDR) as *const u64;
+        *(pml4 as *mut u64).add(i) = if i == 2 { 0 } else { *k.add(i) };
+    }
+}
+
+/// The top table of one that ran in another's memory leads to nothing of that any more. It has no tables of its own yet, and no task in ring 3.
+pub(super) fn leads_nowhere(pml4: u64) {
+    (0..512).for_each(|i| kernels(pml4, i));
+    vm::flush();
+}
+
 impl AddrSpace {
     /// `None` = no memory for it: nothing was taken.
     pub fn new() -> Option<Self> {
@@ -183,13 +198,8 @@ impl AddrSpace {
         Some(a)
     }
 
-    /// Entry `i` of the top table as the kernel has it. PML4[2] is the shared U1a window / the slots' private window: never inherited.
     fn kernels(&self, i: usize) {
-        // SAFETY: both are whole page tables behind the identity map and `i` < 512; this space's is written by its one owner.
-        unsafe {
-            let k = (memory::kernel_cr3() & ADDR) as *const u64;
-            *(self.pml4 as *mut u64).add(i) = if i == 2 { 0 } else { *k.add(i) };
-        }
+        kernels(self.pml4, i);
     }
 
     /// An empty one that leads to the memory of `self`, for a child that runs in it; `None` = no memory for it.
@@ -218,12 +228,6 @@ impl AddrSpace {
         if new {
             vm::flush();
         }
-    }
-
-    /// It leads to nothing of another's any more.
-    pub(super) fn share_no_more(&self) {
-        (0..512).for_each(|i| self.kernels(i));
-        vm::flush();
     }
 
     pub fn books(&self) -> &Books {
