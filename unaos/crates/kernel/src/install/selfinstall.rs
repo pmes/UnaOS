@@ -878,7 +878,7 @@ pub fn beside_rerun_leg() {
     let n = (1 << 40) - whole.left;
     let good = done && place.is_some_and(|p| starts(&whole, p.0));
     // Sectors written before the stop: the mark (8), the backup table (32 + 1), the primary (32 + 1), the partitions, the head (7 + 1).
-    let at = [0, 1, 5, 8, 9, 30, 40, 41, 42, 60, 73, 74, 75, 5_000, n / 2, n - 40, n - 9, n - 8, n - 4, n - 1];
+    let at = [0, 1, 5, 8, 9, 30, 40, 41, 42, 60, 73, 74, 75, n / 3, n / 2, n - 40, n - 9, n - 8, n - 4, n - 1];
     let stops = at.iter().flat_map(|&k| [(k, true, 0), (k, false, 0)]).chain((1..=5).map(|r| (u64::MAX, false, r)));
     let (mut stopped, mut said, mut started, mut stranger, mut rerun, mut same) = (0, 0, 0, 0, 0, 0);
     let mut half = fresh();
@@ -891,7 +891,7 @@ pub fn beside_rerun_leg() {
         started += p.map_or(true, |p| starts(&d, p.0)) as u32;
         let mut well = kept(&d);
         (d.left, d.dies) = (u64::MAX, false);
-        if left == 5_000 {
+        if left == n / 3 {
             half = RamDisk { at: d.at.clone(), ..fresh() };
         }
         let (p2, ok) = install(&mut d, 0);
@@ -974,18 +974,18 @@ pub fn longnames_leg() {
         named += e.is_some_and(|e| alloc::format!("{}", e).contains(what)) as u32;
         refused += (partition::write_partition(&mut d, &entry, t, partition::no_grant()).is_err() && d.at.is_empty()) as u32;
     }
-    // A write that fails late names the file it was at.
+    // A write that fails late names the file it was at; after the files come two table sectors and the four of the head.
     let mut d = disk();
     d.left = 1 << 40;
     let _ = partition::write_partition(&mut d, &entry, &good, partition::no_grant());
     let written = (1 << 40) - d.left;
     let mut names = alloc::vec::Vec::new();
-    for back in [0, 1, 1700, written] {
+    for back in [0, 1, 8, written] {
         let mut d = disk();
         d.left = written - back.min(written);
         names.push(partition::write_partition(&mut d, &entry, &good, partition::no_grant()).map_or_else(|e| e.why, |_| String::from("whole")));
     }
-    let told = names[0] == "whole" && names[1..].iter().all(|n| n.contains("could not be written"));
+    let told = names[0] == "whole" && ["tables: could not be written", ".fw: could not be written", "tables: could not be written"].iter().zip(&names[1..]).all(|(w, n)| n.contains(w));
     let pass = files == 9 && refused == 7 && named == 7 && told;
     serial_println!(":: LONGNAMES: files={}/9 refused={}/7 named={}/7 stopped={} [{}] -> {} ::", files, refused, named, if told { "named" } else { "FAIL" }, names[1..].join(" | "), if pass { "PASS" } else { "FAIL" });
 }
