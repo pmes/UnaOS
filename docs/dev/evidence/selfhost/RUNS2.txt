@@ -595,3 +595,17 @@ INPUTSTALL first minute 9 / 0 / 26 ms PASS; second 0 / 106 / 5 FAIL.
   worst core's share of the test's window, nk1 against np1: linewait no line (under 5 ms) / 76%; heapwalk no line / 122% (window 18 ms); sleepwake no line / 36%; linuxexec no line / 15%;
   lockkeys 0 / 3%; linuxecho no line / 3%; linuxjobs 0 / 3%. nk1's highest of all its tests: 1%. These tests' verdicts were the same in both boots.
   np1 INPUTSTALL hid_gap_max_ms=226 FAIL with 24 ms stolen in that gap: not the host's doing. In the same second: [heap] slow alloc hold_ms=228 size=1368064 align=4096 task=26 steal_ms=0 holes=90 walk_us=17.
+
+== For the memory builder, from nk1 (serial lines 2380 to 2510 of it: captures/nk1-linuxroom-crowd.txt; the whole capture is only on this machine: exec/scratch/selfhost/nk1.txt)
+  The crowd leg: pids 6 to 9 are chosen as part=first, five "gave back" lines (722 MB four times, 0 MB once), no choice after the first of them.
+  The process table's lock (name=table.rs:723), every hold the kernel called too long, longest first:
+    at=fd.rs:250     by=333@cpu2  1201 ms        at=fd.rs:250     by=133@cpu2  1136 ms        at=table.rs:751  by=271@cpu2   635 ms (crowd)
+    at=table.rs:751  by=234@cpu2   340 ms        at=vm.rs:958     by=133@cpu2   115 ms
+  I told main only of the 635 ms; the two of fd.rs:250 are longer.
+
+== np1's allocation that held the heap's lock 228 ms (size=1368064 align=4096 task=26), by reading
+  Between the two time stamps: a check that does nothing unless a holder died; the walk; a new hole's 16 bytes written behind the block; the owner census's entry. No zeroing (alloc_zeroed fills
+  after the lock is let go), no page mapped, no TLB flush, no frame lock: the heap is mapped whole at start. The walk is 17 us. The lock watcher saw the same hold (64 ms, still going).
+  What is left, a guess: the 16 bytes are the first touch of a guest page, and the HOST must find that page. A core waiting for the host's memory is not "stolen" (steal counts only waiting for a CPU).
+  This host has 303,370 stalled page allocations, 81,283 compaction stalls, 3.6 million pages swapped in since it started. Test: the same card with all guest memory taken before the start
+  (UNAOS_SELFBUILD_PREALLOC=1, QEMU's -mem-prealloc) against without, in turn.

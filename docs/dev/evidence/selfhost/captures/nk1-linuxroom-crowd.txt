@@ -1,0 +1,131 @@
+[linuxabi] load path=/apps/PROBE.LNX segs=4 entry=0x4c9700 stack=0x1007ffffd60 brk=0x10001000000
+[linux] sys=12 brk pid=1 a0=0x0 a1=0xd40 a2=0x3f -> 1099528404992
+[linux] sys=12 brk pid=1 a0=0x10001000d40 a1=0xd40 a2=0x10001000000 -> 1099528408384
+[linux] sys=158 arch_prctl pid=1 a0=0x1002 a1=0x100010003c0 a2=0x3f -> 0
+[linux] sys=218 set_tid_address pid=1 a0=0x100010009e8 a1=0x66ea50 a2=0x100010003c0 -> 1
+[linux] sys=273 set_robust_list pid=1 a0=0x100010006a0 a1=0x18 a2=0x100010003c0 -> 0
+[linux] sys=334 rseq pid=1 a0=0x10001000320 a1=0x20 a2=0x0 -> -38
+[linux] sys=302 prlimit64 pid=1 a0=0x0 a1=0x3 a2=0x0 -> 0
+[linux] sys=318 getrandom pid=1 a0=0x66fe00 a1=0x8 a2=0x1 -> 8
+[linux] sys=267 readlinkat pid=1 a0=0xffffff9c a1=0x638b92 a2=0x1007fffec40 -> 15
+[linux] sys=12 brk pid=1 a0=0x0 a1=0x6678e8 a2=0x0 -> 1099528408384
+[linux] sys=12 brk pid=1 a0=0x10001021d40 a1=0x6678e8 a2=0x10001000d40 -> 1099528543552
+[linux] sys=12 brk pid=1 a0=0x10001022000 a1=0x2c0 a2=0x10001021d40 -> 1099528544256
+[linux] sys=10 mprotect pid=1 a0=0x65f000 a1=0x8000 a2=0x1 -> 0
+[linux] sys=157 prctl pid=1 a0=0x10 a1=0x1007ffffc18 a2=0x0 -> 0
+[linux] sys=102 getuid pid=1 a0=0x1007ffffc18 a1=0x64419f a2=0x0 -> 0
+[linux] sys=39 getpid pid=1 a0=0x1007ffffae0 a1=0x0 a2=0x81129c725ba28613 -> 1
+[linux] sys=13 rt_sigaction pid=1 a0=0x11 a1=0x1007ffff650 a2=0x0 -> 0
+[linux] sys=110 getppid pid=1 a0=0xa a1=0x1 a2=0x4 -> 0
+[linux] sys=63 uname pid=1 a0=0x1007ffff900 a1=0x6678f8 a2=0x0 -> 0
+[linux] sys=79 getcwd pid=1 a0=0x10001002250 a1=0x1000 a2=0x0 -> 2
+[linux] sys=13 rt_sigaction pid=1 a0=0x2 a1=0x0 a2=0x1007ffff920 -> 0
+[linux] sys=13 rt_sigaction pid=1 a0=0x2 a1=0x1007ffff880 a2=0x0 -> 0
+[linux] sys=13 rt_sigaction pid=1 a0=0x3 a1=0x0 a2=0x1007ffff920 -> 0
+[linux] sys=13 rt_sigaction pid=1 a0=0x3 a1=0x1007ffff880 a2=0x0 -> 0
+[linux] sys=13 rt_sigaction pid=1 a0=0xf a1=0x0 a2=0x1007ffff920 -> 0
+[linux] sys=14 rt_sigprocmask pid=1 a0=0x0 a1=0x6185b0 a2=0x1007fffef70 -> 0
+[linux] sys=56 clone pid=1 a0=0x1200011 a1=0x0 a2=0x0 -> 2
+[linux] sys=14 rt_sigprocmask pid=1 a0=0x2 a1=0x1007fffef70 a2=0x0 -> 0
+[linux] sys=14 rt_sigprocmask pid=1 a0=0x0 a1=0x6185b0 a2=0x1007fffedf0 -> 0
+[linux] sys=56 clone pid=1 a0=0x1200011 a1=0x0 a2=0x0 -> 3
+[linux] sys=273 set_robust_list pid=2 a0=0x100010006a0 a1=0x18 a2=0x0 -> 0
+[linux] sys=14 rt_sigprocmask pid=2 a0=0x2 a1=0x1007fffef70 a2=0x0 -> 0
+[linux] sys=13 rt_sigaction pid=2 a0=0x2 a1=0x1007fffedd0 a2=0x1007fffee70 -> 0
+[linux] sys=3 close pid=2 a0=0x0 a1=0x0 a2=0x0 -> 0
+[linux] sys=273 set_robust_list pid=3 a0=0x100010006a0 a1=0x18 a2=0x0 -> 0
+[linux] sys=14 rt_sigprocmask pid=3 a0=0x2 a1=0x1007fffedf0 a2=0x0 -> 0
+[linux] sys=13 rt_sigaction pid=3 a0=0x2 a1=0x1007fffec50 a2=0x1007fffecf0 -> 0
+[linux] sys=3 close pid=3 a0=0x0 a1=0x0 a2=0x0 -> 0
+[linux] sys=14 rt_sigprocmask pid=1 a0=0x2 a1=0x1007fffedf0 a2=0x0 -> 0
+[linux] sys=14 rt_sigprocmask pid=1 a0=0x0 a1=0x6185b0 a2=0x1007fffedf0 -> 0
+[linux] sys=56 clone pid=1 a0=0x1200011 a1=0x0 a2=0x0 -> 4
+[linux] sys=14 rt_sigprocmask pid=1 a0=0x2 a1=0x1007fffedf0 a2=0x0 -> 0
+[linux] sys=257 openat pid=2 a0=0xffffffffffffff9c a1=0x628de1 a2=0x0 -> 0
+[linuxabi] execve pid=2 path=/apps/SYSKAT7.LNX entry=0x401058
+[linux] sys=59 execve pid=2 a0=0x100010029c0 a1=0x10001002a20 a2=0x10001002a40 -> 0
+[linux] sys=72 fcntl pid=2 a0=0x46 a1=0x1 a2=0x0 -> -9
+[linux] sys=257 openat pid=3 a0=0xffffffffffffff9c a1=0x628de1 a2=0x0 -> 0
+[linuxabi] execve pid=3 path=/apps/SYSKAT7.LNX entry=0x401058
+[linux] sys=59 execve pid=3 a0=0x10001002a08 a1=0x10001002ab0 a2=0x10001002ae8 -> 0
+[linux] sys=72 fcntl pid=3 a0=0x46 a1=0x1 a2=0x0 -> -9
+[linux] sys=35 nanosleep pid=3 a0=0x1007ffffc30 a1=0x0 a2=0x0 -> blocks
+[linuxabi] execve pid=4 path=/apps/SYSKAT7.LNX entry=0x401058
+[linux] sys=35 nanosleep pid=4 a0=0x1007ffffc30 a1=0x0 a2=0x0 -> blocks
+[linux] sys=130 rt_sigsuspend pid=1 a0=0x1007fffeee0 a1=0x8 a2=0x0 -> blocks
+room helpers[linux] sys=61 wait4 pid=2 a0=0x6 a1=0x1007ffffc68 a2=0x0 -> blocks
+[linuxabi] execve pid=5 path=/apps/SYSKAT7.LNX entry=0x401058
+[linux] sys=35 nanosleep pid=5 a0=0x1007ffffc30 a1=0x0 a2=0x0 -> blocks
+[tests] watch verb=linuxroom task=207@cpu2 last=342469 age_ms=4012 holders=none state=park
+[linux] sys=35 nanosleep pid=7 a0=0x1007ffffbf0 a1=0x0 a2=0x0 -> blocks
+[linux] sys=35 nanosleep pid=8 a0=0x1007ffffbf0 a1=0x0 a2=0x0 -> blocks
+[linux] sys=35 nanosleep pid=9 a0=0x1007ffffbf0 a1=0x0 a2=0x0 -> blocks
+[linux] sys=35 nanosleep pid=6 a0=0x1007ffffbf0 a1=0x0 a2=0x0 -> blocks
+[linux] sys=35 nanosleep pid=3 a0=0x1007ffffc30 a1=0x0 a2=0x0 -> 0
+[linux] sys=35 nanosleep pid=4 a0=0x1007ffffc30 a1=0x0 a2=0x0 -> 0
+[linux] sys=35 nanosleep pid=5 a0=0x1007ffffc30 a1=0x0 a2=0x0 -> 0
+[linuxabi] resident limit: resident=183916 pages tables=366 limit=1479168 pages (5778 MiB; pool in use 1290926) va=0x1006cde3000 -> refused
+[linuxabi] memory full: sets=12 unknown_frames=0
+[linuxabi] memory full: pid=3 alone_mib=726 ten_s_ago_mib=0 at_128_left_mib=685
+[linuxabi] memory full: pid=6 alone_mib=721 ten_s_ago_mib=0 at_128_left_mib=721
+[linuxabi] memory full: pid=7 alone_mib=721 ten_s_ago_mib=0 at_128_left_mib=721
+[linuxabi] memory full: pid=8 alone_mib=721 ten_s_ago_mib=0 at_128_left_mib=721
+[linuxabi] memory full: pid=9 alone_mib=721 ten_s_ago_mib=0 at_128_left_mib=721
+[linuxabi] memory full: pid=4 alone_mib=718 ten_s_ago_mib=0 at_128_left_mib=672
+[linuxabi] memory full: pid=5 alone_mib=701 ten_s_ago_mib=0 at_128_left_mib=662
+[linuxabi] memory full: pid=1 alone_mib=1 ten_s_ago_mib=0 at_128_left_mib=1
+[linuxabi] memory full: pid=2 ended, held_mib=0 pool_pages=1290926 free_mib=722 disk=0 part=first name=SYSKAT7.LNX
+[linuxabi] memory full: pid=6 ended, held_mib=722 pool_pages=1290926 free_mib=722 disk=0 part=first name=SYSKAT7.LNX
+[linuxabi] memory full: pid=7 ended, held_mib=722 pool_pages=1290926 free_mib=722 disk=0 part=first name=SYSKAT7.LNX
+[linuxabi] memory full: pid=8 ended, held_mib=722 pool_pages=1290926 free_mib=722 disk=0 part=first name=SYSKAT7.LNX
+[linuxabi] memory full: pid=9 ended, held_mib=722 pool_pages=1290926 free_mib=722 disk=0 part=first name=SYSKAT7.LNX
+[linuxabi] resident limit: resident=179702 pages tables=358 limit=1479168 pages (5778 MiB; pool in use 1290926) va=0x1006bd6d000 -> refused
+[linuxroom] crowd: room helpersSYSKAT7.LNX was stopped: the memory for programs is full.
+[linuxroom] crowd: SYSKAT7.LNX was stopped: the memory for programs is full.
+[linuxabi] resident limit: resident=186000 pages tables=371 limit=1479168 pages (5778 MiB; pool in use 1290926) va=0x1006d607000 -> refused
+[linuxroom] crowd: SYSKAT7.LNX was stopped: the memory for programs is full.
+[linuxroom] crowd: SYSKAT7.LNX was stopped: the memory for programs is full.
+[linuxroom] crowd: SYSKAT7.LNX was stopped: the memory for programs is full.
+[linuxabi] memory low: card=true pid=3 SYSKAT7.LNX is using 741 MB of 5,042 MB.
+[postbox] filed seq=9 app=system title=Memory is almost full
+[postbox] tone -> nopath
+[layer] open win=0 340x64 wm_id=2
+[wedge1] dwell drains=1 spun=0 spin_max=0 note=65536 in_spin=0 tripwire=silent bound=1073741824 abandoned=0 mvbound=33554432 mvgiveup=0 mvskip=0 ywait=0 ydrain=0 scskip=0 rescued=0 grace=2097152 latched=false span=58730ms -> QUIET
+[wpace] win=0 pres=1 mode=free paced=0 slept=0ms rate=0.0/s frame_us=16667
+[wpace] rollup wins=1 pres=1 paced=0 slept=0ms focus=0 resync=0 overrun=0 rate=0.0/s span=58730ms -> FREE
+[notify] post app=system title=Memory is almost full dnd=0 -> banner
+[notify] show win=0 slot=0 app=system title=Memory is almost full line=SYSKAT7.LNX is using 741 MB of 5,042 MB. ms=5000
+[lock] held-too-long name=table.rs:723 at=table.rs:751 by=271@cpu2 ms=98 waiters=0
+[lock] held-too-long name=table.rs:723 at=table.rs:751 by=271@cpu2 ms=635 released=1
+[linux] sys=35 nanosleep pid=4 a0=0x1007ffffc30 a1=0x0 a2=0x0 -> blocks
+[linuxroom] crowd: Memory is almost full: SYSKAT7.LNX is using 741 MB of 5,042 MB.
+[linuxroom] crowd: SYSKAT7.LNX gave back 722 MB.
+[linuxroom] crowd: SYSKAT7.LNX gave back 722 MB.
+[linuxroom] crowd: SYSKAT7.LNX gave back 722 MB.
+[linuxroom] crowd: SYSKAT7.LNX gave back 0 MB.
+[linuxroom] crowd: SYSKAT7.LNX gave back 722 MB.
+[linux] sys=35 nanosleep pid=3 a0=0x1007ffffc30 a1=0x0 a2=0x0 -> blocks
+[linux] sys=35 nanosleep pid=5 a0=0x1007ffffc30 a1=0x0 a2=0x0 -> blocks
+[tests] watch verb=linuxroom task=207@cpu2 last=342469 age_ms=9245 holders=none state=park
+:: TESTWATCH: verb=linuxroom -> WEDGED age_ms=10000 holder=- :: task=207@cpu2 watch_cpu=4 wedges=11 wedge_ms=10000
+[lock] task=207 holds=[] waits=none (TESTWATCH: the running test's task, wedged)
+[linux] sys=35 nanosleep pid=4 a0=0x1007ffffc30 a1=0x0 a2=0x0 -> 0
+[linuxabi] signal 17 pid=1 -> handler 0x5841b0 frame=0x1007fffe9f8
+[linux] sys=130 rt_sigsuspend pid=1 a0=0x1007fffeee0 a1=0x8 a2=0x0 -> 0
+[linux] sys=130 rt_sigsuspend pid=1 a0=0x1007fffeee0 a1=0x8 a2=0x0 -> blocks
+[linux] sys=35 nanosleep pid=3 a0=0x1007ffffc30 a1=0x0 a2=0x0 -> 0
+[linux] sys=35 nanosleep pid=5 a0=0x1007ffffc30 a1=0x0 a2=0x0 -> 0
+[linuxabi] signal 17 pid=1 -> handler 0x5841b0 frame=0x1007fffe9f8
+[linux] sys=130 rt_sigsuspend pid=1 a0=0x1007fffeee0 a1=0x8 a2=0x0 -> 0
+[linux] sys=130 rt_sigsuspend pid=1 a0=0x1007fffeee0 a1=0x8 a2=0x0 -> blocks
+[linuxabi] signal 17 pid=1 -> handler 0x5841b0 frame=0x1007fffe9f8
+[linux] sys=130 rt_sigsuspend pid=1 a0=0x1007fffeee0 a1=0x8 a2=0x0 -> 0
+codes 137 7 7 7
+[linuxroom] crowd: codes 137 7 7 7
+[notify] closed by=timeout title=Memory is almost full
+[notify] toast close reason=timeout after_ms=5014
+[linuxroom] crowd exit=0 ended=5 ms=8501
+:: LINUXROOM: left_mib=5774 hog=137/7 forks=? slow=137/7 crowd=?/137,7,7,7/5 ended=8 -> FAIL ::
+[tests] fixture=linuxroom on=bootlist-fx stack_high=17264 size=65536
+[steal] test=linuxroom window_ms=179126 steal_ms=1548@c5/6837 pct=0
+:: TESTS: ran=1 pass=1 fail=1 failed=[linuxroom] skipped=[] ::
