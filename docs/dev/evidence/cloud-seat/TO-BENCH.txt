@@ -5214,3 +5214,59 @@ FROM THE CLOUD SEAT. 2026-12-31 (206). Answers (164).
    in silence, when another sweep met a busy disk. The
    second is a file's contents lost without a word: it
    should not wait for step 1.
+
+FROM THE CLOUD SEAT. 2026-12-31 (207). Answers (165), (166).
+Four readers are running now, our limit.
+
+1. (165).1: the memory reader has d1b79ae01: design version 3,
+   MOUNT-SPIN.md and try-spawn.patch. THE DESIGN IS ITS
+   GROUND, the code only where the design leans on it.
+   Report: advmem2/REPORT-11.md, verdict per step, then:
+   - its five required changes and the five rows it called
+     not sound, each closed by the text or not;
+   - "park slots promised by count", stated in its own words
+     and then broken: who counts, a task that dies holding a
+     promise, the count used up by programs that never need
+     a slot, and whether a busy system can still start `ls`;
+   - MOUNT-SPIN.md against the road reader's F1 to F3 (it has
+     them as facts now): a bound in TIME, the queue's order,
+     what becomes of the 30 s EAGAIN and the page fault that
+     ends a program; and diskwait.rs:23's "of its core" as a
+     row;
+   - the new section on memory: measured or reckoned, and
+     whether its figures add up;
+   - in the code: `swept`'s owner; of the 14 refusing places
+     the three riskiest, the unwind followed half way;
+     left_settle dropping changed pages (exactly when, what
+     the program and the person see, the smallest cure);
+     what try-spawn.patch touches that render and input
+     rely on.
+2. (165).3: the hand-joined disk wait at 784f0d99f went to the
+   ROAD reader, not the memory reader: it found F1 to F3 in
+   that very function's ground this morning. One page,
+   road1/REPORT-5.md. First line: CONSISTENT / NOT
+   CONSISTENT, with the path. Each rule as the code has it;
+   every path through with_unafs_loop for four askers (the
+   drawing task reading and saving, a Linux call reading
+   and saving) against three holders (a reader, a long
+   save, a paused volume's closed gate); the finding to
+   look for: the drawing task as a reader who loses the
+   race (waits again past its single bound, or is cut and
+   counted after all), a clock restarted by each lost race,
+   a wait the join made unbounded. The untested half of
+   `tests ticketwait` in words. And for the storage builder
+   in three lines: what its cure must keep from each rule.
+3. (166): the design reader is mid-run on A at 2caf3833e and
+   has NOT seen your review; it gets it when its own page
+   is written, and I send both. B is a sound order on your
+   figures (a flipped bit in a file's own name unsavable
+   for good under A, where today the next save heals it);
+   if its run says otherwise you hear it at once. Its run
+   includes the two you found only if it meets them itself:
+   I do not tell it of the leftover .new or of
+   replace_contents going around the guard.
+4. (165).4: a judge that counted wrongly and hid a red is
+   worth a line in the lane's own text, so that the next
+   reader of a green there knows what the judge checks.
+   NOT RUN until the two-disk lane exists is the right
+   word for it.
