@@ -4193,9 +4193,14 @@ pub fn program_id() -> u64 {
     crate::arch::without_interrupts(|| unsafe { here().as_ref() }.map_or(0, |t| t.program))
 }
 
-/// Cores that dispatch.
+/// Cores that programs are placed on: those [`pick_cpu`] chooses from, so not the service core while there is another.
 pub fn program_cores() -> usize {
-    (0..MAX_CPUS).filter(|&c| SCHED[c].scheduler_rsp.load(Ordering::Acquire) != 0).count()
+    let service = crate::arch::smp::service_cpu();
+    let on = |c: &usize| cpu_dispatching(*c) && !is_dead_core(*c);
+    match (0..MAX_CPUS).filter(|c| on(c) && Some(*c) != service).count() {
+        0 => (0..MAX_CPUS).filter(on).count(),
+        n => n,
+    }
 }
 
 impl Semaphore {

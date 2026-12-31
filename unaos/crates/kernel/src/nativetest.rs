@@ -122,6 +122,10 @@ fn guard_pages() -> (usize, usize) {
 fn stacks_ok(more: u64, looked: usize) -> bool {
     !cfg!(target_arch = "aarch64") || (more >= CROWD as u64 + 1 - 128 && looked as u64 >= more)
 }
+/// `(cores that call 94 tells a program, cores that dispatch)`.
+fn cpus() -> (usize, usize) {
+    (sched::program_cores(), sched::online_cpu_count())
+}
 /// `None`: x86_64 has no such number.
 #[cfg(not(target_arch = "aarch64"))]
 fn asid(_: &[u8]) -> Option<bool> {
@@ -245,13 +249,14 @@ pub fn selftest() {
     if !go([(1, "exit"), (2, "fault")]) {
         return;
     }
+    let (told, all) = cpus();
     let status = |e: &Option<BgPoll>| if let Some(BgPoll::Exited(s)) = e { *s } else { -1 };
     let (parts, exit, last) = (status(&ends[0]), status(&ends[1]), status(&ends[3]));
     let fault = matches!(ends[2], Some(BgPoll::Faulted));
     let judged = if tick() { ALL } else { ALL & !SLEEPS };
     let pass = parts & judged == judged && parts & !ALL == 0 && exit == 77 && fault && last == 0 && back >= if tick() { 4 } else { 2 } && queued == SLEEPERS && crowd == CROWD && guards.2 && stacks_ok(more, guards.0) && asid != Some(false);
     serial_println!(
-        ":: NATIVETHREADS: parts={:#x}/{:#x} exit={} fault={} last={} crowd={}/{} more={} guards={}/{} asid={} back={}/4 queue={}/{} ms={} -> {} ::",
-        parts, ALL, exit, fault as u8, last, crowd, CROWD, more, guards.1, guards.0, match asid { None => "-", Some(true) => "1", _ => "0" }, back, queued, SLEEPERS, crate::arch::ms() - t0, match (pass, tick()) { (false, _) => "FAIL", (true, true) => "PASS", (true, false) => "NOT RUN reason=no tick here: a sleep has no length, and the two programs that end with a thread spinning are not judged; the rest held" }
+        ":: NATIVETHREADS: parts={:#x}/{:#x} cpus={}/{} exit={} fault={} last={} crowd={}/{} more={} guards={}/{} asid={} back={}/4 queue={}/{} ms={} -> {} ::",
+        parts, ALL, told, all, exit, fault as u8, last, crowd, CROWD, more, guards.1, guards.0, match asid { None => "-", Some(true) => "1", _ => "0" }, back, queued, SLEEPERS, crate::arch::ms() - t0, match (pass, tick()) { (false, _) => "FAIL", (true, true) => "PASS", (true, false) => "NOT RUN reason=no tick here: a sleep has no length, and the two programs that end with a thread spinning are not judged; the rest held" }
     );
 }
