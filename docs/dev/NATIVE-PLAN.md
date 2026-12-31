@@ -147,5 +147,5 @@ compiler compiles, before the loader exists.
 - Futex table must never answer "full" to a waiter (threads builder to say how).
 - aarch64 kernel-stack pool (76 program slots) limits thread count (threads builder).
 - AGREED: thread pointer and static TLS laid out as the standard x86_64 ELF TLS ABI (variant II); the std builder writes the layout in five lines for the llvm-libc port. aarch64 layout (variant I) not yet stated.
-- The kernel loader's relocation pass (exec-nativeload) and the cloud's `dynobj_core` must become ONE core; which of the two is not decided.
+- DECIDED: one relocation core, the cloud's `dynobj_core` (exec-rmbp-dynload 56a5b3c721; host tests over 24,000 damaged files, no panic; not yet compiled in a kernel build). The kernel loader moves onto it: PLANNED (bench, exec-nativeload).
 - The word at fs:8 (used by a loaded object's thread variables) must be left alone by both std's and llvm-libc's start code.
