@@ -6921,6 +6921,7 @@ extern "C" fn aarch64_svc_handler(frame: *mut u64) {
     let a1 = unsafe { *frame.add(1) }; // x1
     let a2 = unsafe { *frame.add(2) }; // x2
     let a3 = unsafe { *frame.add(3) }; // x3 (ELF-2: SYS_THREAD_SPAWN placement hint)
+    let (a4, a5) = unsafe { (*frame.add(4), *frame.add(5)) }; // x4, x5: una-abi promises six arguments
 
     // SKILL-1: the syscall kill boundary. A task that has been asynchronously killed must not be granted
     // one more kernel service — least of all a side-effecting one — so the check precedes the dispatch
@@ -6993,6 +6994,7 @@ extern "C" fn aarch64_svc_handler(frame: *mut u64) {
         una_abi::SYS_FUTEX_WAIT_FOR => crate::threads::sys_futex_wait_for(a0, a1, a2),
         una_abi::SYS_THREAD_DETACH => crate::threads::sys_thread_detach(a0),
         una_abi::SYS_QUERY_NUM => crate::threads::sys_query_num(a0),
+        una_abi::SYS_MAP..=una_abi::SYS_MAP_FILE => sys_memory(nr, [a0, a1, a2, a3, a4, a5]),
         SYS_INPUT_POLL => sys_input_poll(),
         SYS_INPUT_WAIT => sys_input_wait(),
         SYS_WIN_CREATE => sys_win_create(a0, a1),
@@ -7297,6 +7299,12 @@ const EFAULT: i64 = -14;
 /// this window can only reach that task's OWN frames — validation + that guarantee is the PAN-less software
 /// discipline (A72 is Armv8.0, no FEAT_PAN; on a PAN-capable port this must become an LDTR/unprivileged copy).
 fn user_range_ok(user_va: u64, len: usize, writable: bool) -> bool {
+    if super::umem::holds(user_va) {
+        // NATIVEMEMORY: the program's maps; what was not touched yet is filled here, before the caller copies.
+        let ok = crate::usermap::back(user_va, len as u64, writable);
+        remask_irq();
+        return ok;
+    }
     let (base, size) = super::uslots::user_region();
     let Some(end) = user_va.checked_add(len as u64) else {
         return false; // length wraps the address space
@@ -7600,6 +7608,31 @@ fn sys_sleep_ms(ms: u64) -> i64 {
     }
     remask_irq();
     0
+}
+
+/// NATIVEMEMORY: una-abi's 95..=98. The bodies are `usermap.rs`, one for both arches; they may sleep.
+fn sys_memory(nr: u64, a: [u64; 6]) -> i64 {
+    let r = match nr {
+        una_abi::SYS_MAP => crate::usermap::sys_map(a[0], a[1], a[2]),
+        una_abi::SYS_UNMAP => crate::usermap::sys_unmap(a[0], a[1]),
+        una_abi::SYS_PROTECT => crate::usermap::sys_protect(a[0], a[1], a[2]),
+        _ => crate::usermap::sys_map_file(a[0], a[1], a[2], a[3]),
+    };
+    remask_irq();
+    r
+}
+
+/// NATIVEMEMORY: a program's abort (`esr`, `far`): was it the first touch of a page of its maps or its stack, and is the
+/// page there now? Interrupts are masked on return.
+pub fn page_filled(esr: u64, far: u64) -> bool {
+    // A translation, access or permission fault; bit 6 = a write, but not for cache upkeep (bit 8).
+    let (ec, code) = ((esr >> 26) & 0x3F, (esr >> 2) & 0xF);
+    if !matches!(ec, 0x20 | 0x24) || !(1..=3).contains(&code) {
+        return false;
+    }
+    let ok = crate::usermap::fault(far, ec == 0x24 && esr & (1 << 6) != 0 && esr & (1 << 8) == 0, ec == 0x20);
+    remask_irq();
+    ok
 }
 
 /// Re-mask IRQ (set PSTATE.I). `yield_now`/`sleep_ticks` unmask on return, but the `__vec_svc` epilogue
@@ -11168,7 +11201,7 @@ fn sys_thread_spawn(entry: u64, sp: u64, arg: u64, place: u64) -> i64 {
     }
     let caller = super::percpu::this_cpu().cpu_index as usize;
     let cpu = if place == 1 { super::sched::other_online_cpu(caller) } else { caller };
-    crate::threads::start(entry, sp, arg, 0, cpu)
+    crate::threads::start(entry, sp, arg, 0, cpu, (0, 0))
 }
 
 /// NATIVETHREADS: the calling program: its ASID and that ASID's generation. `None` in the shared window (ASID 0).
@@ -11246,6 +11279,7 @@ fn sys_thread_exit() -> i64 {
         1 => THREADS_CORE_B.store(cpu, Ordering::Release),
         _ => {}
     }
+    crate::threads::leaving();
     super::sched::exit() // diverges; the `__vec_svc` eret tail is not reached
 }
 

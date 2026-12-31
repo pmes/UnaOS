@@ -358,6 +358,8 @@ pub mod callout;
 pub mod futex; // NATIVETHREADS: the wait table, both arches
 #[cfg(any(target_arch = "x86_64", feature = "aarch64_el0"))]
 pub mod threads; // NATIVETHREADS: the thread calls, both arches
+#[cfg(any(target_arch = "x86_64", feature = "aarch64_el0"))]
+pub mod usermap; // NATIVEMEMORY: the memory calls, both arches
 #[cfg(all(feature = "witness", any(target_arch = "x86_64", feature = "aarch64_el0")))]
 pub mod nativetest; // NATIVETHREADS: `tests nativethreads`
 // WAITPID: `tests waitpid` — APPS/WAITPID.ELF as the parent and as every child it waits for. Tail statement, so no existing line moves.

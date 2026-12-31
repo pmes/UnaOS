@@ -195,6 +195,24 @@ impl OpenFile {
         Ok(b.len())
     }
 
+    /// NATIVEMEMORY: may the file be mapped? Its length.
+    pub fn may_map(&self) -> Result<u64, i64> {
+        if !self.read {
+            return Err(EBADF);
+        }
+        if self.is_dir() {
+            return Err(EISDIR);
+        }
+        self.size().map_err(|e| errno(&e))
+    }
+
+    /// NATIVEMEMORY: `len` bytes at `off`, fewer only at the file's end, and whether that is where they end.
+    pub fn read_for_map(&self, off: u64, len: usize) -> Result<(Vec<u8>, bool), i64> {
+        let b = diskwait::run(|| openobj::read_obj(&self.pin, off, len.min(FILE_IO_MAX))).map_err(|e| errno(&e))?;
+        let end = off + b.len() as u64 >= self.size().map_err(|e| errno(&e))?;
+        Ok((b, end))
+    }
+
     /// Write `data` at the end (append), or else at `off` or the position. How many bytes went in.
     pub fn write_at(&self, off: u64, data: &[u8]) -> Result<usize, i64> {
         if !self.write {

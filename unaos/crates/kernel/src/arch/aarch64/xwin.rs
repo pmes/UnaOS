@@ -381,6 +381,7 @@ pub unsafe fn slot_free(s: usize) {
     if !known(s) {
         return;
     }
+    crate::usermap::slot_free(s);
     for i in XWIN_OFF / (512 * 4096)..XWIN_OFF / (512 * 4096) + XWIN_PTS {
         if unsafe { xl2(s).add(i).read_volatile() } == 0 {
             continue;
@@ -823,6 +824,7 @@ pub fn slot_tables_warm(s: usize) -> bool {
     for t in [&PAGES, &BRK, &BRK_LO, &BRK_MAX, &PLACED, &WINDOW_BASE] {
         t.warm(s);
     }
+    crate::usermap::warm(s);
     true
 }
 

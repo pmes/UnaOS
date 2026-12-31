@@ -2613,6 +2613,10 @@ fn syscall_dispatch_inner(nr: u64, a0: u64, a1: u64, a2: u64, a3: u64) -> i64 {
         una_abi::SYS_FUTEX_WAIT_FOR => crate::threads::sys_futex_wait_for(a0, a1, a2),
         una_abi::SYS_THREAD_DETACH => crate::threads::sys_thread_detach(a0),
         una_abi::SYS_QUERY_NUM => crate::threads::sys_query_num(a0),
+        una_abi::SYS_MAP => crate::usermap::sys_map(a0, a1, a2),
+        una_abi::SYS_UNMAP => crate::usermap::sys_unmap(a0, a1),
+        una_abi::SYS_PROTECT => crate::usermap::sys_protect(a0, a1, a2),
+        una_abi::SYS_MAP_FILE => crate::usermap::sys_map_file(a0, a1, a2, a3),
         SYS_INPUT_POLL => sys_input_poll(),
         SYS_INPUT_WAIT => sys_input_wait(),
         // PULSE-1: the per-core load sample. Unconditional for the same reason the window verbs are —
@@ -2977,6 +2981,10 @@ enum UserAccess {
 /// `#[must_use]` so a caller cannot silently ignore the verdict.
 #[must_use]
 fn user_range_ok(ptr: u64, len: u64, access: UserAccess) -> Result<(), i64> {
+    if super::umem::holds(ptr) {
+        // NATIVEMEMORY: the program's maps; what was not touched yet is filled here, before the caller copies.
+        return if crate::usermap::back(ptr, len, access == UserAccess::Write) { Ok(()) } else { Err(EFAULT) };
+    }
     let lo = match access {
         UserAccess::Read => USER_BASE,                 // the RO code page is a legal read source
         UserAccess::Write => USER_BASE + PAGE_SIZE,    // fast reject only — page 0 is RO in every layout
@@ -8983,7 +8991,7 @@ fn sys_thread_spawn(entry: u64, sp: u64, arg: u64, place: u64) -> i64 {
     } else {
         caller_cpu
     };
-    crate::threads::start(entry, sp, arg, 0, cpu)
+    crate::threads::start(entry, sp, arg, 0, cpu, (0, 0))
 }
 
 /// NATIVETHREADS: the calling program: its slot and that slot's generation.
@@ -9049,6 +9057,7 @@ fn sys_thread_join(handle: u64) -> i64 {
 /// arm performs on the `Proc` row, which a worker thread does not own.
 fn sys_thread_exit() -> i64 {
     THREADS_EXITED.fetch_add(1, Ordering::AcqRel);
+    crate::threads::leaving();
     crate::arch::sched::exit() // diverges
 }
 
@@ -30473,7 +30482,7 @@ fn proc_reserve_grow() -> Option<usize> {
 /// WINDOWCAP3: allocate every per-slot sidecar row of slot `s` at its claim (`memory::alloc_user_space`,
 /// process context) — an ISR or the input router indexing a claimed slot never allocates.
 pub fn slot_tables_warm(s: usize) {
-    crate::handle::warm(s); crate::fs::battery::slot_claimed(s); // FIXTURESAFE (SR10275): is this slot the boot battery's?
+    crate::handle::warm(s); crate::usermap::warm(s); crate::fs::battery::slot_claimed(s); // FIXTURESAFE (SR10275): is this slot the boot battery's?
     SLOT_DETACHED.warm(s);
     #[cfg(feature = "wc")]
     SLOT_NO_AUTOFOCUS.warm(s);

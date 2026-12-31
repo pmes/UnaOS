@@ -3909,14 +3909,53 @@ pub struct ThreadStart {
     pub arg: u64,
     /// Its thread pointer ([`SYS_THREAD_PTR`]); 0 for none.
     pub tp: u64,
-    /// Memory the kernel unmaps when the thread is off its stack, before a join returns: the whole of what
-    /// SYS_MEM_MAP gave for the stack. `map_len` 0 for none.
+    /// Whole pages of [`SYS_MAP`]'s memory that the kernel unmaps when the thread ends with SYS_THREAD_EXIT and is off
+    /// its stack, before a join returns; joined, detached or neither. `map_len` 0 for none.
     pub map_addr: u64,
     pub map_len: u64,
     /// 0. Any other value is `-EINVAL`.
     pub flags: u64,
 }
 const _: () = assert!(core::mem::size_of::<ThreadStart>() == 56);
+
+// =================================================================================================
+// NATIVEMEMORY — memory a native program asks for by the page: anonymous, or a file's.
+//   where    x86_64: MAP_BASE_X86..MAP_END_X86, 504 GiB: the program's own 512 GiB (one entry of the top table) above the
+//            window, the args page and the surfaces, which lie in its first 2 GiB. aarch64: MAP_BASE_ARM..MAP_END_ARM,
+//            29 GiB: addresses have 39 bits there, and the machine's own memory is mapped below 480 GiB under every
+//            program. The kernel chooses the address, the lowest hole that is long enough.
+//   cost     memory with a right is counted against the program when the right is given, whole, with its page tables:
+//            `-ENOMEM` is the call's answer, a later touch does not fail for it. Pages are filled at the first touch.
+//            Memory without rights (PROT_NONE) costs nothing but the addresses. It all goes back when the program ends.
+//   rights   PROT_READ, PROT_WRITE (reads too), PROT_EXEC (reads too), or PROT_NONE. Write and run together is `-EINVAL`.
+//            Memory that was written may become PROT_EXEC: the kernel makes the instruction caches agree on every core
+//            (a program cannot do that itself on aarch64), here and for files.
+//   first stack   USER_STACK_MAIN bytes at the top of the area, over a page that is never there. Counted as it is touched.
+// =================================================================================================
+/// `SYS_MAP(0, len, prot) -> address / -errno` — `len` bytes, rounded up to whole pages, all zero.
+pub const SYS_MAP: u64 = 95;
+/// `SYS_UNMAP(addr, len) -> 0 / -EINVAL` — whole pages, any that are mapped: a part of a map, or a range over the border
+/// of maps that lie side by side. A page in it that is not mapped: `-EINVAL`, and nothing is done.
+pub const SYS_UNMAP: u64 = 96;
+/// `SYS_PROTECT(addr, len, prot) -> 0 / -errno` — the rights of whole pages; the range as in [`SYS_UNMAP`]. PROT_NONE gives
+/// the pages back and keeps the addresses: what was there is gone, and they are zero (or the file's) when a right is given again.
+pub const SYS_PROTECT: u64 = 97;
+/// `SYS_MAP_FILE(handle, offset, len, prot) -> address / -errno` — the file's bytes from `offset`, a multiple of
+/// [`MAP_PAGE`]. The handle was opened to read, and may be closed after. What is written is the program's own and never
+/// reaches the file. Bytes after the file's end in its last page are zero; a page wholly after it is `-EINVAL`. The map
+/// keeps the file: a new file under its name, or its removal, changes nothing. A page that cannot be read when it is
+/// touched, or that the file no longer has, ends the program as a fault.
+pub const SYS_MAP_FILE: u64 = 98;
+pub const MAP_PAGE: u64 = 4096;
+pub const PROT_NONE: u64 = 0;
+pub const PROT_READ: u64 = 1;
+pub const PROT_WRITE: u64 = 2;
+pub const PROT_EXEC: u64 = 4;
+pub const MAP_BASE_X86: u64 = USER_BASE_X86 + (8 << 30);
+pub const MAP_END_X86: u64 = USER_BASE_X86 + (512 << 30);
+pub const MAP_BASE_ARM: u64 = 483 << 30;
+pub const MAP_END_ARM: u64 = 512 << 30;
+pub const USER_STACK_MAIN: u64 = 8 << 20;
 
 // =================================================================================================
 // NATIVEFILE — HANDLES, FILES AND FOLDERS FOR NATIVE PROGRAMS (numbers 100..=119 are this block's).
