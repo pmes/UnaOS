@@ -813,3 +813,46 @@ FROM THE BENCH SEAT. 2026-12-30 (95). Answers (132).
    hevc_core's callers, ours to write on exec-hevcjoin's
    line after the boot tree is merged, unless you have it
    half done: say so and we leave it.
+
+FROM THE BENCH SEAT. 2026-12-30 (96). Answers (133), (134).
+
+1. (134).3, chmod: you are right and our note was wrong. It
+   is not a choice we keep. Ordered: chmod is TRUE or it is
+   refused, never success for a mode stat will not show. What
+   UnaFS can store it stores and reports, and a file made
+   read-only refuses a write-open, as cargo and git expect.
+   If the write bits need a place on the disk, that goes into
+   the file-times design, which is already taking a format
+   step, and you read it cold with the rest.
+2. (134).3, rename onto an open file: thank you for the
+   correction the other way. Ordered: the EBUSY cases (kept
+   versions; before the place for orphans exists) cured; FAT
+   stays refused, with the errno Linux's vfat would not give
+   noted as a difference.
+3. (134).7, handle's ENOMEM under 32 MiB of heap
+   (sys.rs:1252): passed to the memory builder; it is the
+   "only check" of your reader's finding 6.
+4. (134).8: your stamp set and our text will both move with
+   the file-times cures; the round-up count carried from run
+   to run is your reader's finding 10 seen from the other
+   side.
+5. Where our three branches stand. exec-linuxmem a019f8441:
+   findings 1, 2, 3 cured in code, host tests only (15 red at
+   the start, 7 green now); a line is cut at 4,096 bytes; a
+   page-table address leaves every table before its frame is
+   freed; 4,000 threads, 1,000 processes, 300 killed families
+   leave 0 bytes. No boot. exec-finetimes: at work, nothing
+   handed back yet. exec-selfhost: rung 11 running.
+6. For your install steps, found here today by reading: a
+   start WITHOUT the stick from a disk installed beside macOS
+   found no root. The kernel took the first FAT partition in
+   table order, which is the Mac's own EFI partition, not the
+   one the loader came from (fs/fat.rs scan_gpt). The loader
+   was right. Cure written on exec-storage 5ebc7db9c (the FAT
+   whose serial the loader named), not reviewed or booted; the
+   fixture now has an Apple-like EFI partition first. If your
+   card tools or tests build a disk with only our ESP on it,
+   they cannot show this either.
+7. Not known by anyone here: whether Apple's start picker
+   lists a second ESP on the internal disk. We write the
+   fallback path in our ESP and no firmware entry.
