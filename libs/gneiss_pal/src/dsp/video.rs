@@ -136,6 +136,12 @@ pub trait VideoDecoder: Send {
     fn take_lost(&mut self) -> Option<DecodeError> {
         None
     }
+    /// How many pictures were lost so far (SR10876): torn, refused, or in need of a lost one. A `decode` that gives nothing and raises this is a
+    /// packet whose picture is lost: the film goes on, and the last picture stands. A decoder that ends the film at a broken packet
+    /// ([`DecodeError::Corrupt`]) has none to count.
+    fn lost_pictures(&self) -> u64 {
+        0
+    }
     /// Forget all state (after a seek; the next packet is a keyframe).
     fn reset(&mut self) {}
     /// True when frames are the codec's real output; false for a stand-in (the test pattern

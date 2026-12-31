@@ -36,6 +36,8 @@ pub struct DecodeSwap {
     built: u32,
     /// The open's in-band set index (built at the first reseed, or handed in by [`DecodeSwap::with_index`]).
     index: Option<Arc<SetIndex>>,
+    /// SR10876: the pictures lost since the last good one (what is said once at the first, and once when they are back).
+    lost: u64,
     /// SWAPBACK-CACHESIZE (SR388): the parked-decoder depth, 0 = [`SPAN_CACHE`] ([`DecodeSwap::set_cache_depth`]).
     depth: usize,
 }
@@ -65,7 +67,8 @@ pub enum Swap {
 pub struct Decoded {
     pub frames: Vec<Frame>,
     pub swap: Option<Swap>,
-    /// CODECSIZE (SR10640): the packet was too heavy and is left out: the last picture stands again at this time (ns).
+    /// The packet's picture is lost: too heavy and left out (CODECSIZE SR10640), torn, or in need of a lost one (SR10876). The last picture stands
+    /// again at this time (ns).
     pub again: Option<i64>,
 }
 
@@ -80,13 +83,14 @@ impl DecodeSwap {
         if p.keyframe {
             if let Some(mut real) = self.parked.take() {
                 self.last_at = Some(track.to_ns(p.dts));
+                let lost = real.lost_pictures();
                 match real.decode(p) {
-                    Ok(f) => {
+                    Ok(f) if real.lost_pictures() == lost => {
                         *dec = real;
                         log::info!("[STRIA] :: video decode: swapped back at {}", track.to_ns(p.pts));
                         return Ok(Decoded { frames: f.into_iter().collect(), swap: Some(Swap::Back), again: None });
                     }
-                    Err(_) => {
+                    _ => {
                         real.reset();
                         self.parked = Some(real);
                     }
@@ -96,8 +100,20 @@ impl DecodeSwap {
         if dec.is_real() {
             self.last_at = Some(track.to_ns(p.dts));
         }
+        let before = dec.lost_pictures();
         match dec.decode(p) {
-            Ok(f) => Ok(Decoded { frames: f.into_iter().collect(), swap: None, again: None }),
+            Ok(f) => {
+                let at = track.to_ns(p.pts);
+                let lost = dec.lost_pictures() - before;
+                if lost > 0 && self.lost == 0 {
+                    log::warn!("[STRIA] :: video decode: picture at {at} lost: the last one stands");
+                } else if lost == 0 && self.lost > 0 {
+                    log::warn!("[STRIA] :: video decode: pictures again at {at}, lost={}", self.lost);
+                    self.lost = 0;
+                }
+                self.lost += lost;
+                Ok(Decoded { frames: f.into_iter().collect(), swap: None, again: (lost > 0).then_some(at) })
+            }
             // as STRIA.ELF does (user-stria media.rs `VDec::decode`): no stand-in, no reset, the next packet as it comes
             Err(DecodeError::Heavy(why)) => {
                 let at = track.to_ns(p.pts);
@@ -204,6 +220,7 @@ impl DecodeSwap {
         self.parked = None;
         self.seeded = Some(want_key);
         self.last_at = None;
+        self.lost = 0;
         Some(hit)
     }
 

@@ -194,6 +194,19 @@ pub struct Report {
     pub pcm_frames: u64,
     /// The render's reels on the silent audio stand-in (the face fills it).
     pub stand_in_audio: u32,
+    /// SR10876: the frames that stand for lost pictures of the film: the one before them, or black (the face fills it, and says so).
+    pub lost_pictures: u64,
+}
+
+impl Report {
+    /// What an export that met a loss says at the end of its line; nothing without one.
+    pub fn lost_words(&self) -> alloc::string::String {
+        match self.lost_pictures {
+            0 => Default::default(),
+            1 => "; 1 frame stands for a lost picture of the film".into(),
+            n => alloc::format!("; {n} frames stand for lost pictures of the film"),
+        }
+    }
 }
 
 /// The face's directory: every file a demux_core `build::Sink`.

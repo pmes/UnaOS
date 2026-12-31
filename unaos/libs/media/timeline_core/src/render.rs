@@ -65,6 +65,10 @@ pub trait Picture: Clone {
     fn rgba_owned(&self) -> Option<alloc::vec::Vec<u8>> {
         None
     }
+    /// SR10876: the source's own picture here was lost, and this is the last good one again (or black, where none was).
+    fn lost(&self) -> bool {
+        false
+    }
     /// STRIAEXPORT (SR1365): the picture as 8-bit 4:2:0 planes with its colour, when it is one; `None` (default): RGBA only.
     fn planes(&self) -> Option<Planes<'_>> {
         None
@@ -353,6 +357,8 @@ pub struct Report {
     pub stand_in_audio: u32,
     /// Steps a clock found late: their runs advanced, nothing converted or shown.
     pub dropped: u64,
+    /// SR10876: pictures of a source a step used that stand for lost ones ([`Picture::lost`]): what an export must tell of.
+    pub lost_pictures: u64,
 }
 
 /// The face's choices.

@@ -67,9 +67,16 @@ pub(crate) struct Fitted {
     now: (u32, u32),
     rgba: Vec<u8>,
     dst: yuv_core::scale::Rect,
+    lost: bool,
 }
 
 impl<P: Picture> Held<P> {
+    fn lost(&self) -> bool {
+        match self {
+            Held::Src(p, _) => p.lost(),
+            Held::Fit(f) => f.lost,
+        }
+    }
     fn pts_ns(&self) -> i64 {
         match self {
             Held::Src(p, _) => p.pts_ns(),
@@ -107,13 +114,13 @@ fn fit_pic<P: Picture>(p: &P, d: Dims, fit: SizePolicy, w: u32, h: u32, budget: 
     p.rgba_into(&mut full);
     let whole = yuv_core::scale::Rect { w: w as usize, h: h as usize, x: 0, y: 0 };
     if (sw, sh) == (w, h) {
-        return Ok(Fitted { pts: p.pts_ns(), now: (sw, sh), rgba: full, dst: whole });
+        return Ok(Fitted { pts: p.pts_ns(), now: (sw, sh), rgba: full, dst: whole, lost: p.lost() });
     }
     let dst = fit.place(sw as usize, sh as usize, w as usize, h as usize).dst;
     let mut c = Canvas::new(w, h, Order::Rgba);
     c.rect(0, 0, w as i64, h as i64, FIELD);
     fit_blit(&mut c, &Still { width: sw, height: sh, rgba: full }, w, h, fit, live); // RESAMPLE-AREA (SR1412)
-    Ok(Fitted { pts: p.pts_ns(), now: (sw, sh), rgba: c.px, dst })
+    Ok(Fitted { pts: p.pts_ns(), now: (sw, sh), rgba: c.px, dst, lost: p.lost() })
 }
 
 /// The runs a step decodes on.
@@ -352,6 +359,7 @@ fn frame<S: Source>(cx: &mut Cx, slot: &mut Option<Run<S::V>>, src: &mut S, id: 
         r.growing = growing; // LIVEGROW (SR1431): this call's answer
     }
     if let Some(p) = back(cx, slot, src, id, src_t, seek)? {
+        cx.report.lost_pictures += p.lost() as u64;
         return Ok(Shot::Pic(p));
     }
     let target = tl.tb.to_ns(src_t);
@@ -378,6 +386,7 @@ fn frame<S: Source>(cx: &mut Cx, slot: &mut Option<Run<S::V>>, src: &mut S, id: 
     if r.v.stood_in() {
         src.event(Event::StandIn(id));
     }
+    cx.report.lost_pictures += f.as_ref().is_ok_and(|p| p.lost()) as u64;
     f.map(Shot::Pic)
 }
 

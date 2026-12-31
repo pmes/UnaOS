@@ -77,7 +77,10 @@ impl VideoDecoder for HevcDecoder {
             }
         };
         self.film.spent(self.dec.work_done());
-        r.map_err(map_err)?;
+        match r.map_err(map_err) {
+            Err(DecodeError::Corrupt(_)) if self.dec.goes_on() => {} // it cost a picture, or none, and not the film (SR10876)
+            r => r?,
+        }
         // one a packet: the others wait in the core's queue, which its budget counts (SR2108)
         Ok(self.dec.next_frame().map(to_frame))
     }
@@ -92,6 +95,10 @@ impl VideoDecoder for HevcDecoder {
 
     fn take_lost(&mut self) -> Option<DecodeError> {
         self.dec.take_lost().map(map_err)
+    }
+
+    fn lost_pictures(&self) -> u64 {
+        self.dec.lost_pictures()
     }
 
     fn reset(&mut self) {

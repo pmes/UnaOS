@@ -26,6 +26,8 @@ pub(crate) struct HostPic {
     /// PLAYERFACE (SR1454): the real decoder made it, and (the Player's runs) where its presentation says so.
     real: bool,
     shown: Option<Arc<std::sync::atomic::AtomicU8>>,
+    /// SR10876: it stands for a lost one.
+    lost: bool,
 }
 
 impl HostPic {
@@ -38,6 +40,9 @@ impl HostPic {
 }
 
 impl timeline_core::render::Picture for HostPic {
+    fn lost(&self) -> bool {
+        self.lost
+    }
     fn pts_ns(&self) -> i64 {
         self.at
     }
@@ -74,7 +79,7 @@ impl timeline_core::render::VideoRun for Vid {
     type Pic = HostPic;
     fn pull(&mut self) -> Result<Option<HostPic>, timeline_core::render::Error> {
         let f = Vid::pull(self).map_err(|e| if std::mem::take(&mut self.busy) { timeline_core::render::Error::Growing { src: self.src, what: timeline_core::render::NOT_YET } } else { to_core(e) })?;
-        Ok(f.map(|(f, at)| HostPic { f, at, colour: self.track.colour, chroma: gneiss_pal::dsp::video::chroma_of(&self.track), planes: self.planes, real: self.last_real, shown: self.shown.clone() }))
+        Ok(f.map(|(f, at)| HostPic { f, at, colour: self.track.colour, chroma: gneiss_pal::dsp::video::chroma_of(&self.track), planes: self.planes, real: self.last_real, shown: self.shown.clone(), lost: self.last_lost }))
     }
     fn track_size(&self) -> (u32, u32) {
         (self.track.width, self.track.height)
@@ -735,6 +740,9 @@ impl Media {
         let mut v = Vid::open(self, src, 0).ok()?;
         for _ in 0..16 {
             if let Some((f, _)) = v.pull().ok()? {
+                if v.last_lost {
+                    continue; // SR10876: black in place of a lost one has no size of its own
+                }
                 let s = picture_side_bound(f.width, f.height)?;
                 log::info!("[STRIA] :: reel={} states no size: sized {}x{} by its first picture", src.0, s.0, s.1);
                 return Some(*self.pic_size.get_or_init(|| s));

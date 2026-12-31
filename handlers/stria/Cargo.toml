@@ -51,3 +51,6 @@ demux_core = { path = "../../unaos/libs/media/demux_core", features = ["testkit"
 budget_core = { path = "../../unaos/libs/sys/budget_core", features = ["std"] }
 # CODECSIZE (LEDGER SR10639): tests/stria_desk.rs runs its edit worker and its event store the same way.
 una-abi = { path = "../../unaos/crates/una-abi" }
+# SR10876: tests/lost_pictures.rs writes its H.265 films with hevc_core's own test kit, by path (it names both crates).
+hevc_core = { path = "../../unaos/libs/media/hevc_core" }
+h264_core = { path = "../../unaos/libs/media/h264_core" }

@@ -184,6 +184,7 @@ fn main() {
                 die(format!("{stem}: {e}"));
             }
             files.rgba.flush().and_then(|_| files.pcm.flush()).unwrap_or_else(|e| die(format!("{stem}: {e}")));
+            if r.lost_pictures > 0 { eprintln!("nle: pictures lost={}", r.lost_pictures); } // SR10876
             println!(
                 "{{\"frames\":{},\"w\":{},\"h\":{},\"pcm_frames\":{},\"rate\":{},\"channels\":{},\"seeks\":{},\"runup\":{},\"fnv\":\"{:016x}\"}}",
                 r.frames, r.width, r.height, r.pcm_frames, r.rate, r.channels, r.seeks, r.runup_frames, files.fnv
@@ -226,6 +227,7 @@ fn export_verb(tl: &Timeline, range: std::ops::Range<i64>, sources: &Sources, di
     let span = range.clone(); // STRIAEXPORTCHAPTERSCLI (SR9136): the range kept before the export moves `range`; CHAPTERS-AFTER-WALK (SR1556): its chapters are taken after the export walked
     let r = if video == "png" { png_export(tl, range, sources, dir, aud, (container, fragmented)) } else if matches!(video, "i420" | "y4m") { planar_export(tl, range, sources, dir, video, aud, (container, fragmented)) } else { stria::nle_export::export_as_with_layout(tl, range, sources, std::path::Path::new(dir), enc, aud, container, fragmented, &mut |_, _| Ok(())).unwrap_or_else(|e| die(e.to_string())) }; // ADOPTPNG (SR405) / NLERAWEXPORT (SR689): their arms (file tail); STRIAEXPORTWORDS (SR1419): the layout on every arm
     if r.stand_in_audio > 0 { eprintln!("nle: audio stand-in reels={}", r.stand_in_audio); } // NLESTANDINAUDIOEDITOR (SR713): reels whose audio rendered as the silent stand-in
+    if r.lost_pictures > 0 { eprintln!("nle: export{}", r.lost_words()); } // SR10876
     let chapters = sources.with_walked_chapters(tl).unwrap_or_else(|e| die(e.to_string())).chapters(span); let ch = stria::nle_face::chapters_done(std::path::Path::new(dir), &chapters); if !ch.is_empty() { eprintln!("nle: {}", ch.trim_start_matches(", ")); } // STRIAEXPORTCHAPTERSCLI (SR9136): the face's ONE sidecar writer: `<dir>/chapters.txt` on a finished export with a marker in range
     if let (TwoPass::Pass1(f), Some(s)) = (&c.two_pass, &kept) { write_pass1(f, &s.borrow(), tl); } // H264ENCTWOPASSFILE (SR719): pass 1's records to `--stats` (file tail)
     println!(

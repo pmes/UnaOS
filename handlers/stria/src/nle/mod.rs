@@ -96,6 +96,8 @@ pub struct RenderReport {
     pub stopped: Option<i64>,
     /// NLESTANDINAUDIOEDITOR (SR713): the reels whose audio played media.rs's silent stand-in (`AudioSwap`: no decoder, or parked after a refused packet), each counted once.
     pub stand_in_audio: u32,
+    /// SR10876: pictures shown that stand for lost ones ([`timeline_core::render::Report::lost_pictures`]).
+    pub lost_pictures: u64,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -418,13 +420,14 @@ fn samples(ns: i64, rate: u32) -> i64 {
     (if n >= 0 { (n + 500_000_000) / 1_000_000_000 } else { (n - 500_000_000) / 1_000_000_000 }) as i64
 }
 
-/// CODECSIZE (SR10640): what stands where a run's very first packet was too heavy: grey, in the track's shape.
-fn grey(t: &Track, pts_ns: i64) -> Frame {
+/// What stands where a run's very first pictures are lost (SR10876, and CODECSIZE SR10640): nothing, which is black, in the track's shape.
+fn black(t: &Track, pts_ns: i64) -> Frame {
     let s = (0..16).find(|s| t.width.max(t.height) >> s <= 256).unwrap_or(16);
     let (w, h) = ((t.width >> s).max(1), (t.height >> s).max(1));
     let (cw, ch) = (w.div_ceil(2) as usize, h.div_ceil(2) as usize);
     let of = |n: usize| vec![128u8; n];
-    Frame { width: w, height: h, pts_ns, pixels: gneiss_pal::dsp::video::Pixels::I420 { y: of(w as usize * h as usize), u: of(cw * ch), v: of(cw * ch), y_stride: w as usize, uv_stride: cw } }
+    let y = vec![16u8; w as usize * h as usize];
+    Frame { width: w, height: h, pts_ns, pixels: gneiss_pal::dsp::video::Pixels::I420 { y, u: of(cw * ch), v: of(cw * ch), y_stride: w as usize, uv_stride: cw } }
 }
 
 /// A video decode run from one keyframe.
@@ -442,6 +445,10 @@ pub(crate) struct Vid {
     pending: VecDeque<Result<Frame, i64>>,
     /// CODECSIZE (SR10640): the last picture handed out: what an `Err(time)` in `pending` shows again.
     held: Option<Arc<Frame>>,
+    /// SR10876: the lost pictures' times that are not in `pending` yet, each with the packets read since ([`Vid::stand`]); whether the last picture
+    /// handed out stands for a lost one.
+    lost: Vec<(i64, usize)>,
+    pub(crate) last_lost: bool,
     /// PLAYERFACE (SR1454): per pending frame, whether the real decoder made it (not the stand-in); the last popped one's.
     pending_real: VecDeque<bool>,
     last_real: bool,
@@ -483,20 +490,35 @@ impl Vid {
         if let Some(hit) = swap.reseed(&mut dec, track, &cursor, origin + key_ns) { // SWAPBACKSEEK (SR353): the run's keyframe with every set in effect there
             log::info!("[STRIA] :: nle reseed reel={} cache={}", src.0, if hit { "hit" } else { "miss" });
         }
-        Ok(Vid { origin, track_id: track.id, cursor, track: track.clone(), swap, stood_in: !dec.is_real(), park: m.park.clone(), dec, pending: VecDeque::new(), held: None, pending_real: VecDeque::new(), last_real: true, shown: None, busy_waits: false, busy: false, src, live: m.live.clone().map(|s| LiveRun::new(s, i, origin + key_ns)), done: false, proxied: false, planes: false })
+        Ok(Vid { origin, track_id: track.id, cursor, track: track.clone(), swap, stood_in: !dec.is_real(), park: m.park.clone(), dec, pending: VecDeque::new(), held: None, lost: Vec::new(), last_lost: false, pending_real: VecDeque::new(), last_real: true, shown: None, busy_waits: false, busy: false, src, live: m.live.clone().map(|s| LiveRun::new(s, i, origin + key_ns)), done: false, proxied: false, planes: false })
     }
+    /// SR10876: the lost pictures due before the picture at `until` (`None`: before any that can still come) take their place in `pending`, in order: a
+    /// time that goes backwards would hide good pictures. No H.26x stream holds more than 16 back (A.4.2), so one 16 packets old is due.
+    fn stand(&mut self, until: Option<i64>, real: bool) {
+        self.lost.sort_unstable();
+        while let Some(&(at, age)) = self.lost.first() {
+            if !(age >= 16 || until.is_some_and(|t| at < t)) {
+                break;
+            }
+            self.lost.remove(0);
+            self.pending.push_back(Err(at));
+            self.pending_real.push_back(real);
+        }
+    }
+
     /// The next picture and its time.
     fn pull(&mut self) -> Result<Option<(Arc<Frame>, i64)>, RenderError> {
         loop {
             if let Some(f) = self.pending.pop_front() {
                 self.last_real = self.pending_real.pop_front().unwrap_or(true);
+                self.last_lost = f.is_err();
                 let (f, at) = match (f, &self.held) {
                     (Ok(f), _) => {
                         let at = f.pts_ns;
                         (Arc::new(f), at)
                     }
                     (Err(at), Some(last)) => (last.clone(), at),
-                    (Err(at), None) => (Arc::new(grey(&self.track, at)), at),
+                    (Err(at), None) => (Arc::new(black(&self.track, at)), at),
                 };
                 self.held = Some(f.clone());
                 return Ok(Some((f, at)));
@@ -519,8 +541,14 @@ impl Vid {
                     let d = self.swap.decode(&mut self.dec, &self.track, &p).map_err(|e| RenderError::Decode(e.to_string()))?;
                     self.stood_in |= d.swap == Some(Swap::ToStandIn);
                     let real = self.dec.is_real();
-                    self.pending_real.extend(d.frames.iter().map(|_| real).chain(d.again.map(|_| real)));
-                    self.pending.extend(d.frames.into_iter().map(Ok).chain(d.again.map(Err)));
+                    self.lost.iter_mut().for_each(|l| l.1 += 1);
+                    self.lost.extend(d.again.map(|at| (at, 0)));
+                    for f in d.frames {
+                        self.stand(Some(f.pts_ns), real);
+                        self.pending.push_back(Ok(f));
+                        self.pending_real.push_back(real);
+                    }
+                    self.stand(None, real);
                 }
                 Some(_) => {}
                 None if self.live.is_some() => match self.live.as_mut().expect("live").resume(&mut self.cursor) {
@@ -539,8 +567,12 @@ impl Vid {
                     if let Some(e) = self.dec.take_lost() {
                         log::warn!("[STRIA] :: video decode: a picture lost at the stream's end: {e}");
                     }
-                    self.pending_real.extend(tail.iter().map(|_| real));
-                    self.pending.extend(tail.into_iter().map(Ok));
+                    for f in tail {
+                        self.stand(Some(f.pts_ns), real);
+                        self.pending.push_back(Ok(f));
+                        self.pending_real.push_back(real);
+                    }
+                    self.stand(Some(i64::MAX), real);
                 }
             }
         }
@@ -705,6 +737,7 @@ pub fn render(tl: &Timeline, range: std::ops::Range<i64>, sources: &Sources, sin
     r.seeks = rr.report().seeks;
     r.stand_in_audio = rr.report().stand_in_audio; // NLESTANDINAUDIOEDITOR (SR713): the reels whose audio played the silent stand-in, each once (the engine counts them)
     r.runup_frames = rr.report().runup_frames;
+    r.lost_pictures = rr.report().lost_pictures;
     Ok(r)
 }
 

@@ -1,0 +1,161 @@
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// Copyright (C) 2026 The Architect & Una
+//
+//! SR10876: an H.265 film with a torn picture goes on, in the Player, the render and the export: the last good picture is held, the sound and the
+//! clock run, and who asked is told how many were lost.
+
+mod common;
+#[path = "common/hevc_film.rs"]
+mod hevc_film;
+
+use std::sync::{Arc, Mutex};
+
+use common::SharedFeed;
+use gneiss_pal::dsp::avsync::ManualTime;
+use hevc_film::{film, pcm, reordered};
+use stria::media::{Player, Tick};
+use stria::nle::{RenderError, RenderReport, RenderSink, Sources, render};
+use timeline_core::render::FrameSink;
+
+#[derive(Default)]
+struct Got(Vec<Vec<u8>>, usize);
+impl RenderSink for Got {
+    fn frame(&mut self, _: i64, _: u32, _: u32, rgba: &[u8]) {
+        self.0.push(rgba.to_vec());
+    }
+    fn pcm(&mut self, _: i64, _: u32, _: u16, s: &[f32]) {
+        self.1 += s.len();
+    }
+}
+
+fn rendered(n: usize, torn: &dyn Fn(usize) -> bool) -> (Got, Result<RenderReport, RenderError>) {
+    render_of(n, &film(n, torn))
+}
+
+fn render_of(n: usize, film: &[u8]) -> (Got, Result<RenderReport, RenderError>) {
+    let (tl, src) = Sources::from_media("A", film, 25).unwrap().unwrap();
+    let mut got = Got::default();
+    let r = render(&tl, 0..n as i64, &src, &mut got);
+    (got, r)
+}
+
+/// What stands at place `k` of a film that lost `lost`: the picture's own number, that of the last good one, or none (black).
+fn stands(k: usize, lost: &std::ops::Range<usize>) -> Option<usize> {
+    if lost.contains(&k) { lost.start.checked_sub(1) } else { Some(k) }
+}
+
+const CASES: [(&str, usize, std::ops::Range<usize>); 4] = [("mid-group", 13, 13..20), ("an IDR", 10, 10..20), ("the first", 0, 0..10), ("the last group", 25, 25..30)];
+
+#[test]
+fn a_render_holds_the_last_good_picture() {
+    let clean = rendered(30, &|_| false);
+    clean.1.unwrap();
+    let black = [0u8, 0, 0, 255].repeat(32 * 32);
+    for (what, at, lost) in CASES {
+        let (got, r) = rendered(30, &|k| k == at);
+        let r = r.unwrap_or_else(|e| panic!("{what}: {e}"));
+        assert_eq!((got.0.len(), got.1), (30, clean.0.1), "{what}: every frame, and all the sound");
+        for (k, f) in got.0.iter().enumerate() {
+            assert!(*f == *stands(k, &lost).map_or(&black, |g| &clean.0.0[g]), "{what}: frame {k} is {:?}", &f[..4]);
+        }
+        assert_eq!(r.lost_pictures, lost.len() as u64, "{what}");
+        let _ = r;
+    }
+}
+
+/// Pictures coded out of order: the lost ones take their places in the film's order, and none that is good is hidden by them.
+#[test]
+fn a_loss_among_reordered_pictures_keeps_the_order() {
+    let clean = render_of(30, &reordered(30, &|_| false)).0;
+    assert_eq!(clean.0.len(), 30);
+    // One that others need (and the one coded after it is shown before it); one nobody needs; one of the last group; the group's first.
+    for (at, lost) in [(14, 13..20), (13, 13..14), (28, 27..30), (29, 29..30), (20, 20..30), (0, 0..10)] {
+        let (got, r) = render_of(30, &reordered(30, &|k| k == at));
+        let r = r.unwrap_or_else(|e| panic!("{at}: {e}"));
+        assert_eq!(got.0.len(), 30, "{at}");
+        for (k, f) in got.0.iter().enumerate() {
+            match stands(k, &lost) {
+                Some(g) => assert!(*f == clean.0[g], "torn {at}: frame {k} is {:?}, not {g}", &f[..4]),
+                None => assert_eq!(f[..4], [0, 0, 0, 255], "torn {at}: frame {k}"),
+            }
+        }
+        assert_eq!(r.lost_pictures, lost.len() as u64, "{at}");
+        let _ = r;
+    }
+}
+
+struct Shown(Vec<(i64, i64, Vec<u8>)>, i64);
+impl FrameSink for Shown {
+    fn present(&mut self, pts_ns: i64, _: u32, _: u32, rgba: &[u8]) {
+        self.0.push((pts_ns, self.1, rgba.to_vec()));
+    }
+}
+
+/// The Player on the sound's clock: every picture's time is met, the sound is whole, and the count is told.
+#[test]
+fn the_player_goes_on_over_a_loss() {
+    let clean = rendered(30, &|_| false).0;
+    let black = [0u8, 0, 0, 255].repeat(32 * 32);
+    for (what, at, lost) in CASES {
+        let time = ManualTime::new();
+        let (node, feed) = resonance::stream_pair_channels(48_000, 2, 24_000);
+        let mut graph = resonance::AudioGraph::new(48_000.0);
+        graph.add_node(Box::new(node));
+        let mut p = Player::open(film(30, &|k| k == at), Arc::new(time.clone()), Some(Box::new(SharedFeed(Arc::new(Mutex::new(feed))))), 60).unwrap();
+        p.play();
+        let (mut sink, mut played, mut owed, mut ended) = (Shown(Vec::new(), 0), Vec::new(), 0, false);
+        for _ in 0..150 {
+            sink.1 = p.clock_ns();
+            ended = p.tick(&mut sink) == Tick::Ended;
+            if ended {
+                break;
+            }
+            time.advance(16_666_667);
+            owed += 800;
+            while owed >= resonance::BLOCK_SIZE {
+                played.extend(graph.process_stereo().0.iter().map(|&x| (x * 32768.0).round() as i16));
+                owed -= resonance::BLOCK_SIZE;
+            }
+        }
+        assert_eq!((ended, p.stopped()), (true, None), "{what}");
+        assert_eq!(sink.0.len(), 30, "{what}");
+        for (k, (pts, clock, rgba)) in sink.0.iter().enumerate() {
+            assert_eq!(*pts, k as i64 * 40_000_000, "{what}");
+            assert!((pts - clock).abs() <= 8_333_334, "{what}: picture {k} at {clock}");
+            assert!(*rgba == *stands(k, &lost).map_or(&black, |g| &clean.0[g]), "{what}: picture {k}");
+        }
+        let first = played.iter().position(|&x| x != 0).unwrap();
+        let want = pcm(30);
+        assert!(played[first..first + 50_000] == want[1..50_001], "{what}: the sound");
+        assert_eq!(p.info().lost_pictures, lost.len() as u64, "{what}");
+    }
+}
+
+/// An export that met a loss says so in its result; one that met none says nothing.
+#[test]
+fn an_export_tells_of_a_loss() {
+    use stria::nle_export::{AudioOut, I420Raw, export};
+    for (torn, words) in [(99, ""), (29, "; 1 frame stands for a lost picture of the film"), (13, "; 7 frames stand for lost pictures of the film")] {
+        let dir = std::env::temp_dir().join(format!("stria-lost-{}-{torn}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (tl, src) = Sources::from_media("A", &film(30, &|k| k == torn), 25).unwrap().unwrap();
+        let r = export(&tl, 0..30, &src, &dir, Box::new(I420Raw::default()), AudioOut::Wav).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(r.frames, 30);
+        assert_eq!(r.lost_words(), words);
+        let _ = words;
+    }
+}
+
+/// Every picture torn: a short film is black to its end, with its sound; a long one ends as a broken film does, past the decoder's bound.
+#[test]
+fn a_film_torn_all_through_ends() {
+    let (got, r) = rendered(30, &|_| true);
+    let r = r.unwrap();
+    assert!(got.0.len() == 30 && got.0.iter().all(|f| f[..4] == [0, 0, 0, 255]));
+    assert_eq!(r.lost_pictures, 30);
+    let _ = r;
+    let (got, r) = rendered(700, &|_| true);
+    assert!(matches!(r, Err(RenderError::Decode(_))), "{r:?}");
+    assert!((500..=600).contains(&got.0.len()), "{} frames", got.0.len());
+}
