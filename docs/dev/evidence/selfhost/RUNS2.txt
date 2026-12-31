@@ -844,3 +844,12 @@ Who has the name index (by reading, stage tip 09d974936):
   the 16 pages: both test programs gave back all of theirs (freed_kb=76 each, 19 of 19); the page count was the whole system's, and the
   only thing between the two readings is the notice "shell-run stopped", drawn by the desktop. Nobody's page count was printed, so that the
   desktop's heap took them is a reading, not a measurement. The test now counts only the slots that were empty before it began.
+
+== ar1 (clean checkout of ee305e497284, ./arroyo kernel8-test 300, QEMU raspi4b): MBENCH FAIL, 129/139 required, 11 forbidden.
+The relocated programs run on aarch64: ELFHELLO (entry 0x7840201248) exit=0 PASS, VUG (entry 0x784020277c) exit=0 with its checksum, STAT alive 40 frames.
+RED, and NATIVEPIE's own: `:: UVUG: SYS_THREAD_SPAWN denied a=14 b=14 workers=0`, threads=0 where the spec wants 2. aarch64's sys_thread_spawn took an entry
+in the classic 16 KiB window only; VUG's code is in the ELF window now. x86 asks user_range_ok; aarch64 does the same after this.
+`tests nativepie` typed at 143 s got no answer: the battery was still running at the 300 s wall. NOT RUN.
+K3-mount and chrome-truth were red in the last recorded Pi run as well (evidence/pikernel8test-1013/RUN2.md); pstrip and STACKS lines were not reached
+or not printed; ROOTACL (anon_write=ADMITTED) not looked into.
+elf_core host tests: 13 passed. Type-checks at ee305e497: x86, x86-tests, arm, baremetal-image, baremetal-unafs rc=0.
