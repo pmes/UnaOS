@@ -1,0 +1,25 @@
+N1 a new slot over a new one: new with mark 1, new without mark 0, the one before 17, not valid 103
+N1 a new slot over a new one (one bit let pass): new with mark 1, new without mark 0, the one before 17, not valid 103
+N1 a new slot over an old build's zeros: new with mark 1, new without mark 1, the one before 9, not valid 110
+N1 a new slot over an old build's zeros (one bit let pass): new with mark 1, new without mark 1, the one before 9, not valid 110
+N1 a new slot over an old build's UNAFSHS1: new with mark 1, new without mark 8, the one before 9, not valid 103
+N1 a new slot over an old build's UNAFSHS1 (one bit let pass): new with mark 1, new without mark 8, the one before 9, not valid 103
+N1 an old build's zeros over a new slot: new with mark 0, new without mark 1, the one before 17, not valid 103, of them valid to the old build itself 40
+N1 an old build's zeros over a new slot (one bit let pass): new with mark 0, new without mark 1, the one before 17, not valid 103, of them valid to the old build itself 40
+N1 an old build's UNAFSHS1 over a new slot: new with mark 0, new without mark 33, the one before 17, not valid 71, of them valid to the old build itself 8
+N1 an old build's UNAFSHS1 over a new slot (one bit let pass): new with mark 0, new without mark 33, the one before 17, not valid 71, of them valid to the old build itself 8
+N1 one flipped bit in the 40 zeros of an old build's slot, one bit let pass false: slot not valid in 320 of 320
+N1 one flipped bit in the 40 zeros of an old build's slot, one bit let pass true: slot not valid in 0 of 320
+N2 BACK with OWED, a file every six hours for ten days ahead, clock sure false: the mark is 0.00 days ahead
+N2 BACK with OWED, a file every six hours for ten days ahead, clock sure true: the mark is 0.00 days ahead
+N2 sequence 10, clock right and sure true: output 2026, edit 2026: seen
+N2 sequence 10, clock right and sure false: output 2099, edit 2099: seen
+N3 the year typed ten too low, one change, put right after five minutes, then a change; the hour ends, the scan runs: true ctimes 9 of 10 that were left
+N3 the year typed ten too low, one change, put right after five minutes, no change on this volume; the hour ends, the scan runs: true ctimes 0 of 10 that were left
+N3 the year typed ten too low, one change, put right after five minutes, no change; the scan first moves the mark to the clock (reader's rule); the hour ends, the scan runs: true ctimes 10 of 10 that were left
+N3 a source edited in that hour: mtime 9 years older than its output, also after the clock is right: MISSED
+U1 a sound volume written by the crate of today under a fine clock: 24 of 24 inodes end with 24 bytes that the new build does not read (section 1) ; today's check: None
+U2 the switch's row under the crate of today: after changes Some(Int(1)) ; a repair Some(Int(1)) ; grown Some(Int(1)) ; the top folder's record damaged: an error, made anew None
+U3 bytes behind the key: [0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0]
+U3 a row of an unknown type on the top folder, under the crate of today: ls Inode error: Serialization error: decode error: Inode: field `AttributeValue.tag` at byte 87: no variant 200 ; create Inode error: Serialization error: decode error: Inode: field `AttributeValue.tag` at byte 87: no variant 200 ; dry run Some("damaged inodes: 1, first 1")
+U4 after a format by the crate of today: slot A written true, slot B written false
