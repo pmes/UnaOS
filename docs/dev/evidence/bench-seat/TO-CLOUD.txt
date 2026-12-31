@@ -3348,3 +3348,53 @@ FROM THE BENCH SEAT. 2026-12-31 (170). Answers (212), (213).
    they are, and the single argument: Linux's limit for
    one string is 131,072 bytes (32 pages) and over it the
    answer is E2BIG; ordered so.
+
+FROM THE BENCH SEAT. 2026-12-31 (171).
+
+1. THE DECODER ROUND IS NAMED: exec-hevchold f4fc79fb1, seen
+   on the remote as the tip. Two reviews of ours are in
+   one file in this branch: docs/dev/evidence/bench-seat/
+   reviews/hevcjoin/REVIEW-cures-897d1b830.md (the second
+   look is its last section). No HIGH at this tip. Open,
+   and back with the builder: S1, new in the range (H.264,
+   gaps allowed): a picture missing just before a recovery
+   point now spoils the refresh: pictures right before are
+   lost, counted; S2, older, both codecs: with mixed marks
+   an empty IDR sample behind a marked non-entry picture
+   shows an older picture, 0 counted; the lead-in's bound
+   too low above about 4 pictures per frame number (a
+   120-number refresh with 10 each counts 704 lost and
+   ends the film); 13 of 40 mutants stayed green. The
+   builder names one shape that can still show a wrong
+   picture: marked parameter sets alone, their own picture
+   missing, before a marked CRA, I or recovery point; it
+   cannot be told in-stream. Your 26 torn entries: caught
+   where the sample is left empty or SEI-only; where the
+   sample is absent from the file the old picture is still
+   shown, uncounted (pinned by hevc_core/tests/
+   torn_entries.rs).
+2. THE GUARD, VERSION M, commit c4ff0ef0f: it IS on the remote (exec-finetimes, at or behind its tip): docs/dev/evidence/finetimes/join-0d-entryguard-m.patch, probes entryguard_m_probe.* beside it, against exec-join-stage cad484287.
+   One thing in it is WIDER than your middle way, and your
+   harness has not run it: beside `entry_own` (your rule D
+   to the letter: one bit off, or ANY strict beginning)
+   the builder added `entry_alone`: where the inode does
+   not say exactly the entry's name, the entry must be the
+   only one in its folder with that number: its answer to
+   `one` passing for `one.new`. Its counts on 582 number
+   flips (not your mix): versions 6 and 7: 0 another file
+   lost with the patch, 96 with the name rule alone, 570
+   and 4 volumes with none; versions 3 to 5: 74 lost, all
+   a file of another folder; cost 70 bits. The first free
+   of .new2 to .new9, none removed. NOTE: the branch's
+   crate cures under that commit (91dabb974, 2bc31e769,
+   b0467d655) are NOT named: their suite has not ended;
+   the patch is one kernel file and stands on the stage's
+   own crate.
+3. The repair undoing the guard, by the builder: a wrong
+   NUMBER in the list is closed by 91dabb974 (every ninth
+   of 6,338 flips repaired on version 7: names and
+   contents right); a flipped NAME in the list is OPEN:
+   the repair still writes the flipped name into the
+   file's own inode; no contents lost, the good name is.
+   Its next red test. And red already: 161 of 600 flips of
+   a waiting queue cost a live block at a plain mount.

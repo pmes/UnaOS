@@ -161,3 +161,116 @@ Read after my own reading of the diff and before my probes were written.
 | Open point 1 (may a film be passed over in silence) | Answered with a figure; the words are owed |
 | Open point 3 (interlaced or SP by damage; the long-term place; `broken_link_flag`) | OPEN, in the ledger |
 | Open point 4 (a sample that is not in the file) | OPEN, now written as the limit |
+
+---
+
+# SECOND LOOK: f4fc79fb1
+
+Range `897d1b830..f4fc79fb1`. READ = from the source; RAN = run here. No run counted below was cut short.
+Probes are in `target/probe/{head,new,fix}/unaos/libs/media/*/tests/{probe,wide_long,diffs}.rs` (head = 897d1b830, new = f4fc79fb1, fix = f4fc79fb1 with the cures tried below). The worktree was not changed; its status is empty (RAN).
+
+**Answer: yes with cures.** F1 to F4 are closed for every shape of the first look. No HIGH is left. Two MEDIUM: S1 (new, right pictures lost), S2 (old, a wrong picture that is not told).
+
+## 1. F1 to F4
+
+| | state | my old probes at f4fc79fb1 (RAN) | nearest shape (RAN) |
+|---|---|---|---|
+| F1 | closed for the probed shapes; a neighbour is open (S2) | H.264: picture 3 no longer shown as 50; lost 2. HEVC: the RASL no longer shown as 60; lost 2 | S2, S5, and section 3 |
+| F2 | closed; the cure costs right pictures beside it (S1) | gap at 10, at 11, at 13 and 14, gaps allowed or not, torn before or entered: no luma 0 shown; 11 or 12 to 18 are counted | gap at 10, 11 takes 9 and not the gap: 11 to 18 shown, some with an unmade stretch. That is the ledger's own limit (only who takes the frame sees it), same at 897d1b830 |
+| F3 | closed | 13 naming a picture not held: lost 1, with and without a recovery point | temporal direct: section 4 |
+| F4 | closed; the bound is too low for some sound films (S3) | 700 pictures: 0 shown, lead-in 28, lost 672, `goes_on` false | S3 |
+
+### S1 MEDIUM (new): a gap just BEFORE a recovery point now spoils the refresh
+H.264, gaps allowed, nothing torn, picture 7 not in the file, recovery point (3) at 8. RAN:
+- 897d1b830: lost 8, 9, 10; 11 to 18 shown, each right (50).
+- f4fc79fb1: lost 8 to 18; the film is back only at the next point, 16, whose named picture is 19.
+- The same with 6 and 7 missing. With only 6 missing it is not so.
+
+Cause (READ): the frame of the gap is made with `missing` false, as gaps are allowed, so `ref_pic` (inter.rs:112) refuses it. The point's own picture is then torn and `mend` is dropped. A loss just before the point is what the point is there for. Nothing wrong is shown, and the losses are counted.
+
+Cure, tried on a copy (RAN): `Mend` and `Over` carry `since`, the `next_id` when the point began, and inter.rs:112 reads `over.settled || !p.missing && p.id > over.since`. 11 to 18 are shown again, and the F2 probes answer as at f4fc79fb1.
+
+### S2 MEDIUM (older than this range, not in the limit text): `trusted` false in a file whose marks are mixed
+`empty()` returns false at once when the last marked picture was no entry one, though an unmarked picture was seen. RAN at both commits:
+- HEVC `[IDR 40 m][P][IDR 50 m][TRAIL, order 4, keeps 0, m][empty m][P of order 0]`: the last is shown as 50, lost 0.
+- H.264 with a marked P that has no recovery point: shown as 55, lost 0.
+
+Route: a file that marks the first picture of a gradual refresh as a key (in HEVC the core does not use the recovery point, READ), then an IDR sample that is empty, while the old IDR is still held and the number fits.
+
+Cure, tried in both crates (RAN): `if self.every && !self.mixed { return false; }`, without `!self.trusted ||`. Both shapes: lost 2, nothing wrong shown. No test of lost_pictures or torn_entries went red.
+Price (READ): a file that marks all but a few pictures would then count its dropped samples. If that is not wanted, the shape belongs in the limit text.
+
+### S5 LOW (new): false losses in files that mark all
+RAN: ten marked I pictures that are no IDR ones, an empty sample behind each: all 10 shown at both commits, lost 0 before, 9 now. `[IDR m][empty m][I m][P m of the IDR][P m]`: the two P were shown right, now lost (lost 3). HEVC the same with a CRA and its RASL (lost 2). In stream this cannot be told from F1. It lasts only until the first marked picture that is no entry one (READ). The limit text says it only for "an IDR picture that is marked next": it should say that before a CRA, an I or a recovery point the loss is counted and older pictures are let go of, though nothing may be missing.
+
+## 2. Does any cure lose pictures that were right?
+Yes: S1 and S5 above; S3 changes counts, and in one case ends the film. In sound streams, none found.
+
+RAN at both commits, compared by frame hash, shown, lost and lead-in:
+- **The tree's own film** (wpt, 48 frames): no marks, the container's marks, all marked, all marked with an empty sample behind each: 48 shown, lost 0, lead-in 0, hash f09a60a440756d92, all eight runs.
+- **Streams made by h264enc_core** (temporal and spatial direct): `fixtures_same` ok at f4fc79fb1.
+- **H.264 conformance streams** already on this disk (`exec/scratch/deps/dl/h264`, read only, nothing fetched): 42 streams, 7076 access units, each whole with no marks, entries marked and all marked, and entered at up to 5 places: **no difference**. Five of them are refused whole at both commits (CAMA1_Sony_C, CVFI1_Sony_D, FM1_BT_B, FRExt2_Panasonic, Hi422FR1_SONY_A); the other 37 count 0 lost when played whole. With an empty marked sample put behind each picture, 9 streams differ: 8 have the same pictures and false counts of 16 or 29; CABAST3_Sony_E falls from 25 shown to 2 (S5: its pictures all begin with an I slice).
+- **HEVC conformance streams**, the unpacked ones under 3 MB: 26 streams, 2144 access units, the same without the "no marks" run, up to 2 entries: **no difference**, also with the empty samples; 0 lost when played whole.
+
+These compare the two commits, not the reference pictures. By a simple look at the first message of each supplement, none of the 42 H.264 streams has a recovery point, so F2 to F4 rest on made streams only.
+
+## 3. The named shape: marked parameter sets alone, their own picture missing
+RAN at both commits, still wrong: H.264 `[IDR 50 m][sets m][I + point m][P of the IDR]`: 50 shown, right 60, lost 0; HEVC with a CRA: the RASL 60, right 65, lost 0.
+
+**How a file gets there** (READ, reasoning): a muxer or a stream dump that writes parameter sets as a sample of their own and flags it as key; the packet with the IDR picture is lost, so no sample stands for it; the next key is a CRA, an I or a recovery point. The old IDR must still be held and the numbers must fit.
+
+**It cannot be told in the stream**: `[IDR][sets m][I m][P of the IDR]`, a sound file, gives the decoder the same bytes as the damaged one (RAN: the same answer, there right). Letting go of the old pictures would lose right ones there. Smallest cure: leave the code and complete the text. A real one needs the samples' times from the caller, as the text already says for other cases. LOW, once the text says it.
+
+## 4. The F4 bound
+- **Field pairs** (READ): interlaced streams are refused (ps.rs), so they do not reach this count. If they did, a pair shares one frame_num: a reference pair and three B pairs are 8 pictures a number, above 4.
+- **recovery_frame_cnt 0** (READ): makes no `Mend`; the bound is not used. Only the 600 of `passed` holds.
+- **A refresh of 120 numbers, entered at its point** (RAN; the bound is 496):
+
+| pictures a number | 897d1b830 | f4fc79fb1 |
+|---|---|---|
+| 1, 3, 4 | lost 0, lead-in 120, 360, 480 | the same |
+| 5 | lost 0, lead-in 600 | lost 104, lead-in 496 |
+| 8 | lost 0, lead-in 960 | lost 464 |
+| 10 | lost 0, lead-in 1200 | lost 704, **`goes_on` false** |
+| count 150, 5 a number | lost 0 | lost 150 |
+| count 200, 4 a number | lost 0 | lost 200 (the cap of 600) |
+
+The pictures shown at the end are the same in each row, as my probe plays on; a host that ends at `goes_on` false ends a sound film.
+
+**S3 LOW** (rare streams): 4 a number plus 16 is right for up to three B pictures and up to 146 numbers, and wrong above. Cure, tried (RAN): count what comes without a new frame_num, not the whole refresh: `left` starts at LOST_RUN and is set back to it whenever `frame_num` changes. All rows give lost 0; the 700 pictures that stay at one number are still bounded (601 passed over). The named picture ends it after `count` numbers. `a_refresh_without_an_end…` then goes red, as it pins 28 and 672: its numbers must follow.
+
+## 5. Tests
+RAN in the worktree, one at a time, all green: h264 lost_pictures 33, sizes_h264 16, mutated 2, fixtures_same 2, structure 10, budget_h264 9; hevc lost_pictures 22, torn_entries 3, decode 14, inter 64, main10 5, rext 27, scc 21, sizes_hevc 21, budget_hevc 18, syntax 10. Not run: the `conformance` tests (they fetch), and Stria's.
+
+**Can the new tests fail?** RAN over the source of 897d1b830: red are 7 in H.264 (a_missing_picture_is_counted…, a_gap_inside_a_refresh…, an_older_group_does_not_answer_behind_a_picture…, a_picture_that_is_not_held…, what_the_marks_mean…, pictures_before_the_entry…, a_refresh_without_an_end…) and 3 in HEVC (a_missing_picture_is_counted…, an_older_group… behind_a_cra, … where_groups_are_of_one).
+
+**Mutants of the new lines** (RAN, 40; lost_pictures, and torn_entries for HEVC). 27 went red. These 13 stayed green (`reset()` is one mutant for each field):
+
+| line | H.264 | HEVC |
+|---|---|---|
+| temporal direct, the `settled` filter (inter.rs:217) | green | does not apply |
+| `!p.missing` without `over.settled` (inter.rs:112) | green | does not apply |
+| `missing` counted in `reset()` | green | green |
+| `missing` counted with the next loss | green | red |
+| `new` in `Key::gone` | green | green |
+| `alone` in `Key::gone`, the Sets arm | green | green |
+| `mixed` in the first test of `empty()` | green | green |
+| `reset()` keeps `mixed` / `keys` | red / red | green / green |
+
+A green one here says that these two test files do not hold the line, not that the line is wrong. The first is the one to cure.
+
+**The stream for temporal direct** (RAN, right luma 50): the refresh film (point at 8 naming 11), nothing torn, then
+- 11: P, reference, own samples 80;
+- 12: P, reference, frame_num 12, order 13, all copies, its first reference moved to picture 9 (`slice_with(.., Some(3), &[])`);
+- 13: B, no reference (head 0x01, slice type 6), frame_num 13, order 12, `direct_spatial_mv_pred_flag` 0, num_ref_idx override 0, four skipped blocks.
+
+List 1 begins with 12, whose blocks refer to 9, and 9 is not in list 0 (one entry, 11). At 897d1b830, 13 is shown as 65, lost 0; at f4fc79fb1 it is lost, lost 1. The kit writes the flag as 1, so the test needs a B slice with 0: `ue(0) ue(6) ue(0) u(4,13) u(8,24) u(1,0) u(1,0) u(2,0) ue(0) ue(4)` behind head 0x01.
+
+## 6. The limit text against the code (READ, with the runs above)
+True: no marks; a sample not in the file; an empty entry sample where all are marked; the dropped one before a marked IDR; the last sentence. To mend:
+1. Sets alone: "is not seen either" should say that **an older picture may be shown there, uncounted**.
+2. S2 is missing: after a marked picture that is no entry one, an empty marked sample says nothing, also where the file leaves others unmarked.
+3. S5 is missing: before a marked CRA, I or recovery point the loss is counted though the sample may be a dropped one.
+
+## 7. The LOW ones of the first look (READ)
+F9, F10, L5 and L6: closed. L9: closed for H.264. F8: closed, such a gap's takers are counted as lost (RAN: entered at 8, 10 missing: lost 8). F6 and F7: unchanged (RAN). F11: gone with `followed`; the kept marks have a test, but see the HEVC column above. F5: the core counts the missing ones at `flush()` and `reset()`, but Stria reads the count around `decode` only, so its user is still not told of those. L2 (one told where the core counts two): open.
