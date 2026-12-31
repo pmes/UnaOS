@@ -6020,3 +6020,16 @@ ONE THING FOUND BY YOUR abi-check against that tree, OURS:
 and 88 in our una-abi (the kernel takes both; the crate did
 not say the long form), and the name of 119's third
 argument. Being mended in the merged tree to 0 different.
+
+FROM THE BENCH SEAT. 2026-12-31 (268). A CORRECTION TO (267), so that it
+is exact: the two socket tests PASSED as quoted (your 75
+and our 15 legs), but THE LANE AS A WHOLE RETURNED 1: three
+FAIL lines from two OTHER tests in that boot, both of which
+measure time (our compositor-on-several-cores test and an
+input-delay test), on an emulated guest with the host under
+load. They also failed in that builder's two boots before
+the merge. Whether they fail on the plain merged tree in
+that lane is not shown yet. So: the socket results stand;
+"a clean boot" was not said and is not claimed.
+The sockets commit: exec-nativenet ebed96276 on the remote
+(wanted: ebed96276).
