@@ -213,7 +213,7 @@ fn look(path: &str, w: usize, h: usize) -> (String, Option<Picture>) {
             Line::new(b":: STRIA: look no decoder why=").put(crate::ui::fit(&e, 120).as_bytes()).put(b" ::").wire();
             return (lines, None);
         }
-    }, w, h, pic: None };
+    }, w, h, pic: None, lost: false };
     let _ = thumb_core::poster::rule(&mut d, &mut one);
     (lines, one.pic)
 }
@@ -263,6 +263,8 @@ struct First {
     w: usize,
     h: usize,
     pic: Option<Picture>,
+    /// The last picture is lost (SR10877): the next keyframe is the next that may be shown.
+    lost: bool,
 }
 
 impl FirstPicture for First {
@@ -275,7 +277,9 @@ impl FirstPicture for First {
             true
         };
         self.dec.packet(p.keyframe);
-        match self.dec.decode(&p.data, p.keyframe, 0, &|_| 0, &|_| true, &mut show) {
+        let r = self.dec.decode(&p.data, p.keyframe, 0, &|_| 0, &|_| true, &mut show);
+        self.lost = self.dec.take_loss().is_some();
+        match r {
             Ok(Out::Shown(_)) if !self.dec.stood_in() => {
                 self.pic = Some((fr.w, fr.h, px));
                 Ok(Some(Rgba { w: 1, h: 1, rgba: Vec::new() })) // found: it is in `pic`
@@ -283,5 +287,9 @@ impl FirstPicture for First {
             Ok(Out::None) => Ok(None),
             _ => Err(()),
         }
+    }
+
+    fn lost(&self) -> bool {
+        self.lost
     }
 }

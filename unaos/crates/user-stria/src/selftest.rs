@@ -403,6 +403,7 @@ fn reference(reel: &Demuxer, tb: Timebase) -> Result<Ref, &'static str> {
         if p.track != vt.id {
             continue;
         }
+        dec.packet(p.keyframe);
         let Some(pl) = dec.decode_pic(&p.data, vt.to_ns(p.pts)).map_err(|_| "ref-decode")? else { continue };
         if (pl.w as usize, pl.h as usize) != (w, h) {
             return Err("unfit-video");

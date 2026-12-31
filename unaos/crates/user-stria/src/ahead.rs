@@ -48,7 +48,7 @@ pub struct Counts {
     /// Packets the decoder refused, and those of them from the last seek on: pictures the film owed.
     pub errs: u64,
     pub lost: u64,
-    /// Pictures not shown because decoding began inside an intra refresh (SR11083); not lost.
+    /// Pictures not shown because the film begins inside an intra refresh (SR11083); not lost. Those behind a seek or a jump into one are not in it.
     pub lead_in: u64,
     pub seen_ms: u64,
     pub eos: bool,
@@ -90,6 +90,8 @@ pub struct Pics {
     ahead: Option<Packet>,
     /// The packets passed over while a new count waits for its keyframe.
     anew: Option<u32>,
+    /// It was sought, or jumped: what is decoded is not the film's beginning any more.
+    moved: bool,
     n: Counts,
 }
 
@@ -100,7 +102,7 @@ const KEYLESS: u32 = 250;
 
 impl Pics {
     pub fn new(d: Demuxer, dec: VDec, vt: Track, vpts0: i64, frame_ms: u64) -> Pics {
-        Pics { d, dec, vt, vpts0, frame_ms, skip: 0, last: None, look_at: 0, shift: 0, top: None, ahead: None, anew: None, n: Counts::default() }
+        Pics { d, dec, vt, vpts0, frame_ms, skip: 0, last: None, look_at: 0, shift: 0, top: None, ahead: None, anew: None, moved: false, n: Counts::default() }
     }
 
     /// The film's time of a track time (ns).
@@ -222,7 +224,10 @@ impl Pics {
                 self.anew = Some(0);
             }
         }
-        (self.n.say, self.n.lead_in) = (self.dec.say, self.dec.lead_in_pictures());
+        self.n.say = self.dec.say;
+        if !self.moved {
+            self.n.lead_in = self.dec.lead_in_pictures();
+        }
         // SR10966: a lost H.264 picture is no error of the film's, and another may have come out with it
         if let Some(why) = self.dec.take_loss() {
             self.lose(&why, pts_ms);
@@ -278,6 +283,7 @@ impl Pics {
             return;
         }
         self.dec.reset();
+        self.moved = true;
         (self.top, self.ahead) = (None, None);
         // what the look-ahead met lies behind now: the pictures did not stop there
         (self.n.said, self.n.cut) = (None, false);
@@ -291,6 +297,7 @@ impl Pics {
         let target = self.vt.to_ns(self.vpts0) + ms as i64 * 1_000_000;
         let key = self.d.track_index(self.vt.id).map_or(Ok(None), |i| reader::seek(&mut self.d, i, target));
         self.dec.sought();
+        self.moved = true;
         // a seek whose table would not read leaves the cursor where it was: no picture from there is shown as `ms`
         self.n.eos = key.is_err();
         self.n.said = None;

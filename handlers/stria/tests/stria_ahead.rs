@@ -140,7 +140,7 @@ mod media {
         Shown(u64),
         Dropped(u64),
     }
-    /// A packet's bytes are its picture's number and how it behaves: 1 = it goes on until it is stopped, 2 = its picture is lost.
+    /// A packet's bytes are its picture's number and how it behaves: 1 = it goes on until it is stopped, 2 = its picture is lost, 3 = it is a lead-in.
     #[derive(Default)]
     pub struct VDec {
         pub draw_ms: u64,
@@ -151,6 +151,7 @@ mod media {
         pub held: std::collections::VecDeque<(i64, u32)>,
         pub ending: bool,
         pub loss: Option<String>,
+        pub led: u64,
         /// What is decoded next is a packet, and its mark.
         pub named: Option<bool>,
     }
@@ -166,7 +167,7 @@ mod media {
             self.named = Some(key);
         }
         pub fn lead_in_pictures(&self) -> u64 {
-            0
+            self.led
         }
         pub fn take_loss(&mut self) -> Option<String> {
             self.loss.take()
@@ -191,6 +192,8 @@ mod media {
                 }
                 if *how == 2 {
                     self.loss = Some("torn".into()); // its picture is lost, and one that waited may come out all the same
+                } else if *how == 3 {
+                    self.led += 1;
                 } else {
                     self.held.push_back((pts, *n as u32));
                 }
@@ -294,6 +297,26 @@ fn a_lost_picture_is_counted() {
         assert_eq!(got, numbers(0..30).into_iter().filter(|(_, n)| !lost.contains(&(*n as usize))).collect::<Vec<_>>());
         let n = p.counts();
         assert_eq!((p.done(), n.lost, n.errs, n.decoded), (true, lost.len() as u64, lost.len() as u64, 30 - lost.len() as u64), "keep {keep}");
+    }
+}
+
+/// SR11083: a film that begins inside a refresh says how many pictures it could not show, once, however often it is played again from there.
+#[test]
+fn a_lead_in_is_the_films_and_not_a_seeks() {
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    for led in [0, 3] {
+        let samples = (0..30u8).map(|i| SampleSpec { data: vec![i, 3 * (i < led) as u8], dts: i as i64 * 1000, pts: i as i64 * 1000, duration: 1000, keyframe: i % 10 == 0 }).collect();
+        let d = demux_core::Demuxer::open(mkv(&[MediaTrack { spec: TrackSpec::test_pattern(1, W as u16, H as u16, 25), samples }], &MkvOptions::default())).unwrap();
+        let vt = d.video_track().unwrap().clone();
+        let mut p = Pictures::new(Pics::new(d, media::VDec::default(), vt, 0, 40), (W, H), 1 << 30).unwrap();
+        for again in [false, true, true] {
+            if again {
+                p.seek(0);
+            }
+            assert_eq!(Win::new().play(&mut p, 0, 1, 20), numbers(led as u32..30), "again {again}");
+            let n = p.counts();
+            assert_eq!((n.lead_in, n.lost, n.errs), (led as u64, 0, 0), "again {again}");
+        }
     }
 }
 
