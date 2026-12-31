@@ -35,14 +35,15 @@ pub fn again(w: &mut Wait, asp: Option<&AddrSpace>) -> bool {
         end(&me);
         return false;
     }
-    let (now, all) = (crate::arch::ms(), proc::snapshot());
-    let ending = |i: &Arc<ProcInfo>| {
+    let all = proc::snapshot();
+    let ending = |i: &Arc<ProcInfo>, now: u64| {
         let t = i.oom.load(Ordering::Acquire);
         i.books.tables.load(Ordering::Acquire) != 0 // the last table goes when all is given back
             && if t != 0 { now < t + ENDING_MS } else { !i.is_live() && crate::arch::ticks() < i.exit_tick.load(Ordering::Acquire) + ENDING_MS }
     };
     // One at a time looks for the largest: the look rests now and then (SR10956), and two would end two.
-    if !all.iter().any(ending) && let Some(_one) = LOOK.try_lock() {
+    let now = crate::arch::ms();
+    if !all.iter().any(|i| ending(i, now)) && let Some(_one) = LOOK.try_lock() {
         let _kept = crate::fs::diskwait::kept(); // a task that is ended while it has another's lock would keep it
         if let Some(a) = asp {
             a.measure();
@@ -57,7 +58,7 @@ pub fn again(w: &mut Wait, asp: Option<&AddrSpace>) -> bool {
         if crate::arch::sched::current_kill_armed() {
             return false;
         }
-        if !all.iter().any(ending) {
+        if !all.iter().any(|i| ending(i, now)) {
             match lives().max_by_key(|i| (i.books.share(), i.pid)) {
                 Some(i) if i.pid != me.pid => end(i),
                 _ => {
@@ -70,8 +71,10 @@ pub fn again(w: &mut Wait, asp: Option<&AddrSpace>) -> bool {
     if w.again() {
         return true;
     }
-    // The wait's own bound is over, and one that is ending still has its time: this one has done nothing to end for (SR10939).
-    if all.iter().any(|i| ending(i) && crate::arch::ms() < i.oom.load(Ordering::Acquire) + ENDING_MS) {
+    // The wait's own bound is over, and one that is ending still has its time, whether it was asked to or ended by itself: this one has done
+    // nothing to end for (SR10939, SR10977). The bound may have been a whole call's, used up before.
+    let now = crate::arch::ms();
+    if all.iter().any(|i| ending(i, now)) {
         *w = Wait::alone();
         if w.again() {
             return true;

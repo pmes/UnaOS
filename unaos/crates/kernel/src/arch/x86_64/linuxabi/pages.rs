@@ -20,7 +20,6 @@
 use super::{cow, vm, PAGE};
 use crate::fs::openobj::{ObjKey, ObjRef};
 use alloc::collections::BTreeMap;
-use alloc::vec::Vec;
 use core::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 
 /// Pages of one read.
@@ -140,17 +139,37 @@ impl Cache {
         true
     }
 
-    /// Forget file `id`; its frames are the caller's to give back.
-    fn forget(&mut self, id: u64) -> Vec<u64> {
-        let old: Vec<u64> = self.files.remove(&id).map_or(Vec::new(), |k| k.pages.into_values().collect());
-        self.pages -= old.len() as u64;
-        old.iter().for_each(|f| cow::keep(*f, false));
-        old
+    /// Some pages of `id` that are not of its change `now` into `out`, the caller's to give back; the file is forgotten with the last.
+    fn forget(&mut self, id: u64, now: u64, out: &mut [u64; 256]) -> usize {
+        let Some(k) = self.files.get_mut(&id).filter(|k| k.change != now) else { return 0 };
+        let mut n = 0;
+        while n < out.len() && let Some((_, f)) = k.pages.pop_first() {
+            cow::keep(f, false);
+            out[n] = f;
+            n += 1;
+        }
+        if k.pages.is_empty() {
+            self.files.remove(&id);
+        }
+        self.pages -= n as u64;
+        n
     }
 }
 
-fn free(frames: Vec<u64>) {
-    frames.into_iter().for_each(vm::free_frame);
+/// The kept pages of `id` that its change `now` made old go, with rests: the file may be gigabytes (SR10978).
+fn forget(id: u64, now: u64) {
+    let (mut out, mut pace) = ([0u64; 256], super::space::Pace::default());
+    loop {
+        let n = cache(|c| c.forget(id, now, &mut out));
+        out[..n].iter().for_each(|f| vm::free_frame(*f));
+        GONE[1].fetch_add(n as u64, Relaxed);
+        if n < out.len() {
+            return;
+        }
+        if pace.due(n as u64) {
+            crate::fs::diskwait::breathe();
+        }
+    }
 }
 
 /// Pages kept of the object `key`.
@@ -181,7 +200,7 @@ pub fn give_back() -> bool {
             return true;
         }
         looks += 1;
-        if looks % 16 == 0 {
+        if looks % 4 == 0 {
             crate::fs::diskwait::breathe(); // gigabytes may be kept (SR10956)
         }
     }
@@ -206,9 +225,7 @@ pub fn page(pin: &ObjRef, off: u64) -> Result<Got, crate::fs::vfs::VfsError> {
         return Ok(g);
     }
     let Some((size, (now, open))) = look(id) else { return Ok(no(0)) };
-    let old = cache(|c| if c.files.get(&id).is_some_and(|k| k.change != now) { c.forget(id) } else { Vec::new() });
-    GONE[1].fetch_add(old.len() as u64, Relaxed);
-    free(old);
+    forget(id, now);
     if open {
         return Ok(no(1));
     }

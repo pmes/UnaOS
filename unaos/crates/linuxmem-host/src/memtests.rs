@@ -1063,6 +1063,114 @@ tests! {
         (0..n).for_each(|k| l::two_moves(0x10_1000_0000 + k * PAGE));
         println!("   ns a page: touched {}, forked {}, copied {}, unmapped {}; one move in the books {}", a.as_nanos() / n as u128, b.as_nanos() / n as u128, d.as_nanos() / n as u128, e.as_nanos() / n as u128, t.elapsed().as_nanos() / (2 * n) as u128);
     }
+
+    /// Advmem2 11: a call that has used up its time on a busy disk needs a page while the memory of a program that ended by itself is on
+    /// its way back: it waits for that, and does not end for it.
+    f30_memory_that_comes_back_is_waited_for {
+        boot(1024);
+        let big = holding("big", 300);
+        let small = new("small");
+        let v = map(&small, MB, true) as u64;
+        while usermem::room_linux() > 0 { std::mem::forget(frames::alloc_run(2 * MB).unwrap()) }
+        exits(&big);
+        assert!(!big.freed.load(SeqCst));
+        NOW.fetch_add(40_000, Relaxed);
+        big.exit_tick.store(arch::ticks(), SeqCst);
+        fs::diskwait::CALL_T0.store(arch::ms() - 31_000, Relaxed);
+        let got = as_task(&small, || small.lp.lock().asp.writable_range(v, 100));
+        assert!(got && !asked(&small) && ended() == 0, "{}", said());
+    }
+
+    /// Advmem2 12: every walk over pages lets the core go in between.
+    f31_no_walk_holds_the_core {
+        use fs::diskwait::longest;
+        boot(4096);
+        let mut worst = vec![];
+        static FROM: AtomicU64 = AtomicU64::new(0);
+        let mut note = |what: &str, piece: u64, all: u64| {
+            let rests = fs::diskwait::BREATHS.load(Relaxed) - FROM.load(Relaxed);
+            println!("   {what}: longest {piece} us, in all {all} us, {rests} rests");
+            if piece > 2_500 || (rests < 50 && what.contains("1 GiB")) { worst.push(format!("{what}: {piece} us")) }
+        };
+        let n = 1024 * 256;
+        let p = new("p");
+        p.lp.lock().asp.vm.who = "a".into();
+        let f = map_file(&p, n * PAGE, 3);
+        (0..n).for_each(|k| assert!(as_task(&p, || vm::fault(f + k * PAGE, 4))));
+        let (r, a, b) = longest(|| { FROM.store(fs::diskwait::BREATHS.load(Relaxed), Relaxed); as_task(&p, || vm::msync(&mut p.lp.lock(), f, n * PAGE, 0)) });
+        assert_eq!(r, 0);
+        note("msync, 1 GiB and nothing changed", a, b);
+        let (r, a, b) = longest(|| { FROM.store(fs::diskwait::BREATHS.load(Relaxed), Relaxed); as_task(&p, || vm::mprotect(&mut p.lp.lock(), f, n * PAGE, 1)) });
+        assert_eq!(r, 0);
+        note("mprotect, 1 GiB", a, b);
+        assert_eq!(as_task(&p, || vm::mprotect(&mut p.lp.lock(), f, n * PAGE, 3)), 0);
+        { let lp = p.lp.lock(); (0..n).for_each(|k| l::stored(&lp.asp, f + k * PAGE)); }
+        exits(&p);
+        NOW.fetch_add(1000, Relaxed);
+        let (_, a, b) = longest(|| { FROM.store(fs::diskwait::BREATHS.load(Relaxed), Relaxed); proc::gc() });
+        assert!(p.freed.load(SeqCst));
+        note("sweep, 1 GiB changed", a, b);
+        drop(p);
+        others();
+        let p = new("p");
+        let at = 0x100_0000_0000u64 + (2 << 30);
+        (0..n).for_each(|k| assert!(p.lp.lock().asp.map_new(at + k * PAGE, true, false)));
+        let (r, a, b) = longest(|| { FROM.store(fs::diskwait::BREATHS.load(Relaxed), Relaxed); as_task(&p, || vm::mprotect(&mut p.lp.lock(), at, n * PAGE, 1)) });
+        assert_eq!(r, 0);
+        note("mprotect of 1 GiB of the image", a, b);
+        exits(&p);
+        drop(p);
+        others(); others();
+        let p = new("p");
+        let f = map_file(&p, n * PAGE, 1);
+        (0..n - 6000).for_each(|k| assert!(as_task(&p, || vm::fault(f + k * PAGE, 4))));
+        assert!(pages::kept().1 > n - 10_000);
+        assert_eq!(as_task(&p, || vm::munmap(&mut p.lp.lock(), f, n * PAGE)), 0);
+        fs::CHANGE.store(2, Relaxed);
+        let f = map_file(&p, n * PAGE, 1);
+        let (r, a, b) = longest(|| { FROM.store(fs::diskwait::BREATHS.load(Relaxed), Relaxed); as_task(&p, || vm::fault(f, 4)) });
+        assert!(r);
+        note("the first page of a changed file, 1 GiB kept", a, b);
+        exits(&p);
+        drop(p);
+        others(); others();
+        while pages::give_back() {}
+        // Every other page of all but the last pieces.
+        let got: Vec<u64> = (0..4000 * 256).map_while(|_| frames::alloc_page()).collect();
+        got.iter().filter(|f| **f / PAGE % 2 == 0).for_each(|f| { frames::free_page(*f); });
+        let (r, a, b) = longest(|| { FROM.store(fs::diskwait::BREATHS.load(Relaxed), Relaxed); frames::alloc_run(64 << 10) });
+        assert!(r.is_some());
+        note("16 pages in a row, of 4 GiB in single pages", a, b);
+        assert!(worst.is_empty(), "too long: {worst:?}");
+    }
+
+    /// SR10978: the search for pages in a row by whole words finds what the search page by page found: the highest that are free.
+    f32_pages_in_a_row_are_the_highest_free {
+        boot(64);
+        let mut all: Vec<u64> = std::iter::from_fn(|| frames::alloc_page()).collect();
+        all.sort();
+        let piece = all[0] & !(2 * MB - 1);
+        let mine: Vec<u64> = all.iter().copied().filter(|f| f & !(2 * MB - 1) == piece).collect();
+        assert_eq!(mine.len(), 511);
+        let mut r = 88172645463325252u64;
+        let mut rnd = move |n: u64| { r ^= r << 13; r ^= r >> 7; r ^= r << 17; r % n };
+        let (mut found, mut none) = (0, 0);
+        for _ in 0..4000 {
+            let one_in = 1 + rnd(40);
+            // One page stays taken, for a piece that is all free is whole again.
+            let keep = rnd(511) as usize;
+            let mut free = [false; 512];
+            for k in 0..511 { if k != keep && rnd(one_in) != 0 { free[k + 1] = true; assert!(frames::free_page(mine[k])) } }
+            let n = 2 + rnd(if one_in > 20 { 300 } else { 40 }) as usize;
+            let want = (1..=512 - n).rev().find(|k| free[*k..*k + n].iter().all(|f| *f)).map(|k| piece + k as u64 * PAGE);
+            let got = frames::alloc_run(n as u64 * PAGE);
+            assert_eq!(got.as_ref().map(frames::run_pa), want, "{n} pages");
+            if let Some(g) = got { found += 1; frames::free_run(g) } else { none += 1 }
+            for _ in 0..free.iter().filter(|f| **f).count() { frames::alloc_page().unwrap(); }
+        }
+        println!("   found {found}, none {none}");
+        assert!(found > 500 && none > 500);
+    }
 }
 
 /// The memory of a window's surface, as `wm::runs` takes it.

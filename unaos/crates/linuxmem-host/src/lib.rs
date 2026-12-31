@@ -102,6 +102,8 @@ pub mod drivers {
 pub mod fs {
     use core::sync::atomic::{AtomicBool, Ordering::*};
     pub static BUSY: AtomicBool = AtomicBool::new(false);
+    /// The number of every file's last change.
+    pub static CHANGE: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(1);
     /// It answers again at this `arch::ms`.
     pub static BACK: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
     pub mod vfs {
@@ -123,7 +125,7 @@ pub mod fs {
         pub struct Fs; pub struct Inode { pub size: u64 }
         impl Fs {
             pub fn has_staged(&self) -> bool { false } pub fn view_number(&self) -> u64 { 1 } pub fn root_generation(&self) -> u64 { 1 }
-            pub fn change_of(&self, _: u64) -> (u64, bool) { (1, false) } pub fn read_inode(&self, _: u64) -> Result<Inode, ()> { Ok(Inode { size: 4 << 30 }) }
+            pub fn change_of(&self, _: u64) -> (u64, bool) { (super::CHANGE.load(core::sync::atomic::Ordering::Relaxed), false) } pub fn read_inode(&self, _: u64) -> Result<Inode, ()> { Ok(Inode { size: 4 << 30 }) }
         }
         pub fn with_unafs_read<R>(f: impl FnOnce(&Fs) -> R) -> Result<R, ()> { Ok(f(&Fs)) }
     }
@@ -175,13 +177,15 @@ pub mod fs {
             LONGEST.fetch_max(t - LAST.load(Relaxed), Relaxed);
             (r, LONGEST.load(Relaxed) / 1000, (t - t0) / 1000)
         }
+        /// When the running system call first met a busy disk; 0 = not yet.
+        pub static CALL_T0: super::super::AtomicU64 = super::super::AtomicU64::new(0);
         /// One sleep: the other tasks of the core run ([`crate::others`]).
-        pub struct Wait(u64);
+        pub struct Wait(u64, bool);
         impl Wait {
-            pub const fn new() -> Self { Wait(0) }
-            pub const fn alone() -> Self { Wait(0) }
+            pub const fn new() -> Self { Wait(0, true) }
+            pub const fn alone() -> Self { Wait(0, false) }
             pub fn again(&mut self) -> bool {
-                if self.0 == 0 { self.0 = crate::arch::ms() }
+                if self.0 == 0 { self.0 = Some(CALL_T0.load(core::sync::atomic::Ordering::Relaxed)).filter(|t| self.1 && *t != 0).unwrap_or(crate::arch::ms()) }
                 if crate::arch::ms() - self.0 >= BOUND_MS { return false }
                 crate::others();
                 !crate::arch::sched::current_kill_armed()

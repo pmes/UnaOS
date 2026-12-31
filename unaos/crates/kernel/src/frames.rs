@@ -171,20 +171,22 @@ fn find_pages(m: *mut Map, n: u32) -> Option<u32> {
         let bits = unsafe { (*m).bits };
         return bits.iter().enumerate().rev().find(|(_, w)| **w != u64::MAX).map(|(i, w)| i as u32 * 64 + 63 - (!w).leading_zeros());
     }
-    let mut run = 0u32;
-    let mut k = PAGES_PER - 1;
-    while k >= 1 {
-        if page_free(m, k) {
-            run += 1;
-            if run == n {
-                return Some(k);
-            }
-        } else {
-            run = 0;
+    // Bit k of `m`: the `have` pages from k on are free. Doubled until it is `n` of them: a dozen steps for a piece however broken it is,
+    // for all of them may be looked at under the lock (SR10978).
+    // SAFETY: as above.
+    let mut m: [u64; 8] = unsafe { (*m).bits }.map(|w| !w);
+    let mut have = 1;
+    while have < n {
+        let by = have.min(n - have);
+        let (w, b) = ((by / 64) as usize, by % 64);
+        for i in 0..8 {
+            let at = |k: usize| m.get(k).copied().unwrap_or(0);
+            let far = at(i + w) >> b | if b == 0 { 0 } else { at(i + w + 1) << (64 - b) };
+            m[i] &= far;
         }
-        k -= 1;
+        have += by;
     }
-    None
+    m.iter().enumerate().rev().find(|(_, w)| **w != 0).map(|(i, w)| i as u32 * 64 + 63 - w.leading_zeros())
 }
 
 /// Under the lock: `n` (1..=511) contiguous pages from the top; returns the lowest page's PA. With `keep`, for a Linux program, a whole

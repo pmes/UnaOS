@@ -57,6 +57,7 @@ const EACCES: i64 = 13;
 const EFAULT: i64 = 14;
 const EEXIST: i64 = 17;
 const EINVAL: i64 = 22;
+const EINTR: i64 = 4;
 const ENODEV: i64 = 19;
 const EIO: i64 = 5;
 const EAGAIN: i64 = 11;
@@ -644,16 +645,30 @@ impl AddrSpace {
         let mut home = Home::default();
         // F66 (SR10523): a program's own call (`msync`, `munmap`) stops when the program is being ended. The Log Out does not.
         let own = wait.is_some() && super::proc::cur_info().is_some();
-        let ended = |i: usize| own && (crate::arch::sched::current_kill_armed() || (i % 256 == 255 && crate::fs::diskwait::pause()));
+        let ended = || own && crate::arch::sched::current_kill_armed();
+        // The core is let go after each write and each look at some thousand pages (SR10978). `true` = as `ended`.
+        let rest = || if own { crate::fs::diskwait::pause() } else { crate::fs::diskwait::breathe(); false };
         for v in shared {
             let Some(pin) = v.file.as_ref() else { continue };
             let (mut from, till) = (lo.max(v.start), hi.min(v.end));
             let mut stop = None; // what the pages after this one are told without an ask
             // Some thousand changed pages at a time, so that the list of them is small whatever the file's length (SR10809).
             loop {
-            let dirty: Vec<(u64, u64)> = self.leaves(from, till).filter(|(_, e)| e & DIRTY != 0).take(16 * HOME_RUN).collect();
-            let Some((last, _)) = dirty.last() else { break };
+            let (mut dirty, mut last) = (Vec::new(), None);
+            for (va, e) in self.leaves(from, till).take(16 * HOME_RUN) {
+                last = Some(va);
+                if e & DIRTY != 0 {
+                    dirty.push((va, e));
+                }
+            }
+            let Some(last) = last else { break };
             from = last + PAGE;
+            if rest() {
+                stop = Some(Miss::Busy); // the changed ones among the rest are counted, and stay
+            }
+            if dirty.is_empty() {
+                continue;
+            }
             if home.busy {
                 home.miss(Miss::Busy, dirty.len(), &pin.path);
                 continue;
@@ -678,7 +693,7 @@ impl AddrSpace {
             flush();
             let mut i = 0;
             while i < dirty.len() {
-                if ended(i) {
+                if ended() {
                     stop = Some(Miss::Busy); // they stay changed, and the Log Out writes them
                 }
                 let va = dirty[i].0;
@@ -718,6 +733,7 @@ impl AddrSpace {
                     }
                 } else {
                     n += run as u64;
+                    rest();
                 }
                 i += run;
             }
@@ -1169,7 +1185,9 @@ pub fn munmap(p: &mut LinuxProc, addr: u64, len: u64) -> i64 {
 
 /// Is every page of `[lo, hi)` either inside a VMA or resident (the ELF image, the eager stack)?
 fn mapped_all(p: &LinuxProc, lo: u64, hi: u64) -> bool {
-    p.asp.vm.holes(lo, hi).all(|(a, b)| p.asp.leaves(a, b).count() as u64 == (b - a) / PAGE)
+    let mut pace = super::space::Pace::default();
+    // A task that is being ended needs no true answer.
+    p.asp.vm.holes(lo, hi).all(|(a, b)| p.asp.leaves(a, b).take_while(|_| !(pace.due(1) && crate::fs::diskwait::pause())).count() as u64 == (b - a) / PAGE)
 }
 
 /// `mprotect(addr, len, prot)` (10).
@@ -1188,10 +1206,16 @@ pub fn mprotect(p: &mut LinuxProc, addr: u64, len: u64, prot: u64) -> i64 {
     }
     let r = r || w || x;
     p.asp.vm.protect(addr, end, r, w, x);
-    let mut stale = Stale::new();
+    let (mut stale, mut pace) = (Stale::new(), super::space::Pace::default());
     for (va, e) in p.asp.leaves(addr, end) {
         p.asp.reprotect(va, e, r, w, x);
         stale.add(va);
+        if pace.due(1) {
+            core::mem::replace(&mut stale, Stale::new()).flush(); // another thread may run now
+            if crate::fs::diskwait::pause() {
+                return -EINTR; // the program is being ended (SR10978)
+            }
+        }
     }
     stale.flush();
     0

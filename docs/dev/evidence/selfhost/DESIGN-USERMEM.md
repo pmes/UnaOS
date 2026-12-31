@@ -96,4 +96,8 @@ Host tests are in `unaos/crates/linuxmem-host`; none of this section has been bo
     until it is free: too little is said to come back, never too much. A quarter of the sets is left for programs' own pages.
   - No frame is freed by what the sets say, and the rule of who ends does not use them yet.
   - Every host test ends with a walk over all pages that must give the same, and so does `tests linuxmem`.
+* **Memory on its way back is waited for** by a clock of its own, whatever the call has waited before, as long as a program that ended still
+  has its time to give it (SR10977).
+* **Every walk over pages rests** after some thousand of them, `mprotect`, `msync`, the write-back of an ended program and the forgetting of a
+  changed file too (SR10978). The host's times are for 1 GiB and 1.5 ms at most between two rests; no machine has been timed.
 * **As it stands:** a program that lives keeps its pages where they are; the holder counts and sets take 4 bytes for every page of the pool; Activity lists 12 programs at most; a surface waiting to be freed is counted twice against the room, which errs to refusing.

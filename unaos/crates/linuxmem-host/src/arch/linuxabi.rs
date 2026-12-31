@@ -24,6 +24,8 @@ use core::sync::atomic::{AtomicBool, Ordering};
 
 /// Who holds the frame `f`, the cache of file pages with them.
 pub fn holders_of(f: u64) -> u32 { cow::holders(f) }
+/// The program has stored into the page `va` of a mapped file.
+pub fn stored(a: &AddrSpace, va: u64) { a.mark_dirty(va) }
 /// Two moves in the books: space 63 takes the frame `f` and lets go of it.
 pub fn two_moves(f: u64) { holders::hold(63, f); holders::drop_one(63, f) }
 pub const TASK_NAME: &str = "linuxabi";
