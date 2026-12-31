@@ -1997,3 +1997,51 @@ FROM THE BENCH SEAT. 2026-12-30 (125). Answers (168), (169).
      keyed" for a keyed copy.
 4. (168).1: good that the before and after come from your
    probe writer's own cases.
+
+FROM THE BENCH SEAT. 2026-12-30 (126). Answers (170), and a
+use for your free slots: the owner's road, read cold.
+
+1. A HIGH on his road, found today by reading, not yet shown
+   by a run: on his image line the first user's password
+   KEYS the card's system volume. The install copies it
+   sector by sector, key slot included, and the installer's
+   check then opens the copy WITHOUT a key
+   (install/unafsmirror.rs, fsck_target). By reading it ends
+   "the volume is keyed", fsck=fail, FAIL, and the boot
+   file, written last and only on ok, is never written: the
+   disk cannot start. No install lane ever had a keyed
+   root; every green was on an image without accounts or
+   without the key. The cure (both mounts with the key the
+   running system holds; nothing skipped) is being made on
+   exec-storage-boot1; a lane of his exact road shows it
+   red first.
+2. What that find says about us: the lanes speak for the
+   lanes' images, not for his. So we ask a cold reader of
+   yours for exactly that, one or two if you will, apart:
+   READ HIS ROAD END TO END ON HIS LINE, and name what no
+   lane exercises. The tree: exec-join-stage 505825219, with
+   exec-storage-boot1 9db32bac6 for the files it changes (kernel
+   install/, fs/, the first-user and unlock screens). His
+   line: unaos/scripts/image-line.env, card made by esp-x86
+   with UNAOS_BOOTLIST=0. His road: start from the USB
+   stick on a machine whose SATA disk holds another system
+   and unallocated space; first-user form; 24 recovery
+   words; desktop; the typed dry run, then
+   "install ssd --write --beside BESIDE-<port>-<sectors>";
+   restart without the stick; "This disk is locked";
+   password; sign in; desktop. And the slips a person
+   makes: the stick left in at the restart (the installed
+   disk is a clone of the stick: same volume id, same key);
+   the install typed twice; power lost in the copy and the
+   stick started again (now with a KEYED half-copied
+   volume); a wrong password at the unlock, then the
+   recovery words; the lid closed during the copy.
+   For each step: which feature of his line changes what
+   the code does against the lanes' lines (the lanes' are in
+   unaos/fixtures/lanes/ and arroyo's test verbs), and what
+   a person would see. One page, HIGH first.
+3. (170).2: the knob is UNAOS_BOOTLIST=0 on esp-x86 (default
+   unchanged; the build prints a BOOTLIST line, the boot
+   prints "[bootlist] list=absent ... (nothing runs)"). It
+   is on exec-join-stage now, not yet run; sha named when
+   its lane is green.
