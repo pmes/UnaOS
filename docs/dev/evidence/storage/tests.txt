@@ -275,3 +275,89 @@ host: fsck.fat clean, 18 of 18 files equal to the card's, neighbours byte for by
 [volumes] mounted /volumes/UNAOS source=usb slot=1 fs=fat32 removable=1 ::
 failed on the way, each cured: BESIDERERUN's stop past the end (141e59a27); no disk found from a USB start (aebd75f8e); a 99 ms write ended the copy (39cb9e281); SourceMoved (522d5a622)
 Not run at this code: DISKSICK's new half, the cut and rerun on SATA, NVMe, kernel wall, ledger check.
+
+SIXTH ROUND (exec-storage-boot1, from d56b2032d; QEMU q35, KVM unless said; nothing on metal)
+The tests with their cures out (tree of 4e6c01211):
+:: SATASIG: linked=1 unsigned=1 -> FAIL ::
+:: COPYWATCHDEV: sector=0 run=0 read=0 -> FAIL ::
+COPYWATCH on the host: panicked at copywatch.rs:38:19: index out of bounds: the len is 0 but the index is 0
+install --fixture name: [install] beside table=ok, then INSTALL4 .. esp=fail err=BadArg why="a|b.txt": FAT cannot hold this name -> FAIL: the table was written
+install --fixture slow: cmd timeout .. ms=99 bound_ms=99, SELFINSTALL FAIL
+INSTALLSTOPS with its cure out: NOT RUN (the one try had the cure of INSTALLWAIT out as well and says nothing)
+== race forced, cure of BINDALIAS out
+[unafsbind] handle=global not opened: not the system's disk, nobody signed in (SR10490, SR10494) ::
+[race] the disk was chosen in the walk
+:: [unafsbind] mount=native handle=usb ::
+[vfs] the system volume is open under the disk's other name: / is the FAT, and the screen asks for a restart (BINDALIAS SR10490) ::
+:: UNAFSX86: root=fat disk=global blocks=0 gen=0 home=/HOME -> skipped reason=fat-root ::
+:: FIRSTBOOT: stage=unreadable root=locked users=0 desktop_ignited=false why=store-unreadable -> coherent ::
+[login] accounts screen open state=unreadable cause="UnaOS did not open its system volume." action="Restart the computer." controls=retry,restart,shutdown (no form, no desktop; it closes by itself when the store reads) panel_centers=((516, 440), (640, 440), (764, 440)) queued_presses_dropped=0
+== race forced, cure in (50f3b73a7)
+[unafsbind] handle=global not opened: not the system's disk, nobody signed in (SR10490, SR10494) ::
+[race] the disk was chosen in the walk
+[unafsbind] the system's disk was chosen meanwhile: asked again from the first
+:: [unafsbind] mount=native handle=global ::
+:: UNAFSX86: root=unafs disk=global blocks=1048576 gen=40 home=/home -> mounted ::
+:: FIRSTBOOT: stage=installer root=locked users=0 desktop_ignited=false why=store-loaded -> coherent ::
+[login] installer: first-user form open (R100: name, password, retype; that user is the administrator; root is locked; the desktop ignites for them)
+== install --fixture reset (50f3b73a7)
+:: SATASIG: linked=1 unsigned=0 -> PASS ::
+[install] beside again=0 table=to-write
+[install] the disk was restarted at lba 2171712: stopped
+:: INSTALL4: beside port=5 table=ok old=2/2 untouched=3/3 esp=512 unafs=5174 cloned=0 files=13 verified=13 fsck=skip ms=3818 -> FAIL ::
+:: SELFINSTALL: files=13 bytes=19441335 ms=3818 verified=13 -> FAIL ::
+== the same disk again
+:: SATASIG: linked=1 unsigned=0 -> PASS ::
+[install] beside again=1 table=kept
+[install] unafs mirror done 4096 MiB ms=89478 saved_meanwhile=1 rounds=1 again_kib=2560
+:: INSTALL4: beside port=5 table=ok old=2/2 untouched=3/3 esp=512 unafs=5174 cloned=4096 files=13 verified=13 fsck=ok ms=106572 -> PASS ::
+:: SELFINSTALL: files=13 bytes=19441335 ms=106572 verified=13 -> PASS ::
+== tests selfinstall (bac3edd0c)
+:: SATASIG: linked=1 unsigned=0 -> PASS ::
+:: COPYWATCH: saves=5 same=1 rounds=3 unwatched_same=0 restless=1 second_watch=refused late_write=ok -> PASS ::
+:: COPYWATCHDEV: sector=1 run=1 read=0 -> PASS ::
+:: LONGNAMES: files=9/9 refused=7/7 named=7/7 stopped=named [the volume's tables: could not be written (Io, medium I/O error) | FIRMWARE/ht0initvals29.fw: could not be written (Io, medium I/O error) | the volume's tables: could not be written (Io, medium I/O error)] -> PASS ::
+:: GPTUNIQUE: beside=4 whole_disk=6 apart=1 source=jitter -> PASS ::
+:: BESIDERERUN: sectors=2181 stopped=45 said_ok=0 started=0 stranger=45/45 rerun=45/45 same_place=45/45 alike_taken=0/5 finished_taken=0 -> PASS ::
+== cut 6 s into the copy, then again on the same disk with HALFSTORE (8f4c02881); without it the screen was the login of the half copy's account
+:: SATASIG: linked=1 unsigned=0 -> PASS ::
+[install] beside again=1 table=kept
+[install] unafs mirror done 4096 MiB ms=100841 saved_meanwhile=1 rounds=1 again_kib=2560
+:: INSTALL4: beside port=5 table=ok old=2/2 untouched=3/3 esp=512 unafs=5174 cloned=4096 files=13 verified=13 fsck=ok ms=119946 -> PASS ::
+:: SELFINSTALL: files=13 bytes=19444511 ms=119946 verified=13 -> PASS ::
+== a whole install, the progress line looked at (8f4c02881)
+:: SATASIG: linked=1 unsigned=0 -> PASS ::
+[install] beside again=0 table=to-write
+[install] unafs mirror done 4096 MiB ms=67487 saved_meanwhile=1 rounds=1 again_kib=2496
+:: INSTALL4: beside port=5 table=ok old=2/2 untouched=3/3 esp=512 unafs=5174 cloned=4096 files=13 verified=13 fsck=ok ms=84335 -> PASS ::
+:: SELFINSTALL: files=13 bytes=19444511 ms=84335 verified=13 -> PASS ::
+== that disk alone
+:: UNAFSX86: root=unafs src=ahci:5 blocks=1324787 gen=109 home=/home boot=ahci5 -> PASS ::
+[vfs] boot mount /boot = fat boot volume source=ahci5 rw=no ::
+:: FIRSTBOOT: stage=login-screen root=locked users=1 desktop_ignited=false why=store-has-users -> coherent ::
+== an image with ahci and no write (09c07894e), TCG
+:: SATASIG: linked=1 unsigned=0 -> PASS ::
+:: DISKSLOW: disk=ahci slow_read=ok(1600) slow_flush=NOT-RUN(no-flush-built) other=busy(1501) one_miss=ok two_misses=ok write=by-file file=NOT-RUN(not-the-root) gone=ok -> PASS not_run=2 ::
+:: DISKSICK: disk=ahci read=ok(8008) flush=NOT-RUN(no-flush-built) draw=busy(100) after=ok flush_missed=NOT-RUN(no-flush-built) write_missed=NOT-RUN(no-unafs) window=NOT-RUN(no-unafs) fat=NOT-RUN(no-flush-built) buffer=NOT-RUN(no-root-volume) slow_reset=ok(ms=7301 calls=3 resets=1) save=NOT-RUN(no-unafs)(ms=0 draw_ms=0 beat_ms=0) over=NOT-RUN(no-unafs)(ms=0) reset_save=NOT-RUN(no-unafs)(ms=0 resets=0) -> PASS not_run=9 ::
+:: DISKRUN: disk=ahci s64=1/1 s1500=2/2 block=1/1 bytes=same save64k=skip -> PASS ::
+:: DISKFLUSH: ssd=0 usb=1 loss_told_once=ok usb_not_confirmed=ok all_not_confirmed=ok -> PASS ::
+:: EJECTSAID: unwritten=safe written=unconfirmed told=ok back=ok unread_mark=dirtied part_way=owed -> PASS ::
+:: SDHOLD: render=busy(0) look=ok(0) other=busy(1500) lost=error next=ok -> PASS ::
+:: USBSHORT: whole=ok short=error counted=error after=ok sectors4k=refused -> PASS ::
+== the full witness image on SATA (8f4c02881), TCG
+:: SATASIG: linked=1 unsigned=0 -> PASS ::
+:: COPYWATCH: saves=5 same=1 rounds=3 unwatched_same=0 restless=1 second_watch=refused late_write=ok -> PASS ::
+:: COPYWATCHDEV: sector=1 run=1 read=0 -> PASS ::
+:: LONGNAMES: files=9/9 refused=7/7 named=7/7 stopped=named [the volume's tables: could not be written (Io, medium I/O error) | FIRMWARE/ht0initvals29.fw: could not be written (Io, medium I/O error) | the volume's tables: could not be written (Io, medium I/O error)] -> PASS ::
+:: GPTUNIQUE: beside=4 whole_disk=6 apart=1 source=jitter -> PASS ::
+:: BESIDERERUN: sectors=2181 stopped=45 said_ok=0 started=0 stranger=45/45 rerun=45/45 same_place=45/45 alike_taken=0/5 finished_taken=0 -> PASS ::
+:: DISKSLOW: disk=ahci slow_read=ok(1600) slow_flush=ok(1602) other=busy(1500) one_miss=ok two_misses=ok write=by-file file=ok gone=ok -> PASS ::
+:: DISKSICK: disk=ahci read=ok(8007) flush=ok(12001) draw=busy(99) after=ok flush_missed=err write_missed=told window=disk fat=busy-then-waits buffer=kept slow_reset=ok(ms=7300 calls=3 resets=1) save=ok(ms=18010 draw_ms=102 beat_ms=21) over=ok(ms=63067) reset_save=ok(ms=17041 resets=1) -> PASS ::
+:: DISKRUN: disk=ahci s64=1/1 s1500=2/2 block=1/1 bytes=same save64k=98 -> PASS ::
+:: DISKFLUSH: ssd=1 usb=1 loss_told_once=ok ahci=ok lost_is_error=ok after=ok root=ok usb_not_confirmed=ok all_not_confirmed=ok -> PASS ::
+:: EJECTSAID: unwritten=safe written=unconfirmed told=ok back=ok unread_mark=dirtied part_way=owed -> PASS ::
+:: SDHOLD: render=busy(0) look=ok(0) other=busy(1500) lost=error next=ok -> PASS ::
+:: USBSHORT: whole=ok short=error counted=error after=ok sectors4k=refused -> PASS ::
+:: DISKSLOW: disk=ahci slow_read=ok(1600) slow_flush=ok(1600) other=busy(1500) one_miss=ok two_misses=ok write=by-file file=ok gone=ok -> PASS ::
+Kernel wall: see the last line of this round.
+NOT RUN in this round: NVMe, aarch64 (type check only up to af9b0f1d0), wholefile_core's host tests to their end (stopped by the clock), the two-boot lane, metal.
