@@ -57,6 +57,8 @@ struct Mend {
     start: u32,
     count: u32,
     from: Option<i32>,
+    /// The id of the first picture behind it: a frame of a gap made before that is a loss the point is there for.
+    since: i32,
     /// The film was entered here: what is not shown before `from` is lost to nobody, as long as no more pictures than this are not (SR11083).
     entry: bool,
     left: u32,
@@ -658,9 +660,12 @@ impl Decoder {
                 self.forget();
             }
             self.fill_frame_num_gap(&sps, sh, mb_w, mb_h)?;
+            if point.is_some() {
+                self.mend = None; // this one mends the gap, and an earlier one does not
+            }
         }
         if let (Some(count), None) = (point, &self.mend) {
-            self.mend = Some(Mend { start: sh.frame_num, count, from: None, entry, left: Mend::most(count) });
+            self.mend = Some(Mend { start: sh.frame_num, count, from: None, since: self.next_id, entry, left: Mend::most(count) });
         }
         let poc = self.poc.compute(&sps, sh)?;
         let mut pic = self.picture(mb_w, mb_h)?;
@@ -675,7 +680,7 @@ impl Decoder {
         pic.crop = sps.crop_rect();
         pic.full_range = sps.full_range;
         let scale = LevelScale::new(&pps.scaling(&sps));
-        let over = self.mend.as_ref().filter(|m| m.from.is_none_or(|p| pic.poc >= p)).map(|m| Over { took: core::cell::Cell::new(false), settled: m.from.is_some() || m.names(sh, max_frame_num) });
+        let over = self.mend.as_ref().filter(|m| m.from.is_none_or(|p| pic.poc >= p)).map(|m| Over { took: core::cell::Cell::new(false), settled: m.from.is_some() || m.names(sh, max_frame_num), since: m.since });
         self.cur = Some(CurPic { pic, st, sh: sh.clone(), sps, pps, poc, slices: Vec::new(), scale, torn: None, over }); // bounded: one slice header: 67 operations a list
         Ok(())
     }

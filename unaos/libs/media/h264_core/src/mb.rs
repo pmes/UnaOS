@@ -204,8 +204,10 @@ pub struct Over {
     pub took: core::cell::Cell<bool>,
     /// It is the picture the recovery point names, or one behind it: the stream says that it is right. A block that takes what was never there, a frame
     /// of a gap or a picture that is not held, then loses it like any other. One of a gap the stream allows does so in the refresh too: that had
-    /// nothing in its place that could be missed, so no whole stream takes it.
+    /// nothing in its place that could be missed, so no whole stream takes it. But one of a gap before the recovery point, with an id below `since`, is
+    /// like any other loss there.
     pub settled: bool,
+    pub since: i32,
 }
 
 /// Everything decoding the macroblocks of one slice reads and writes.

@@ -295,6 +295,28 @@ fn a_picture_that_is_not_held_is_not_another_one() {
     assert_eq!((play(&mut d, &f), d.lost_pictures()), (([whole(0..5), whole(19..40)].concat(), (5..19).collect()), 14));
 }
 
+/// A picture missing just BEFORE a recovery point is what the point is for: who takes its frame in the refresh is not shown, and the named one is.
+/// So before a second point, behind a refresh that is over.
+#[test]
+fn a_gap_before_a_recovery_point_is_mended_by_it() {
+    let whole = |r: std::ops::Range<i64>| r.map(|k| (k, 50)).collect::<Vec<_>>();
+    for (gone, point) in [(7..8, 8), (6..8, 8), (15..16, 16), (13..16, 16)] {
+        for torn in [false, true] {
+            let mut f = refresh(true);
+            if torn {
+                f[1].1 = raw(0x61, &[0x80]); // the first point ends this loss
+            }
+            f.drain(gone.clone());
+            let mut d = decoder_of(&sets_with(true));
+            let (shown, failed) = play(&mut d, &f);
+            let good = |k: &i64| !gone.contains(&(*k as usize)) && !(point..point + 3).contains(k) && !(torn && (1..11).contains(k));
+            assert_eq!(shown, whole(0..40).into_iter().filter(|s| good(&s.0)).collect::<Vec<_>>(), "{gone:?} gone, torn {torn}");
+            assert_eq!(failed.len() as u64, d.lost_pictures(), "{gone:?} gone, torn {torn}");
+            assert_eq!(failed, f.iter().map(|p| p.0).filter(|k| !good(k)).collect::<Vec<_>>(), "{gone:?} gone, torn {torn}");
+        }
+    }
+}
+
 /// A film entered at a refresh that does not end: past the length it states, and a margin, its pictures are lost, and the film ends by the bound.
 #[test]
 fn a_refresh_without_an_end_is_not_passed_over_for_ever() {
