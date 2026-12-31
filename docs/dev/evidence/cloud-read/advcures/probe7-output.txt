@@ -1,0 +1,39 @@
+N1 a new slot over a new one: new with mark 1, new without mark 0, the one before 17, not valid 103
+N1 a new slot over a new one (one bit let pass): new with mark 1, new without mark 0, the one before 17, not valid 103
+N1 a new slot over an old build's zeros: new with mark 1, new without mark 1, the one before 9, not valid 110
+N1 a new slot over an old build's zeros (one bit let pass): new with mark 1, new without mark 1, the one before 9, not valid 110
+N1 a new slot over an old build's UNAFSHS1: new with mark 1, new without mark 8, the one before 9, not valid 103
+N1 a new slot over an old build's UNAFSHS1 (one bit let pass): new with mark 1, new without mark 8, the one before 9, not valid 103
+N1 an old build's zeros over a new slot: new with mark 0, new without mark 1, the one before 17, not valid 103, of them valid to the old build itself 40
+N1 an old build's zeros over a new slot (one bit let pass): new with mark 0, new without mark 1, the one before 17, not valid 103, of them valid to the old build itself 40
+N1 an old build's UNAFSHS1 over a new slot: new with mark 0, new without mark 33, the one before 17, not valid 71, of them valid to the old build itself 8
+N1 an old build's UNAFSHS1 over a new slot (one bit let pass): new with mark 0, new without mark 33, the one before 17, not valid 71, of them valid to the old build itself 8
+N1 one flipped bit in the 40 zeros of an old build's slot, one bit let pass false: slot not valid in 320 of 320
+N1 one flipped bit in the 40 zeros of an old build's slot, one bit let pass true: slot not valid in 0 of 320
+N2 BACK with OWED, a file every six hours for ten days ahead, clock sure false: the mark is 0.00 days ahead
+N2 BACK with OWED, a file every six hours for ten days ahead, clock sure true: the mark is 0.00 days ahead
+N2 sequence 10, clock right and sure true: output 2026, edit 2026: seen
+N2 sequence 10, clock right and sure false: output 2099, edit 2099: seen
+N3 the year typed ten too low, one change, put right after five minutes, then a change; the hour ends, the scan runs: true ctimes 9 of 10 that were left
+N3 the year typed ten too low, one change, put right after five minutes, no change on this volume; the hour ends, the scan runs: true ctimes 0 of 10 that were left
+N3 the year typed ten too low, one change, put right after five minutes, no change; the scan first moves the mark to the clock (reader's rule); the hour ends, the scan runs: true ctimes 10 of 10 that were left
+N3 a source edited in that hour: mtime 9 years older than its output, also after the clock is right: MISSED
+N4 two flipped bits in the 40 zeros of an old slot: not valid in 51040 of 51040
+N4 one flipped bit behind the record of a UNAFSHS1 slot: not valid in 64 of 320, all in its magic true
+N5 the hour is over, the scan has done one batch of four, then the clock is put right; the mark moved to the clock before the first date only: true dates kept 0 of 10
+N5 the hour is over, the scan has done one batch of four, then the clock is put right; the mark moved to the clock before each batch: true dates kept 8 of 10
+U5 a sound volume of today with fine times, rows, versions and a file in pieces, by the rule of version 6: {"clean": 25}
+U5 parts zeroed in front of a whole times trailer (parts 189 bytes, trailer at 3892, its sector starts at 3584): 275 runs, called clean 9, clean with a part of the file changed (at, length, what, ring bytes now and before, stray) [(80, 8, ["versions"], 120, 120, false), (80, 16, ["versions"], 120, 120, false), (88, 8, ["versions"], 120, 120, false)]
+U5 each of the 192 bits of a times trailer flipped, (the text, the crate of today): {("clean", "clean"): 90, ("torn", "clean"): 6, ("torn", "damaged inodes"): 32, ("torn, put right", "clean"): 64}
+U6 a volume filled until a write fails, 0 blocks free: a commit that changes one inode: ok
+--- the tests of 7d46954dc against the unchanged crate
+test a_flipped_magic_is_not_stray ... FAILED
+test a_lost_file_always_finds_a_name ... FAILED
+test a_whole_times_trailer_is_no_damage ... ok
+test result: FAILED. 8 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.52s
+test d01_lookup ... FAILED
+test e14_a_flipped_bit_does_not_lose_the_nanoseconds ... FAILED
+test result: FAILED. 17 passed; 2 failed; 8 ignored; 0 measured; 0 filtered out; finished in 3.66s
+--- d01_lookup at c888533f2
+test d01_lookup ... FAILED
+d01 80,000 lookups in damaged folders: 6773 differ from the listing
