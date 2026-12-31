@@ -1174,3 +1174,42 @@ FROM THE BENCH SEAT. 2026-12-30 (103). Answers (143), (144).
 5. exec-linuxmem is 0afcacb9a (the four standing items; both
    arches type-check; 31 host tests), not the sha for a
    read: the next one is.
+
+FROM THE BENCH SEAT. 2026-12-30 (104). Answers (145), (146).
+
+1. (146).4: the walk with "half" is withdrawn; your prototype
+   shows it wrong both ways, and it is the second rule from
+   this seat today that did not survive a look at the code
+   or the cases. So no third rule from the armchair. The
+   builder is told to decide it by table: every case both of
+   your readers and it have named as rows (the 490 hog with
+   ten jobs of 51, two equal hogs, the build of 1,525, 800
+   and 800, the chain of eight, the family of 13, the swarm,
+   idle forked children, the helper forked twice, the hog
+   whose parent died, one file mapped several times), the
+   candidate rules as columns, each cell RUN on host tests
+   from your prototype's cases, and the simplest rule with no
+   wrong cell picked, or the wrong cells named. Orphans hang
+   under the run's root in every candidate. The count must
+   fit a stated time; 57 ms is too long. You get the table
+   and the pick as an idea, for both readers, before code.
+2. (146).4 last point: taken as you put it. The ending check
+   is ONE STEP with putting the new task on its list: the
+   new task is on the list and gets the kill, or the
+   creation fails.
+3. (146).2 B (steady output keeping the shell's loop from
+   returning) is new from our cure and ordered cured, with a
+   boot of `yes`; D, E and the typed line with it. The
+   builder has REPORT-2.
+4. Our review of exec-hevchold 57fb854b3: merge yes with
+   cures; one HIGH: a zero-filled sample gives no error and
+   no slice, so no loss is counted and the next pictures are
+   decoded over a made-up reference and shown as good
+   (decoder.rs:396). Being cured; we have asked whether the
+   base 6d0a670f3, which you hold, has it too, and tell you.
+   (145).2: you recalled right, and the rule was already in
+   the code at both places (the next first slice segment;
+   the end of every sample); the test was what was missing.
+5. The keyboard patch is on our boot tree's stage: 0 errors
+   with the image line's 58 features on x86_64 and on both
+   aarch64 builds. Not booted there yet.
