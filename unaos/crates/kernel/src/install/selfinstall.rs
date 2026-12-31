@@ -217,6 +217,53 @@ fn read_source(src: BlockSource, want: Option<&str>) -> Result<super::clone::Sna
     crate::fs::bootdisk::still_source(src, want).then_some(t).ok_or_else(|| gone(String::from("another disk is in its place")))
 }
 
+/// INSTALLSAYS: a stage of the install begins; the person is told, and the log.
+#[cfg(feature = "ahci-write")]
+fn begins(out: &mut dyn FnMut(&str), what: &str) {
+    serial_println!("[install] says \"{}\"", what);
+    out(what);
+}
+
+/// How far a long stage is: one line that takes its own place, at most once a second. Said between two disk commands, with no disk
+/// and no lock held.
+#[cfg(feature = "ahci-write")]
+struct Progress<'a> {
+    out: &'a mut dyn FnMut(&str),
+    at: Option<u64>,
+}
+
+#[cfg(feature = "ahci-write")]
+impl Progress<'_> {
+    fn new(out: &mut dyn FnMut(&str)) -> Progress<'_> {
+        Progress { out, at: None }
+    }
+    fn say(&mut self, last: bool, text: impl FnOnce() -> String) {
+        let now = crate::arch::ms();
+        if last || self.at.is_none_or(|t| now.wrapping_sub(t) >= 1_000) {
+            (self.out)(&alloc::format!("{}{}", crate::console::PROGRESS, text()));
+            self.at = Some(crate::arch::ms()); // the line's own time is not counted: painting never follows painting
+        }
+    }
+    /// What a check of the copy says as it reads.
+    fn checked(&mut self) -> impl FnMut(u64) + '_ {
+        move |bytes| self.say(false, || alloc::format!("Checking the copy: {} MB read", thousands(bytes >> 20)))
+    }
+}
+
+/// 4096 as "4,096".
+#[cfg(feature = "ahci-write")]
+fn thousands(n: u64) -> String {
+    let d = alloc::format!("{}", n);
+    let mut s = String::new();
+    for (i, c) in d.chars().enumerate() {
+        if i > 0 && (d.len() - i) % 3 == 0 {
+            s.push(',');
+        }
+        s.push(c);
+    }
+    s
+}
+
 /// A whole-disk plan with GUIDs of this install's own.
 #[cfg(feature = "ahci-write")]
 fn own_guids(mut plan: amber_core::Plan) -> amber_core::Plan {
@@ -638,6 +685,7 @@ fn write_ssd_inner(out: &mut dyn FnMut(&str), force: bool, _confirm: Option<&str
         stage("snapshot", "fail (already running from the SSD)");
         return oc(false, false, "already running from the SSD");
     }
+    begins(out, "Reading the boot files.");
     let tree = read_source(src_id, want);
     #[cfg(feature = "witness")]
     let tree = tree.map(fixture::spoil);
@@ -696,6 +744,7 @@ fn write_ssd_inner(out: &mut dyn FnMut(&str), force: bool, _confirm: Option<&str
     #[cfg(not(feature = "ahciroot"))]
     let flush = || true; // that build has no flush to ask
     let start = plan.part(amber_core::PartKind::Esp).expect("plan carries an ESP").first;
+    begins(out, "Writing the partition table.");
     let Some(mut last) = BootLast::begin(&mut disk, start, [0; super::SECTOR], &flush) else {
         out(&alloc::format!("install ssd --write: {}", NOT_SAVED));
         stage("flush", "fail");
@@ -726,6 +775,7 @@ fn write_ssd_inner(out: &mut dyn FnMut(&str), force: bool, _confirm: Option<&str
         first_lba: layout.esp_first_lba,
         last_lba: layout.esp_last_lba,
     };
+    begins(out, "Copying the boot files.");
     let w = match partition::write_partition(&mut Withheld(&mut disk, &mut last), &entry, &tree, partition::no_grant()) {
         Ok(w) => w,
         Err(e) => {
@@ -743,7 +793,7 @@ fn write_ssd_inner(out: &mut dyn FnMut(&str), force: bool, _confirm: Option<&str
     #[cfg(feature = "ahciroot")] let (cloned_mib, fsck_tag, unafs_ok) = if unafs_src.is_none() { fresh_unafs(&mut disk, &plan, port, out) } else { (cloned_mib, fsck_tag, unafs_ok) }; // AHCIROOT (B332) M3
     stage("unafs", if unafs_ok { "ok" } else { "fail" });
     stage("fsck", fsck_tag);
-    #[cfg(feature = "unafs")] let unafs_ok = if unafs_ok && fsck_tag == "ok" { drop(tree); let (what, ok) = grow_unafs(&mut disk, &plan); stage("grow", &what); ok } else { stage("grow", "skip (the volume did not fsck clean)"); unafs_ok }; // UNAFSGROW (B347) M2: the volume grows to p2 (the snapshot buffer is freed first: the grown map needs the heap)
+    #[cfg(feature = "unafs")] let unafs_ok = if unafs_ok && fsck_tag == "ok" { drop(tree); let (what, ok) = grow_unafs(&mut disk, &plan, out); stage("grow", &what); ok } else { stage("grow", "skip (the volume did not fsck clean)"); unafs_ok }; // UNAFSGROW (B347) M2: the volume grows to p2 (the snapshot buffer is freed first: the grown map needs the heap)
     let ms = crate::arch::ticks().wrapping_sub(t0);
     let whole = w.files > 0 && w.verified == w.files && unafs_ok;
     let saved = !whole || last.finish(&mut disk, &flush); // the last write; not made for an install that failed already
@@ -1222,7 +1272,11 @@ fn mirror_unafs(
         return (0, "skip", false);
     };
     serial_println!("[install] unafs mirror: {} src={}", cp, super::unafsmirror::handle_name(s.handle));
-    match super::unafsmirror::clone_span(disk, &s, &cp) {
+    let mut far = Progress::new(out);
+    let copied = super::unafsmirror::clone_span(disk, &s, &cp, &mut |done| far.say(done == cp.sectors, || {
+        alloc::format!("Copying the system: {} of {} MB", thousands(amber_core::sectors_mib(done)), thousands(amber_core::sectors_mib(cp.sectors)))
+    }));
+    match copied {
         Ok(c) => serial_println!("[install] unafs mirror done {} MiB ms={} saved_meanwhile={} rounds={} again_kib={}", amber_core::sectors_mib(cp.sectors), c.ms, c.saved as u8, c.rounds, c.again / 2),
         Err(e) => {
             serial_println!("[install] unafs mirror FAILED err={:?} (SourceMoved = the system wrote to its volume faster than it was copied)", e);
@@ -1231,7 +1285,8 @@ fn mirror_unafs(
         }
     }
     let cloned = amber_core::sectors_mib(cp.sectors);
-    match super::unafsmirror::fsck_target(disk, dst.first, s.span.block_count) {
+    begins(out, "Checking the copy.");
+    match super::unafsmirror::fsck_target(disk, dst.first, s.span.block_count, &mut Progress::new(out).checked()) {
         Ok(true) => (cloned, "ok", true),
         Ok(false) => {
             serial_println!("[install] unafs fsck of the copy: NOT clean");
@@ -1298,6 +1353,7 @@ fn fresh_unafs(disk: &mut AhciDisk, plan: &amber_core::Plan, port: u8, out: &mut
     let Some(dst) = plan.part(amber_core::PartKind::UnaFS) else { return (0, "skip", false) };
     let mib = super::ahciroot::FRESH_UNAFS_MIB;
     serial_println!("[install] unafs fresh: UnaFS::format {} MiB at lba={} (p2 {}..{}, scratch tail {} sectors)", mib, dst.first, dst.first, dst.last, super::ahciroot::SCRATCH_SECTORS);
+    begins(out, "Making an empty system volume.");
     let blocks = match super::ahciroot::format_fresh(port, dst.first, mib) {
         Ok(n) => n,
         Err(why) => {
@@ -1306,7 +1362,8 @@ fn fresh_unafs(disk: &mut AhciDisk, plan: &amber_core::Plan, port: u8, out: &mut
             return (0, "skip", false);
         }
     };
-    match super::unafsmirror::fsck_target(disk, dst.first, blocks) {
+    begins(out, "Checking the new system volume.");
+    match super::unafsmirror::fsck_target(disk, dst.first, blocks, &mut Progress::new(out).checked()) {
         Ok(true) => (0, "ok", true),
         Ok(false) => (0, "fail", false),
         Err(why) => {
@@ -1408,10 +1465,11 @@ pub fn grow_target_blocks(p2_sectors: u64) -> u64 {
 /// [`grow_target_blocks`] through the held grant and fsck it again. Returns the stage text and whether
 /// the volume is still trustworthy (a refused grow writes nothing and keeps the old size: still `true`).
 #[cfg(all(feature = "unafs", feature = "ahci-write"))]
-fn grow_unafs(disk: &mut AhciDisk, plan: &amber_core::Plan) -> (String, bool) {
+fn grow_unafs(disk: &mut AhciDisk, plan: &amber_core::Plan, out: &mut dyn FnMut(&str)) -> (String, bool) {
     let Some(dst) = plan.part(amber_core::PartKind::UnaFS) else { return (String::from("skip (no UnaFS partition)"), true) };
     let want = grow_target_blocks(dst.sectors());
-    match super::unafsmirror::grow_target(disk, dst.first, dst.sectors() / 8, want) {
+    begins(out, "Giving the system the whole partition, and checking it again.");
+    match super::unafsmirror::grow_target(disk, dst.first, dst.sectors() / 8, want, &mut Progress::new(out).checked()) {
         Ok((from, to, true)) => {
             serial_println!("[install] unafs grow: from={} to={} blocks ({} MiB -> {} MiB) fsck=ok", from, to, from / 256, to / 256);
             (alloc::format!("from={} to={} ok", from, to), true)
@@ -1793,6 +1851,7 @@ pub fn write_beside(out: &mut dyn FnMut(&str), typed: &str, want: Option<&str>) 
     if source_on_port(src, port) {
         return beside_refuse(out, "source-on-target (the running volume is on this disk)");
     }
+    begins(out, "Reading the boot files.");
     let tree = read_source(src, want);
     #[cfg(feature = "witness")]
     let tree = tree.map(fixture::spoil);
@@ -1818,6 +1877,7 @@ pub fn write_beside(out: &mut dyn FnMut(&str), typed: &str, want: Option<&str>) 
     let mut tt = TableTarget { rd: tt_rd, head: hg, tail: tg };
     let mut disk = AhciDisk::on(rd, pg);
     let flush = || hold.saved(); // FLUSHDOUBT (SR10861)
+    begins(out, "Writing the partition table.");
     let Some(mut last) = BootLast::begin(&mut disk, esp.first, beside_mark(&bp.plan), &flush) else {
         serial_println!(":: INSTALL4: beside port={} table=not-written start=not-emptied -> FAIL ::", port);
         return out(&alloc::format!("install ssd --write --beside: {}", NOT_SAVED));
@@ -1832,6 +1892,7 @@ pub fn write_beside(out: &mut dyn FnMut(&str), typed: &str, want: Option<&str>) 
     }
     serial_println!("[install] beside table=ok slots={},{} esp={}..{} unafs={}..{} (both headers, both arrays, CRCs, re-read)", bp.slots[0], bp.slots[1], esp.first, esp.last, ufs.first, ufs.last);
     let entry = super::gpt::GptEntryView { index: bp.slots[0], type_guid: super::gpt::ESP_TYPE_GUID, first_lba: esp.first, last_lba: esp.last };
+    begins(out, "Copying the boot files.");
     let w = match partition::write_partition(&mut Withheld(&mut disk, &mut last), &entry, &tree, partition::no_grant()) {
         Ok(w) => w,
         Err(e) => {
@@ -1846,7 +1907,7 @@ pub fn write_beside(out: &mut dyn FnMut(&str), typed: &str, want: Option<&str>) 
     let (cloned_mib, fsck_tag, unafs_ok) = if unafs_src.is_some() { mirror_unafs(&mut disk, &bp.plan, unafs_src, out) } else { fresh_unafs(&mut disk, &bp.plan, port, out) };
     drop(tree);
     let unafs_ok = if unafs_ok && fsck_tag == "ok" {
-        let (what, ok) = grow_unafs(&mut disk, &bp.plan);
+        let (what, ok) = grow_unafs(&mut disk, &bp.plan, out);
         serial_println!("[install] beside grow {}", what);
         ok
     } else {

@@ -68,7 +68,12 @@ pub struct Console {
     task_out: bool,
     /// The login generation `current_input` was typed in ([`Self::line_for_session`]).
     line_gen: u32,
+    /// The last line placed is a progress line ([`PROGRESS`]): the next one takes its place.
+    on_progress: bool,
 }
+
+/// A line that begins with this takes the place of the line before it when that began with it too.
+pub const PROGRESS: char = '\u{E000}';
 
 impl Console {
     pub fn new() -> Self {
@@ -88,6 +93,7 @@ impl Console {
             clear_abs: 0,
             task_out: false,
             line_gen: crate::fs::pathauth::session_gen(),
+            on_progress: false,
         }
     }
 
@@ -153,8 +159,17 @@ impl Console {
     /// not make a producer wait, but a scrollback that discarded the newest line would stop showing
     /// the present.
     fn place(&mut self, text: &str) {
+        let (text, progress) = text.strip_prefix(PROGRESS).map_or((text, false), |t| (t, true));
+        let instead = progress && self.on_progress && self.history.pop().is_some();
+        if instead {
+            self.attrs.pop();
+        }
+        self.on_progress = progress;
         // TERMCOLOR — escapes are parsed at ingest: the store keeps plain text + spans.
         let n = push_parsed(&mut self.history, &mut self.attrs, &mut self.hist_base, &mut self.clear_abs, &mut self.pen, text);
+        if instead {
+            return;
+        }
         self.note_new(n);
     }
 
@@ -826,6 +841,11 @@ impl Console {
 
 // SHELLTASK (rmbp-ledger B458) — the console's side of the seam (shelltask.rs). Tail block.
 impl Console {
+    /// Does another task paint what this console is given?
+    pub fn is_task_out(&self) -> bool {
+        self.task_out
+    }
+
     /// Make this the shell task's PRODUCER console (see `task_out`).
     pub fn set_task_out(&mut self) {
         self.task_out = true;

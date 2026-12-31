@@ -104,8 +104,9 @@ pub struct Cloned {
     pub again: u64,
 }
 
-/// Execute `cp`: copy the source span onto `t` in 64-sector chunks, and again what the system wrote to it meanwhile.
-pub fn clone_span<T: InstallTarget>(t: &mut T, src: &Source, cp: &ClonePlan) -> Result<Cloned, CloneError> {
+/// Execute `cp`: copy the source span onto `t` in 64-sector chunks, and again what the system wrote to it meanwhile. `said` is
+/// told the sectors copied so far, between two commands: no disk is held then.
+pub fn clone_span<T: InstallTarget>(t: &mut T, src: &Source, cp: &ClonePlan, said: &mut dyn FnMut(u64)) -> Result<Cloned, CloneError> {
     use crate::fs::copywatch;
     const CHUNK: u64 = 64;
     let watch = copywatch::Watch::over(cp.src_first, cp.sectors).ok_or(CloneError::Io)?;
@@ -129,6 +130,7 @@ pub fn clone_span<T: InstallTarget>(t: &mut T, src: &Source, cp: &ClonePlan) -> 
     for (s, d, n) in cp.chunks(CHUNK) {
         one(&mut dev, s, d, n)?;
         done += n;
+        said(done);
         if done >= next_report {
             serial_println!("[install] unafs mirror {}/{} MiB", amber_core::sectors_mib(done), amber_core::sectors_mib(cp.sectors));
             next_report = next_report.saturating_add(cp.sectors / 8).max(done + 1);
@@ -152,25 +154,36 @@ pub fn clone_span<T: InstallTarget>(t: &mut T, src: &Source, cp: &ClonePlan) -> 
 }
 
 /// A granted `InstallTarget` seen as the unafs crate's `SectorDevice`, so the crate can mount the copy.
-struct TargetSectors<'a, T: InstallTarget>(&'a mut T);
+struct TargetSectors<'a, T: InstallTarget> {
+    t: &'a mut T,
+    /// Told the bytes read so far.
+    said: &'a mut dyn FnMut(u64),
+    read: u64,
+}
 
 impl<T: InstallTarget> SectorDevice for TargetSectors<'_, T> {
     fn read_sector(&mut self, lba: u64, buf: &mut [u8]) -> Result<(), SectorError> {
-        self.0.read_sectors(lba, buf).map_err(|e| SectorError::Io(format!("install target: {e:?}")))
+        self.read_sectors(lba, buf)
+    }
+    fn read_sectors(&mut self, lba: u64, buf: &mut [u8]) -> Result<(), SectorError> {
+        self.t.read_sectors(lba, buf).map_err(|e| SectorError::Io(format!("install target: {e:?}")))?;
+        self.read += buf.len() as u64;
+        (self.said)(self.read);
+        Ok(())
     }
     fn write_sector(&mut self, lba: u64, buf: &[u8]) -> Result<(), SectorError> {
-        self.0.write_sectors(lba, buf).map_err(|e| SectorError::Io(format!("install target: {e:?}")))
+        self.t.write_sectors(lba, buf).map_err(|e| SectorError::Io(format!("install target: {e:?}")))
     }
     fn sector_count(&self) -> u64 {
-        self.0.capacity_sectors()
+        self.t.capacity_sectors()
     }
 }
 
 /// Mount the copy at `first_lba` (`block_count` 4 KiB blocks) on the target and run `fsck(false)`.
 /// `Ok(true)` = clean. The mount is the target's own (another disk than the live mount's), dropped here.
-pub fn fsck_target<T: InstallTarget>(t: &mut T, first_lba: u64, block_count: u64) -> Result<bool, &'static str> {
+pub fn fsck_target<T: InstallTarget>(t: &mut T, first_lba: u64, block_count: u64, said: &mut dyn FnMut(u64)) -> Result<bool, &'static str> {
     let span = PartitionSpan { base_lba: first_lba, block_count };
-    let adapter = BlockAdapter::for_partition(TargetSectors(t), &span);
+    let adapter = BlockAdapter::for_partition(TargetSectors { t, said, read: 0 }, &span);
     let mut fs = ::unafs::UnaFS::mount(adapter).map_err(|e| if matches!(e, ::unafs::fs::FileSystemError::KeyRequired) { "the volume is keyed: it opens only with its key, which the install does not carry" } else { "the copy did not mount" })?; // KEYBOOT (B688): a keyed copy says so
     let r = fs.fsck(false).map_err(|_| "fsck errored")?;
     Ok(r.is_clean())
@@ -180,9 +193,9 @@ pub fn fsck_target<T: InstallTarget>(t: &mut T, first_lba: u64, block_count: u64
 /// span of `span_blocks` 4 KiB blocks — to `want` blocks (never below its current size: a volume
 /// already that large is left as it is), through the unafs crate's own `UnaFS::grow` (the function
 /// `tools/unafs grow` calls), then `fsck(false)` the result. Returns `(from, to, clean)`.
-pub fn grow_target<T: InstallTarget>(t: &mut T, first_lba: u64, span_blocks: u64, want: u64) -> Result<(u64, u64, bool), &'static str> {
+pub fn grow_target<T: InstallTarget>(t: &mut T, first_lba: u64, span_blocks: u64, want: u64, said: &mut dyn FnMut(u64)) -> Result<(u64, u64, bool), &'static str> {
     let span = PartitionSpan { base_lba: first_lba, block_count: span_blocks };
-    let adapter = BlockAdapter::for_partition(TargetSectors(t), &span);
+    let adapter = BlockAdapter::for_partition(TargetSectors { t, said, read: 0 }, &span);
     let mut fs = ::unafs::UnaFS::mount(adapter).map_err(|e| if matches!(e, ::unafs::fs::FileSystemError::KeyRequired) { "the volume is keyed: it opens only with its key, which the install does not carry" } else { "the volume did not mount" })?; // KEYBOOT (B688): a keyed copy says so
     let from = fs.superblock().block_count;
     let r = fs.grow(want.max(from)).map_err(|_| "the grow was refused")?;

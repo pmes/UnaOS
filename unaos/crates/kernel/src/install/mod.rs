@@ -199,6 +199,11 @@ impl InstallTarget for BlockTarget {
 
     fn read_sectors(&self, lba: u64, buf: &mut [u8]) -> Result<(), InstallError> {
         debug_assert!(buf.len() % SECTOR == 0);
+        #[cfg(all(target_arch = "x86_64", feature = "ahci"))]
+        if let (block::BlockHandle::Ahci { port }, true) = (self.handle, buf.len() > SECTOR) {
+            let n = block::read_blocks_ahci_port(port, lba, buf).map_err(map_blk)?; // a run, not a command for each sector
+            return if n < buf.len() { Err(InstallError::Io) } else { Ok(()) };
+        }
         for (i, chunk) in buf.chunks_mut(SECTOR).enumerate() {
             let n = match self.handle {
                 block::BlockHandle::Global => block::read_block(lba + i as u64, chunk),

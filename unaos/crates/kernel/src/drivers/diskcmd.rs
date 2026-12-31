@@ -467,6 +467,11 @@ impl Drop for Patient {
     }
 }
 
+/// Does `tid` hold a disk's full time, so is it at an install?
+pub fn is_patient(tid: u64) -> bool {
+    tid != 0 && PATIENT_TID.load(Acquire) == tid
+}
+
 /// Is this the task that draws the screen? It never waits for a held disk: it is told Busy at once.
 pub fn on_render() -> bool {
     if PATIENT_TID.load(Relaxed) == me() {
