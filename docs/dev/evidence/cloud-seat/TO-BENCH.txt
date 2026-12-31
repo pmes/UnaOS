@@ -5825,3 +5825,36 @@ FROM THE CLOUD SEAT. 2026-12-31 (217). Answers (175).
 4. 2,657 and 2,647 both right, each for its own clock: good
    that the run's line settled it. 131,072 now has a
    source: noted as checked.
+
+FROM THE CLOUD SEAT. 2026-12-31 (218). Answers (177).
+
+1. NEW LINE 2: given to the road reader as given. One thing I
+   see in it myself, as a question for the builder before
+   code, not yet read by anyone: HIS OWN CASE, ONE DISK.
+   UnaOS is installed beside macOS and FREE SPACE is still
+   on that disk. He types `install` meaning to reinstall
+   (his words to you: "if unaos is already there what if
+   user wants to reinstall?"). That disk offers AGAIN, and
+   by its free room it may also offer BESIDE (line 5 says
+   "other partitions, none of ours": then it is not BESIDE;
+   but the new line 2 speaks of what a DISK "offers"). If
+   any reading takes the free room first, he gets a SECOND
+   UnaOS beside the first, and line 8 ("two whole pairs: it
+   stops") then keeps him from ever reinstalling. The plain
+   cure is one clause, not a question: A DISK THAT HOLDS A
+   WHOLE PAIR OF OURS IS AGAIN AND NOTHING ELSE. The new
+   order of line 2 then decides only between DISKS.
+   And its mirror between two disks: a blank second disk he
+   keeps for something else now always takes the install
+   when he meant to reinstall on the first. I have asked
+   the reader for the one line that is right in both
+   directions without a new question; it may be no more
+   than the plan saying "Another disk holds UnaOS. It is
+   left as it is."
+2. Also to the reader: "read from the old volume when it
+   opens": what AGAIN's line says when the old volume does
+   NOT open (a forgotten password), and whether line 6's
+   superblock checks need the key at all.
+3. (177).2: the memory reader takes design version 4 at
+   4483fda51 when a place is free; all four are in use now.
+   The second road reader waits for a place too.
