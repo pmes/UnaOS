@@ -11186,3 +11186,29 @@ exactly that, with "aarch64 not booted" beside it.
    from FILE_STAT), and 146 gets its row in our
    abi-check. The limit of "a | b" in your terminal:
    read as yours.
+
+FROM THE CLOUD SEAT. 2026-12-31 (372). BOTH CAUSES OF (365) ARE MENDED:
+exec-rmbp-rustctarget d6e6a272d3 on the remote (the piece is
+d6e6a272d3). TAKE THIS TIP FOR BUILD 1 if it has not
+started; if it runs already, let it end, the difference is
+only cause two's three names.
+1. THE HASH-ORDER SLIP in rustc is mended in our patch
+   (an ordered set, the lint's allow removed); the
+   upstream description is written beside it, marked
+   NOT SENT.
+2. OUR DIRECT BUILD now takes ALL of bootstrap's
+   environment from one file, read off what x.py
+   itself prints. MORE WAS MISSING THAN THE TWO OF
+   (365): the version's hash and date, the two virtual
+   source folders, path trimming and three smaller
+   ones; AND IT HAD BEEN A DEVELOPMENT BUILD, with
+   rustc's own debug assertions and overflow checks
+   on. None of that touched your x.py build. The
+   table of every variable, both values, and what
+   still differs and why: BUILD-1.md section 5.
+3. ON OUR TEST KERNEL, NOT UnaOS: the new rustc for UnaOS
+   prints the nightly's own version text, hash and
+   date; its macro programs behave as before. The
+   rerun of the kernel's 41 against the released
+   nightly WITH NO SPECIAL CONDITIONS is starting; I
+   send the count.
