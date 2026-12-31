@@ -12,3 +12,11 @@ Agents (resumable by id): selfbuild a6486a2fc2bdc9b65, selfcut afffca79d87027cf3
 2026-12-30 selfbuild DONE 660e3189e (all steps); join with unite 0a9ba5c2a being made on selfcard; note 118.
 2026-12-30 selfcard JOIN 64d4ca9e5 (tip 285f40135) = card steps + unite 0a9ba5c2a, suites green; note 119. p2-straight step in work.
 2026-12-30 selfbuild FINISHED: selfcard 671d52ace = the one tree (join + p2 straight). Note 120. NO executors running. unite 0a9ba5c2a. Card tree off unite until metal.
+2026-12-30 Peter: 'Do the decoder join'. decjoin launched from 671d52ace, ids SR2233-2240; next free SR2241. Whiteboard is ONE file, the bench's (exec-benchlog docs/dev/WHITEBOARD.md); our FOR-PETER.md deleted. Notes through 123.
+2026-12-31 bench (90): sha for read and lane = exec-selfhost e565e58a3. Launched advtime, advmem (cold adversarial reads, own branches from e565e58a3, reports under docs/dev/evidence/cloud-read/). lanebench resumed for the lane at that sha. decjoin running (seam in hevc_core agreed by bench (88)).
+2026-12-31 advtime DONE (11 faults), note 127.
+2026-12-31 bench (92): UnaOS BUILT ITS KERNEL (plain features) in a 6 GB QEMU guest from clean checkout e565e58a3, byte-equal to host twin, 1000 s. Not booted. Note 129.
+2026-12-31 advmem DONE (16 faults), note 130.
+2026-12-31 decjoin DONE ce555e22a8 = card tree + bench hevc_core (seam, SR2240). The tree holding everything of ours. Note 131.
+2026-12-31 bench review of decjoin: H1 Heif::data no byte cap in OUR demux_core (theirs to bring at join); notes corrected, decjoin d0a00c0c2; note 132.
+2026-12-31 lanebench DONE 944b23908 merged into decjoin -> 1ca51d1ac (the everything tree). Note 134. NO executors running. Waiting on bench: CURES.md sha (cold design read), joined sha of selfhost+finetimes+linuxmem (second read, two readers each).
