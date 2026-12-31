@@ -1,0 +1,20 @@
+// advmem2, third read: THEIR holders.rs of ba5d93144, alone, with stand-ins for what is around it. rustc --edition 2024 -O main.rs
+extern crate alloc; extern crate self as x86_64;
+pub mod instructions { pub mod interrupts { pub fn without_interrupts<R>(f: impl FnOnce() -> R) -> R { f() } } }
+pub mod sync { pub struct Mutex<T>(std::sync::Mutex<T>); impl<T> Mutex<T> { pub const fn new(t: T) -> Self { Mutex(std::sync::Mutex::new(t)) } pub fn lock(&self) -> std::sync::MutexGuard<'_, T> { self.0.lock().unwrap() } } }
+pub mod cow { pub fn is_kept(_: u64) -> bool { false } }
+pub struct AddrSpace; pub const ADDR: u64 = !0; pub const CANON_MAX: u64 = 1 << 47; pub const OWN: u64 = 1; pub const PAGE: u64 = 4096;
+#[path = "holders.rs"] #[allow(dead_code, private_interfaces)] mod holders;
+fn main() {
+    let mb = 256u64;
+    assert!(holders::ready(0, 1 << 20));
+    let mut next = 0u64; let mut page = || { next += 1; (next - 1) * PAGE };
+    // A program and eleven copies: each page is kept by another choice of the twelve (a copy writes a page and so lets go of the shared one).
+    let fam: Vec<u8> = (0..13).map(|_| holders::join().unwrap()).collect();
+    for who in 1u64..8192 { let f = page(); for (k, s) in fam.iter().enumerate() { if who >> k & 1 == 1 { holders::hold(*s, f) } } }
+    println!("a family of 13 with 8191 shared pages (32 MB): (sets, frames of unknown holders) = {:?}", holders::fill());
+    let hog = holders::join().unwrap();
+    for _ in 0..1000 * mb { holders::hold(hog, page()) }
+    println!("a program started after it takes 1,000 MB: comes_back says {} MB; unknown now {} MB", holders::comes_back(1 << hog) / mb, holders::fill().1 as u64 / mb);
+    println!("all of them together: {} MB", holders::comes_back(!0) / mb);
+}

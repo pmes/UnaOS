@@ -1,0 +1,26 @@
+## second asker
+first pick: git, lint, lsp, ts | spared: editor
+second pick, they are still leaving, as tabled: editor, git, lint, lsp, ts
+second pick, the mark counts only children started since: git, lint, lsp, ts
+swarm, first pick: 12 of 13, spared: swarm0
+it has started twelve again, second pick: 13 of 13 (13 = with the starter)
+## growth: the last 128 MB before the pool was full were taken by one program; they count twice in the choice
+the 28 (27): the guilty took it: (g) wrong 0 of 24, with growth 0 of 24 | now right: [] | now wrong: []
+the 28 (27): the keeper took it: (g) wrong 0 of 29, with growth 4 of 29 | now right: 0 | now wrong: ['T21:editor', 'T23:cargo', 'T25:editor', 'T26:editor']
+my 22: the guilty took it: (g) wrong 5 of 22, with growth 1 of 22 | now right: ['13:lsp', '14:train', '20:solver', '22:script'] | now wrong: []
+my 22: the keeper took it: (g) wrong 12 of 44, with growth 15 of 44 | now right: 0 | now wrong: ['15:notebook', '18:db', '18:web']
+110 that has just grown, an idle editor of 150:
+  (g) editor
+  growth grower
+## (g), and children of different process groups are no swarm: the largest group of them ends alone
+   T15 the same in an inner shell -> cargo
+the 28 (27) wrong / innocents 0 0
+   14 the typed program is a notebook serve -> train
+   22 a shell in the shell: an editor of 90 -> script
+my 22 wrong / innocents 3 5
+## the edge: editor 100, helpers N, 120, 60, 5
+110 d: editor, git, lint, lsp, ts | e: git, lint, lsp, ts | f: editor, git, lint, lsp, ts | g: git, lint, lsp, ts
+126 d: editor, git, lint, lsp, ts | e: git, lint, lsp, ts | f: editor, git, lint, lsp, ts | g: git, lint, lsp, ts
+127 d: editor, git, lint, lsp, ts | e: git, lint, lsp, ts | f: editor, git, lint, lsp, ts | g: git, lint, lsp, ts
+128 d: lsp | e: lsp | f: lsp | g: lsp
+140 d: lsp | e: lsp | f: lsp | g: lsp
