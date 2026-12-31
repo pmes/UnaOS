@@ -83,6 +83,8 @@ pub enum GptError {
     TooManyEntries,
     /// AHCIROOT: the sector source refused a read ([`read_table_with`]).
     Io,
+    /// No room for the array: says nothing about the disk.
+    NoMemory,
 }
 
 impl fmt::Display for GptError {
@@ -100,6 +102,7 @@ impl fmt::Display for GptError {
             GptError::BadIndex => f.write_str("slot index out of range or unused"),
             GptError::TooManyEntries => f.write_str("more entries than the array holds"),
             GptError::Io => f.write_str("a sector read failed"),
+            GptError::NoMemory => f.write_str("no memory for the entry array"),
         }
     }
 }
@@ -345,10 +348,11 @@ impl Header {
             entry_size: u32le(&h, 84),
             entries_crc: u32le(&h, 88),
         };
-        if hd.entry_size < 128 || hd.entry_size % 8 != 0 || hd.num_entries == 0 || hd.num_entries > 512 {
+        // A disk's own words, so bounded before anything is allocated by them: at most [`MAX_ARRAY_BYTES`] (UEFI: 128 x 2^n a piece).
+        if !matches!(hd.entry_size, 128 | 256 | 512) || hd.num_entries == 0 || hd.num_entries > 512 {
             return Err(GptError::BadGeometry);
         }
-        if hd.entries_lba < 2 || hd.entries_lba + hd.array_sectors() > total_sectors {
+        if hd.entries_lba < 2 || hd.entries_lba.checked_add(hd.array_sectors()).is_none_or(|end| end > total_sectors) {
             return Err(GptError::BadGeometry);
         }
         if hd.first_usable >= hd.last_usable || hd.last_usable >= total_sectors {
@@ -384,6 +388,7 @@ pub fn decode_array(raw: &[u8], h: &Header) -> Result<Vec<(u32, Entry)>, GptErro
         return Err(GptError::BadArrayCrc);
     }
     let mut out = Vec::new();
+    out.try_reserve_exact(h.num_entries as usize).map_err(|_| GptError::NoMemory)?;
     for i in 0..h.num_entries {
         let o = i as usize * h.entry_size as usize;
         let e = &raw[o..o + h.entry_size as usize];
@@ -557,6 +562,18 @@ pub fn classify_sector0(s: &[u8]) -> Sector0 {
     if real { Sector0::Mbr } else { Sector0::None }
 }
 
+/// The largest entry array [`Header::decode`] lets through.
+pub const MAX_ARRAY_BYTES: usize = 512 * 512;
+
+/// Room for `sectors` sectors of an array, zeroed, or `NoMemory`: never the end of the system.
+pub fn zeros(sectors: u64) -> Result<Vec<u8>, GptError> {
+    let n = usize::try_from(sectors).ok().and_then(|n| n.checked_mul(SECTOR)).filter(|&n| n <= MAX_ARRAY_BYTES).ok_or(GptError::BadGeometry)?;
+    let mut v = Vec::new();
+    v.try_reserve_exact(n).map_err(|_| GptError::NoMemory)?;
+    v.resize(n, 0);
+    Ok(v)
+}
+
 /// Read and VALIDATE a GPT off any sector source: the header at LBA 1 (signature, CRC, bounds), then
 /// its entry array (CRC, every in-use entry inside the usable range). `read(lba, buf)` fills `buf`
 /// (a whole number of 512-byte sectors) or fails. The protective MBR is NOT required here: a
@@ -571,7 +588,7 @@ pub fn read_table_with<F: FnMut(u64, &mut [u8]) -> bool>(total: u64, mut read: F
         return Err(GptError::Io);
     }
     let header = Header::decode(&h, total)?;
-    let mut raw = alloc::vec![0u8; header.array_sectors() as usize * SECTOR];
+    let mut raw = zeros(header.array_sectors())?;
     if !read(header.entries_lba, &mut raw) {
         return Err(GptError::Io);
     }

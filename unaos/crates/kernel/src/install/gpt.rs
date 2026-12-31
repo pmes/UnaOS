@@ -354,10 +354,10 @@ fn read_pair<T: InstallTarget>(t: &T, whole: bool) -> Result<RawTable, InstallEr
     if p.entries_lba < 2 || p.entries_lba + n > p.first_usable || b.entries_lba <= p.last_usable || b.entries_lba + n > b.current_lba {
         return Err(InstallError::VerifyFailed);
     }
-    let mut raw = alloc::vec![0u8; (n as usize) * SECTOR];
+    let mut raw = core_gpt::zeros(n).map_err(map)?;
     t.read_sectors(p.entries_lba, &mut raw)?;
     let first = core_gpt::decode_array(&raw, &p);
-    let mut braw = alloc::vec![0u8; (n as usize) * SECTOR];
+    let mut braw = core_gpt::zeros(n).map_err(map)?;
     t.read_sectors(b.entries_lba, &mut braw)?;
     if whole && braw[..p.array_bytes()] != raw[..p.array_bytes()] {
         return Err(InstallError::VerifyFailed);

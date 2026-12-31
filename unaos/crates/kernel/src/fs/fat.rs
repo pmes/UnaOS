@@ -2118,7 +2118,7 @@ fn gpt_volume_spans(dev_blocks: u64, source: BlockSource) -> Result<alloc::vec::
     if let Some(e) = read_err {
         return Err(e);
     }
-    let Ok(table) = table else { return Ok(out) };
+    let table = match table { Err(amber_core::gpt::GptError::NoMemory) => return Err(FatError::NoMemory), Err(_) => return Ok(out), Ok(t) => t };
     for (_slot, e) in table.entries.iter().take(128) {
         // PARTITION (GR9): `last_lba` is INCLUSIVE in the UEFI entry format, so the length is
         // `last - first + 1`. A reversed pair or an extent past the medium drops the entry, never a clamp.
