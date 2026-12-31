@@ -8,6 +8,7 @@
 //!   threads  every part below; the exit status has one bit per part that held ([`PARTS`])
 //!   exit     a second thread calls SYS_EXIT(77) while one sibling waits, one spins and the first thread joins
 //!   fault    the same, but the second thread touches address 0
+//!   crowd    200 threads alive at once, each on a stack of SYS_MAP that goes with it; the exit status is how many were joined
 //!   last     the first thread leaves through SYS_THREAD_EXIT; a detached one follows it 30 ms later
 use core::sync::atomic::{AtomicU32, AtomicU64, Ordering::*};
 use una_abi::*;
@@ -200,6 +201,30 @@ fn faults(_: usize) {
 fn follows(_: usize) {
     nap(30);
 }
+static GO: AtomicU32 = AtomicU32::new(0);
+fn stays(_: usize) {
+    DONE.fetch_add(1, AcqRel);
+    while GO.load(Acquire) == 0 {
+        wait_for(&GO, 0, 1_000 * MS);
+    }
+}
+fn crowded() -> u64 {
+    const LEN: u64 = 16 * 1024;
+    let mut h = [0i64; 200];
+    for h in &mut h {
+        let at = sys(SYS_MAP, [0, LEN, PROT_READ | PROT_WRITE]);
+        *h = if at > 0 { start_with(&ThreadStart { sp: at as u64 + LEN, map_addr: at as u64, map_len: LEN, ..describe(0, stays) }) } else { at };
+    }
+    let started = h.iter().filter(|&&h| h >= 0).count() as u32;
+    let end = now() + 10_000 * MS;
+    while DONE.load(Acquire) < started && now() < end {
+        nap(1);
+    }
+    nap(100); // the kernel's half looks at their stacks
+    GO.store(1, Release);
+    wake(&GO);
+    h.iter().filter(|&&h| h >= 0 && join(h) == 0).count() as u64
+}
 
 // ── the parts ──────────────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -319,6 +344,7 @@ extern "C" fn main() -> ! {
             join(waits);
             1 // the join came back: the program outlived its end
         }
+        Some("crowd") => crowded(),
         Some("last") => {
             let h = start(0, follows);
             sys(SYS_THREAD_DETACH, [h as u64, 0, 0]);

@@ -4142,8 +4142,27 @@ through the sleeping tasks themselves, so a sleep allocates nothing. A queue onc
 **A program's end reaches all its threads.** x86 marks the slot (`SLOT_DOOMED`). aarch64 marks the ASID at its generation
 (`ASID_DOOMED`): the mark cannot meet the ASID's next tenant, and it needs no row in the table of kill requests.
 
-How many threads: x86, as many as memory gives kernel stacks (`-EAGAIN` below 16 MiB of free heap). aarch64, the guarded
-kernel-stack slots: 128 for all programs together, `-EAGAIN` beyond.
+How many threads: x86, as many as memory gives kernel stacks (`-EAGAIN` below 16 MiB of free heap). aarch64 has 128 static
+guarded kernel stacks and then takes granules of 2 MiB, 36 guarded stacks each, from the frames pool (`kstackmore.rs`): 56.9 KiB a
+thread, so 1 GiB of memory carries 18432 of them. Beyond memory: `-EAGAIN`.
 
 Witness: `tests nativethreads` runs `apps/NATIVE.ELF` four times →
-`:: NATIVETHREADS: parts=0x7ff/0x7ff exit=77 fault=1 last=0 back=4/4 queue=40/40 ms=<n> -> PASS ::`.
+`:: NATIVETHREADS: parts=0x7ff/0x7ff exit=77 fault=1 last=0 crowd=200/200 more=<n> guards=<n>/<n> asid=<1|-> back=4/4 queue=40/40 ms=<n> -> PASS ::`.
+
+## NATIVEMEMORY — memory by the page, maps of files, large programs (2026-12-31, x86 and aarch64; SR11181)
+
+The words of the calls are una-abi's NATIVEMEMORY block; the body is `kernel/src/usermap.rs`, the loader `kernel/src/bigimage.rs`.
+
+- **Where.** x86_64: 8 GiB to 512 GiB of the program's own entry of the top table, so nothing of the kernel or of another program
+  is near. aarch64: 483 to 512 GiB, because addresses have 39 bits and the machine's memory is mapped one to one below.
+- **95 `SYS_MAP`, 96 `SYS_UNMAP`, 97 `SYS_PROTECT`, 98 `SYS_MAP_FILE`.** The room is asked for when the rights are given and the
+  pages are filled when they are touched. Memory without rights is addresses only. A range may lie over several maps.
+- **Written memory that becomes code** is first nobody's to write on any core, then made ready in the instruction caches, then runs.
+- **A program of 4 MiB or more** is opened, not copied: its segments are maps of its file. Its relocations are written into its own
+  pages before it starts, and PT_GNU_RELRO is read-only after that.
+- **The first stack** is 8 MiB at the top of the area over a page that is never there, asked for as it grows; what declares less than
+  1 MiB in PT_GNU_STACK has that, whole, in its ELF window.
+- **A copy into memory that another thread takes away** ends in a page of the program's own that nobody reads (`Space::sink`).
+
+Witness: `tests nativememory` runs `apps/MEMORY.ELF` four times →
+`:: NATIVEMEMORY: parts=0x7ff/0x7ff write=1 reserved=1 deep=1 file=<bytes> back=4/4 lost=<KiB> ms=<n> -> PASS ::`.
