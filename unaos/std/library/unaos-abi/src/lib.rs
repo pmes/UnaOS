@@ -78,6 +78,7 @@ pub const PAGE: usize = 4096;
 pub const PROT_NONE: u64 = 0;
 pub const PROT_READ: u64 = 1;
 pub const PROT_WRITE: u64 = 2;
+pub const PROT_EXEC: u64 = 4;
 pub const FUTEX_FOREVER: u64 = u64::MAX;
 /// How many threads of this program can run at one time.
 pub const QUERY_CPUS: u64 = 0;
@@ -280,3 +281,53 @@ pub struct FileStat {
 pub const STAT_HAS_MTIME: u32 = 2;
 pub const STAT_HAS_CREATED: u32 = 4;
 pub const STAT_HAS_ACCESSED: u32 = 8;
+
+/// Every call of this crate with the names of its arguments in their order. `calls.rs` cannot pass
+/// another number of them, and `abi-check.sh` compares the table with the kernel's.
+pub const CALLS: &[(u64, &str, &[&str])] = &[
+    (SYS_WRITE, "SYS_WRITE", &["fd", "buf", "len"]),
+    (SYS_EXIT, "SYS_EXIT", &["status"]),
+    (SYS_YIELD, "SYS_YIELD", &[]),
+    (SYS_SLEEP_MS, "SYS_SLEEP_MS", &["ms"]),
+    (SYS_GETINFO, "SYS_GETINFO", &["ptr"]),
+    (SYS_THREAD_EXIT, "SYS_THREAD_EXIT", &[]),
+    (SYS_THREAD_JOIN, "SYS_THREAD_JOIN", &["handle"]),
+    (SYS_FUTEX, "SYS_FUTEX", &["uaddr", "op", "val"]),
+    (SYS_GETRANDOM, "SYS_GETRANDOM", &["buf", "len"]),
+    (SYS_SBRK, "SYS_SBRK", &["increment"]),
+    (SYS_WHOAMI, "SYS_WHOAMI", &["buf", "len"]),
+    (SYS_TIME, "SYS_TIME", &[]),
+    (SYS_KILL, "SYS_KILL", &["pid"]),
+    (SYS_WAIT_PID, "SYS_WAIT_PID", &["pid", "out_ptr", "flags"]),
+    (SYS_SPAWN_REQ, "SYS_SPAWN_REQ", &["req", "len"]),
+    (SYS_PIPE, "SYS_PIPE", &["out"]),
+    (SYS_STOP_HANDLE, "SYS_STOP_HANDLE", &[]),
+    (SYS_POLL, "SYS_POLL", &["items", "count", "ns"]),
+    (SYS_THREAD_PTR, "SYS_THREAD_PTR", &["op", "value"]),
+    (SYS_THREAD_START, "SYS_THREAD_START", &["desc", "len"]),
+    (SYS_FUTEX_WAIT_FOR, "SYS_FUTEX_WAIT_FOR", &["addr", "expected", "ns"]),
+    (SYS_THREAD_DETACH, "SYS_THREAD_DETACH", &["handle"]),
+    (SYS_QUERY_NUM, "SYS_QUERY_NUM", &["what"]),
+    (SYS_MAP, "SYS_MAP", &["addr", "len", "prot"]),
+    (SYS_UNMAP, "SYS_UNMAP", &["addr", "len"]),
+    (SYS_PROTECT, "SYS_PROTECT", &["addr", "len", "prot"]),
+    (SYS_MAP_FILE, "SYS_MAP_FILE", &["handle", "offset", "len", "prot"]),
+    (SYS_FILE_OPEN, "SYS_FILE_OPEN", &["path", "path_len", "flags"]),
+    (SYS_FILE_READ, "SYS_FILE_READ", &["handle", "buf", "len", "offset"]),
+    (SYS_FILE_WRITE, "SYS_FILE_WRITE", &["handle", "buf", "len", "offset"]),
+    (SYS_FILE_SEEK, "SYS_FILE_SEEK", &["handle", "offset", "whence"]),
+    (SYS_FILE_STAT, "SYS_FILE_STAT", &["handle", "out", "len"]),
+    (SYS_PATH_STAT, "SYS_PATH_STAT", &["path", "path_len", "out", "len"]),
+    (SYS_FILE_SET_LEN, "SYS_FILE_SET_LEN", &["handle", "len"]),
+    (SYS_FILE_SYNC, "SYS_FILE_SYNC", &["handle"]),
+    (SYS_FILE_CLOSE, "SYS_FILE_CLOSE", &["handle"]),
+    (SYS_FILE_DUP, "SYS_FILE_DUP", &["handle", "onto"]),
+    (SYS_FILE_LIST, "SYS_FILE_LIST", &["handle", "buf", "len"]),
+    (SYS_FOLDER_MAKE, "SYS_FOLDER_MAKE", &["path", "path_len"]),
+    (SYS_FOLDER_REMOVE, "SYS_FOLDER_REMOVE", &["path", "path_len"]),
+    (SYS_PATH_RENAME, "SYS_PATH_RENAME", &["from", "from_len", "to", "to_len"]),
+    (SYS_PATH_REMOVE, "SYS_PATH_REMOVE", &["path", "path_len"]),
+    (SYS_FOLDER_GET, "SYS_FOLDER_GET", &["buf", "len"]),
+    (SYS_FOLDER_SET, "SYS_FOLDER_SET", &["path", "path_len"]),
+    (SYS_START_INFO, "SYS_START_INFO", &["which", "buf", "len"]),
+];

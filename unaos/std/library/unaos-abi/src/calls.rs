@@ -8,7 +8,16 @@
 
 use crate::*;
 
-/// One UnaOS call.
+/// How many arguments a call has.
+const fn args_of(number: u64) -> usize {
+    let mut i = 0;
+    while CALLS[i].0 != number {
+        i += 1;
+    }
+    CALLS[i].2.len()
+}
+
+/// One UnaOS call: `N` with `ARGS` arguments, which must be as many as `CALLS` says.
 ///
 /// The kernel zeroes rdi, rsi, rdx, r8, r9 and r10 on every return and `syscall` itself takes rcx
 /// and r11, so all of them are declared lost.
@@ -17,17 +26,20 @@ use crate::*;
 /// Pointer arguments are valid for what the call does with them.
 #[cfg(target_arch = "x86_64")]
 #[inline]
-unsafe fn call(n: u64, a0: u64, a1: u64, a2: u64, a3: u64) -> i64 {
+unsafe fn call<const N: u64, const ARGS: usize>(args: [u64; ARGS]) -> i64 {
+    const { assert!(args_of(N) == ARGS) };
+    let mut a = [0; 4];
+    a[..ARGS].copy_from_slice(&args);
     let r: i64;
     // SAFETY: the caller answers for the pointers; the clobbers are the kernel's whole contract.
     unsafe {
         core::arch::asm!(
             "syscall",
-            inlateout("rax") n => r,
-            inlateout("rdi") a0 => _,
-            inlateout("rsi") a1 => _,
-            inlateout("rdx") a2 => _,
-            inlateout("r10") a3 => _,
+            inlateout("rax") N => r,
+            inlateout("rdi") a[0] => _,
+            inlateout("rsi") a[1] => _,
+            inlateout("rdx") a[2] => _,
+            inlateout("r10") a[3] => _,
             lateout("rcx") _, lateout("r11") _, lateout("r8") _, lateout("r9") _,
             options(nostack),
         )
@@ -35,9 +47,9 @@ unsafe fn call(n: u64, a0: u64, a1: u64, a2: u64, a3: u64) -> i64 {
     r
 }
 
-fn path_call(n: u64, path: &str) -> i64 {
+fn path_call<const N: u64>(path: &str) -> i64 {
     // SAFETY: `path` is readable for its length.
-    unsafe { call(n, path.as_ptr() as u64, path.len() as u64, 0, 0) }
+    unsafe { call::<N, 2>([path.as_ptr() as u64, path.len() as u64]) }
 }
 
 // ---- children and pipes ----
@@ -49,26 +61,26 @@ fn path_call(n: u64, path: &str) -> i64 {
 /// What `req` points to is readable.
 pub unsafe fn spawn(req: &SpawnReq) -> i64 {
     // SAFETY: the caller answers for what is in it.
-    unsafe { call(SYS_SPAWN_REQ, req as *const _ as u64, size_of::<SpawnReq>() as u64, 0, 0) }
+    unsafe { call::<SYS_SPAWN_REQ, 2>([req as *const _ as u64, size_of::<SpawnReq>() as u64]) }
 }
 
 /// How a child ended, into `out`. With `WAIT_NOHANG`, `EAGAIN` while it runs.
 pub fn wait_pid(pid: u64, out: &mut WaitStatus, flags: u64) -> i64 {
     // SAFETY: `out` is a writable WaitStatus.
-    unsafe { call(SYS_WAIT_PID, pid, out as *mut _ as u64, flags, 0) }
+    unsafe { call::<SYS_WAIT_PID, 3>([pid, out as *mut _ as u64, flags]) }
 }
 
 /// Stop a child. Its pid is nobody else's until `wait_pid` has collected it.
 pub fn kill(pid: u64) -> i64 {
     // SAFETY: no pointers.
-    unsafe { call(SYS_KILL, pid, 0, 0, 0) }
+    unsafe { call::<SYS_KILL, 1>([pid]) }
 }
 
 /// A handle on which the kernel says that this program was asked to stop (Ctrl-C): one record to
 /// read for each time, and `poll` waits for it. A program that never made one is ended instead.
 pub fn stop_handle() -> i64 {
     // SAFETY: no pointers.
-    unsafe { call(SYS_STOP_HANDLE, 0, 0, 0, 0) }
+    unsafe { call::<SYS_STOP_HANDLE, 0>([]) }
 }
 
 /// Make a pipe: its read handle, then its write handle, into `out`. Reading waits for a byte, and
@@ -76,56 +88,56 @@ pub fn stop_handle() -> i64 {
 /// when every duplicate of the read handle is closed.
 pub fn pipe(out: &mut [u64; 2]) -> i64 {
     // SAFETY: `out` is writable.
-    unsafe { call(SYS_PIPE, out.as_mut_ptr() as u64, 0, 0, 0) }
+    unsafe { call::<SYS_PIPE, 1>([out.as_mut_ptr() as u64]) }
 }
 
 /// Wait until one of `items` is ready. How many are; 0 is the timeout.
 pub fn poll(items: &mut [PollItem], timeout: u64) -> i64 {
     // SAFETY: `items` is writable.
-    unsafe { call(SYS_POLL, items.as_mut_ptr() as u64, items.len() as u64, timeout, 0) }
+    unsafe { call::<SYS_POLL, 3>([items.as_mut_ptr() as u64, items.len() as u64, timeout]) }
 }
 
 /// What the program was started with (`START_`). The whole length, of which `out` gets what it
 /// holds.
 pub fn start_info(what: u64, out: &mut [u8]) -> i64 {
     // SAFETY: `out` is writable for its length.
-    unsafe { call(SYS_START_INFO, what, out.as_mut_ptr() as u64, out.len() as u64, 0) }
+    unsafe { call::<SYS_START_INFO, 3>([what, out.as_mut_ptr() as u64, out.len() as u64]) }
 }
 
 /// The older way to write to the console: text only.
 pub fn write_console(text: &[u8]) -> i64 {
     // SAFETY: `text` is readable for its length.
-    unsafe { call(SYS_WRITE, 1, text.as_ptr() as u64, text.len() as u64, 0) }
+    unsafe { call::<SYS_WRITE, 3>([1, text.as_ptr() as u64, text.len() as u64]) }
 }
 
 // ---- time, chance, the user ----
 
 pub fn sleep_ms(ms: u64) -> i64 {
     // SAFETY: no pointers.
-    unsafe { call(SYS_SLEEP_MS, ms, 0, 0, 0) }
+    unsafe { call::<SYS_SLEEP_MS, 1>([ms]) }
 }
 
 /// Seconds since 1970. `EAGAIN` if the machine's clock was not set.
 pub fn time() -> i64 {
     // SAFETY: no pointers.
-    unsafe { call(SYS_TIME, 0, 0, 0, 0) }
+    unsafe { call::<SYS_TIME, 0>([]) }
 }
 
 pub fn get_info(out: &mut UserInfo) -> i64 {
     // SAFETY: `out` is a writable UserInfo.
-    unsafe { call(SYS_GETINFO, out as *mut _ as u64, 0, 0, 0) }
+    unsafe { call::<SYS_GETINFO, 1>([out as *mut _ as u64]) }
 }
 
 /// Random bytes, at most `GETRANDOM_MAX`. How many.
 pub fn get_random(out: &mut [u8]) -> i64 {
     // SAFETY: `out` is writable for its length.
-    unsafe { call(SYS_GETRANDOM, out.as_mut_ptr() as u64, out.len() as u64, 0, 0) }
+    unsafe { call::<SYS_GETRANDOM, 2>([out.as_mut_ptr() as u64, out.len() as u64]) }
 }
 
 /// The user's record (`WHOAMI_HDR_LEN`). `ENOENT` without a login.
 pub fn who_am_i(out: &mut [u8]) -> i64 {
     // SAFETY: `out` is writable for its length.
-    unsafe { call(SYS_WHOAMI, out.as_mut_ptr() as u64, out.len() as u64, 0, 0) }
+    unsafe { call::<SYS_WHOAMI, 2>([out.as_mut_ptr() as u64, out.len() as u64]) }
 }
 
 // ---- threads and memory ----
@@ -136,7 +148,7 @@ pub fn who_am_i(out: &mut [u8]) -> i64 {
 /// Code of this program that uses thread-local data finds it there.
 pub unsafe fn set_thread_pointer(tp: u64) -> i64 {
     // SAFETY: the caller's.
-    unsafe { call(SYS_THREAD_PTR, THREAD_PTR_SET, tp, 0, 0) }
+    unsafe { call::<SYS_THREAD_PTR, 2>([THREAD_PTR_SET, tp]) }
 }
 
 /// Start a thread. A handle for `thread_join` or `thread_detach`.
@@ -146,31 +158,31 @@ pub unsafe fn set_thread_pointer(tp: u64) -> i64 {
 pub unsafe fn thread_start(start: &ThreadStart) -> i64 {
     let len = size_of::<ThreadStart>() as u64;
     // SAFETY: the caller's.
-    unsafe { call(SYS_THREAD_START, start as *const _ as u64, len, 0, 0) }
+    unsafe { call::<SYS_THREAD_START, 2>([start as *const _ as u64, len]) }
 }
 
 /// Wait until the thread has ended and its memory is unmapped.
 pub fn thread_join(thread: u64) -> i64 {
     // SAFETY: no pointers.
-    unsafe { call(SYS_THREAD_JOIN, thread, 0, 0, 0) }
+    unsafe { call::<SYS_THREAD_JOIN, 1>([thread]) }
 }
 
 /// Give the handle up: the thread goes on, and nobody will join it.
 pub fn thread_detach(thread: u64) -> i64 {
     // SAFETY: no pointers.
-    unsafe { call(SYS_THREAD_DETACH, thread, 0, 0, 0) }
+    unsafe { call::<SYS_THREAD_DETACH, 1>([thread]) }
 }
 
 /// End the calling thread. Comes back only as an error.
 pub fn thread_exit() -> i64 {
     // SAFETY: no pointers.
-    unsafe { call(SYS_THREAD_EXIT, 0, 0, 0, 0) }
+    unsafe { call::<SYS_THREAD_EXIT, 0>([]) }
 }
 
 /// End the program, every thread of it. Comes back only as an error.
 pub fn exit(code: u64) -> i64 {
     // SAFETY: no pointers.
-    unsafe { call(SYS_EXIT, code, 0, 0, 0) }
+    unsafe { call::<SYS_EXIT, 1>([code]) }
 }
 
 /// Sleep if the word is `expected`. 0 when woken, perhaps for no reason; `EAGAIN` if the word was
@@ -180,30 +192,30 @@ pub fn exit(code: u64) -> i64 {
 /// `word` is mapped for the length of the call.
 pub unsafe fn futex_wait(word: *const u32, expected: u32, timeout: u64) -> i64 {
     // SAFETY: the caller's.
-    unsafe { call(SYS_FUTEX_WAIT_FOR, word as u64, expected as u64, timeout, 0) }
+    unsafe { call::<SYS_FUTEX_WAIT_FOR, 3>([word as u64, expected as u64, timeout]) }
 }
 
 /// Wake at most `count` that sleep at `word`. How many. The word is not touched, and may be gone.
 pub fn futex_wake(word: *const u32, count: u64) -> i64 {
     // SAFETY: the kernel only looks for sleepers by this address.
-    unsafe { call(SYS_FUTEX, word as u64, FUTEX_WAKE, count, 0) }
+    unsafe { call::<SYS_FUTEX, 3>([word as u64, FUTEX_WAKE, count]) }
 }
 
 pub fn yield_now() -> i64 {
     // SAFETY: no pointers.
-    unsafe { call(SYS_YIELD, 0, 0, 0, 0) }
+    unsafe { call::<SYS_YIELD, 0>([]) }
 }
 
 /// Lengthen the program's old heap, which only grows. Where it ended before.
 pub fn grow_heap(len: usize) -> i64 {
     // SAFETY: new memory touches none the program already has.
-    unsafe { call(SYS_SBRK, len as u64, 0, 0, 0) }
+    unsafe { call::<SYS_SBRK, 1>([len as u64]) }
 }
 
 /// New zeroed memory of whole pages, where the kernel likes. Its address.
 pub fn map(len: usize, prot: u64) -> i64 {
     // SAFETY: new memory touches none the program already has.
-    unsafe { call(SYS_MAP, 0, len as u64, prot, 0) }
+    unsafe { call::<SYS_MAP, 3>([0, len as u64, prot]) }
 }
 
 /// Give back whole pages that `map` gave: any of them, and across the border of two maps that lie
@@ -213,7 +225,7 @@ pub fn map(len: usize, prot: u64) -> i64 {
 /// Nothing uses them any more.
 pub unsafe fn unmap(at: usize, len: usize) -> i64 {
     // SAFETY: the caller's.
-    unsafe { call(SYS_UNMAP, at as u64, len as u64, 0, 0) }
+    unsafe { call::<SYS_UNMAP, 2>([at as u64, len as u64]) }
 }
 
 /// Change what may be done with whole pages that `map` gave.
@@ -222,7 +234,7 @@ pub unsafe fn unmap(at: usize, len: usize) -> i64 {
 /// Nothing uses them in a way that is no longer allowed.
 pub unsafe fn protect(at: usize, len: usize, prot: u64) -> i64 {
     // SAFETY: the caller's.
-    unsafe { call(SYS_PROTECT, at as u64, len as u64, prot, 0) }
+    unsafe { call::<SYS_PROTECT, 3>([at as u64, len as u64, prot]) }
 }
 
 /// Memory with a file's bytes from `offset`, a multiple of `PAGE`. After the file's end they are
@@ -230,13 +242,13 @@ pub unsafe fn protect(at: usize, len: usize, prot: u64) -> i64 {
 /// program's alone. Its address; `unmap` and `protect` are for it too, and it outlives the handle.
 pub fn map_file(handle: u64, offset: u64, len: usize, prot: u64) -> i64 {
     // SAFETY: new memory touches none the program already has.
-    unsafe { call(SYS_MAP_FILE, handle, offset, len as u64, prot) }
+    unsafe { call::<SYS_MAP_FILE, 4>([handle, offset, len as u64, prot]) }
 }
 
 /// One number the kernel knows (`QUERY_`).
 pub fn query_num(what: u64) -> i64 {
     // SAFETY: no pointers.
-    unsafe { call(SYS_QUERY_NUM, what, 0, 0, 0) }
+    unsafe { call::<SYS_QUERY_NUM, 1>([what]) }
 }
 
 // ---- handles ----
@@ -245,7 +257,7 @@ pub fn query_num(what: u64) -> i64 {
 /// stays with the object whatever becomes of its name.
 pub fn open(path: &str, flags: u64) -> i64 {
     // SAFETY: `path` is readable for its length.
-    unsafe { call(SYS_FILE_OPEN, path.as_ptr() as u64, path.len() as u64, flags, 0) }
+    unsafe { call::<SYS_FILE_OPEN, 3>([path.as_ptr() as u64, path.len() as u64, flags]) }
 }
 
 /// Read at `offset`, or with `FILE_AT_POS` where the handle is, which then moves. How many bytes;
@@ -255,93 +267,94 @@ pub fn open(path: &str, flags: u64) -> i64 {
 /// `buf` is writable for `len`.
 pub unsafe fn read(handle: u64, buf: *mut u8, len: usize, offset: u64) -> i64 {
     // SAFETY: the caller's.
-    unsafe { call(SYS_FILE_READ, handle, buf as u64, len as u64, offset) }
+    unsafe { call::<SYS_FILE_READ, 4>([handle, buf as u64, len as u64, offset]) }
 }
 
 /// Write, as `read` reads. Any bytes, to the console too. How many bytes, at least one. A handle
 /// opened with `FILE_O_APPEND` writes at the end whatever the offset is.
 pub fn write(handle: u64, buf: &[u8], offset: u64) -> i64 {
     // SAFETY: `buf` is readable for its length.
-    unsafe { call(SYS_FILE_WRITE, handle, buf.as_ptr() as u64, buf.len() as u64, offset) }
+    unsafe { call::<SYS_FILE_WRITE, 4>([handle, buf.as_ptr() as u64, buf.len() as u64, offset]) }
 }
 
 /// Move the position (`FILE_SEEK_`). The new one.
 pub fn seek(handle: u64, offset: i64, from: u64) -> i64 {
     // SAFETY: no pointers.
-    unsafe { call(SYS_FILE_SEEK, handle, offset as u64, from, 0) }
+    unsafe { call::<SYS_FILE_SEEK, 3>([handle, offset as u64, from]) }
 }
 
 pub fn stat(handle: u64, out: &mut FileStat) -> i64 {
     // SAFETY: `out` is a writable FileStat.
-    unsafe { call(SYS_FILE_STAT, handle, out as *mut _ as u64, size_of::<FileStat>() as u64, 0) }
+    unsafe {
+        call::<SYS_FILE_STAT, 3>([handle, out as *mut _ as u64, size_of::<FileStat>() as u64])
+    }
 }
 
 pub fn path_stat(path: &str, out: &mut FileStat) -> i64 {
     // SAFETY: `path` is readable for its length and `out` is a writable FileStat.
     unsafe {
-        call(
-            SYS_PATH_STAT,
+        call::<SYS_PATH_STAT, 4>([
             path.as_ptr() as u64,
             path.len() as u64,
             out as *mut _ as u64,
             size_of::<FileStat>() as u64,
-        )
+        ])
     }
 }
 
 /// Cut the file, or lengthen it with zeros. The position stays.
 pub fn set_len(handle: u64, len: u64) -> i64 {
     // SAFETY: no pointers.
-    unsafe { call(SYS_FILE_SET_LEN, handle, len, 0, 0) }
+    unsafe { call::<SYS_FILE_SET_LEN, 2>([handle, len]) }
 }
 
 /// Come back when the file's bytes and size are on the disk. 1 if this kind of disk does not say
 /// so, and all that is known is that it has them.
 pub fn sync(handle: u64) -> i64 {
     // SAFETY: no pointers.
-    unsafe { call(SYS_FILE_SYNC, handle, 0, 0, 0) }
+    unsafe { call::<SYS_FILE_SYNC, 1>([handle]) }
 }
 
 pub fn close(handle: u64) -> i64 {
     // SAFETY: no pointers.
-    unsafe { call(SYS_FILE_CLOSE, handle, 0, 0, 0) }
+    unsafe { call::<SYS_FILE_CLOSE, 1>([handle]) }
 }
 
 /// A second handle for the same open object, with the same position.
 pub fn dup(handle: u64) -> i64 {
     // SAFETY: no pointers.
-    unsafe { call(SYS_FILE_DUP, handle, FILE_DUP_ANY, 0, 0) }
+    unsafe { call::<SYS_FILE_DUP, 2>([handle, FILE_DUP_ANY]) }
 }
 
 /// The next names of a folder, as whole `ListEntry` records. The bytes written; 0 is the end.
 pub fn list(handle: u64, out: &mut [u8]) -> i64 {
     // SAFETY: `out` is writable for its length.
-    unsafe { call(SYS_FILE_LIST, handle, out.as_mut_ptr() as u64, out.len() as u64, 0) }
+    unsafe { call::<SYS_FILE_LIST, 3>([handle, out.as_mut_ptr() as u64, out.len() as u64]) }
 }
 
 pub fn make_folder(path: &str) -> i64 {
-    path_call(SYS_FOLDER_MAKE, path)
+    path_call::<SYS_FOLDER_MAKE>(path)
 }
 
 /// Remove an empty folder.
 pub fn remove_folder(path: &str) -> i64 {
-    path_call(SYS_FOLDER_REMOVE, path)
+    path_call::<SYS_FOLDER_REMOVE>(path)
 }
 
 /// Remove a file.
 pub fn remove(path: &str) -> i64 {
-    path_call(SYS_PATH_REMOVE, path)
+    path_call::<SYS_PATH_REMOVE>(path)
 }
 
 /// The program's current folder, for all its threads. The whole length, of which `out` gets what it
 /// holds.
 pub fn cwd(out: &mut [u8]) -> i64 {
     // SAFETY: `out` is writable for its length.
-    unsafe { call(SYS_FOLDER_GET, out.as_mut_ptr() as u64, out.len() as u64, 0, 0) }
+    unsafe { call::<SYS_FOLDER_GET, 2>([out.as_mut_ptr() as u64, out.len() as u64]) }
 }
 
 pub fn set_cwd(path: &str) -> i64 {
-    path_call(SYS_FOLDER_SET, path)
+    path_call::<SYS_FOLDER_SET>(path)
 }
 
 /// Rename, in one step. A file `to` is replaced, and so is an empty folder by a folder. A name
@@ -350,6 +363,11 @@ pub fn rename(from: &str, to: &str) -> i64 {
     let (f, t) = (from.as_bytes(), to.as_bytes());
     // SAFETY: both are readable for their lengths.
     unsafe {
-        call(SYS_PATH_RENAME, f.as_ptr() as u64, f.len() as u64, t.as_ptr() as u64, t.len() as u64)
+        call::<SYS_PATH_RENAME, 4>([
+            f.as_ptr() as u64,
+            f.len() as u64,
+            t.as_ptr() as u64,
+            t.len() as u64,
+        ])
     }
 }

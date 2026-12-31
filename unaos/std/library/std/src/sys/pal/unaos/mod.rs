@@ -88,14 +88,16 @@ extern "C" fn start() -> ! {
     unsafe extern "C" {
         static __init_array_start: [Ctor; 0];
         static __init_array_end: [Ctor; 0];
-        fn main(argc: isize, argv: *const *const u8) -> i32;
+        #[linkage = "extern_weak"]
+        static main: Option<unsafe extern "C" fn(isize, *const *const u8) -> i32>;
     }
     start_thread_locals();
     let argc = argc() as isize;
     let argv = (USER_ARGS_VA as usize + ARGS_HDR_LEN) as *const *const u8;
     // SAFETY: the linker brackets the constructor table with these two symbols (equal when there
-    // are none), and `main` is the one rustc writes for the program. The argv table on the args
-    // page ends in a null.
+    // are none), and `main` is the one rustc writes for the program. A shared object has std's
+    // start code too, but no `main`, and is never started. The argv table on the args page ends in
+    // a null.
     let code = unsafe {
         let mut p = (&raw const __init_array_start).cast::<Ctor>();
         let end = (&raw const __init_array_end).cast::<Ctor>();
@@ -103,7 +105,7 @@ extern "C" fn start() -> ! {
             (*p)();
             p = p.add(1);
         }
-        main(argc, argv)
+        linked(&raw const main).map_or(1, |main| main(argc, argv))
     };
     end_thread_locals();
     exit(code)

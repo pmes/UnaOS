@@ -2,52 +2,95 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 The Architect & Una
 #
-# std carries its own small table of UnaOS numbers (library/unaos-abi). Prove every constant and every layout in it
-# equal to una-abi's, the table the kernel is built from. The compiler does the comparing; nothing runs.
+# std carries its own table of UnaOS calls (library/unaos-abi); the kernel is built from una-abi. Prove them the same.
+# Each is compiled and prints itself: every constant's value, every struct's size with the place and size of each
+# field, every call's arguments. abi-diff.awk compares the prints and says what its lines and this exit code mean.
 #
-#   unaos/std/abi-check.sh <una-abi lib.rs> <empty work dir>
+#   unaos/std/abi-check.sh [una-abi's lib.rs [work folder]]
 #
-# The names in `pending` may be missing from una-abi (their kernel half is being built): said, not hidden. Any other
-# missing name fails. A name is compared as soon as una-abi has it; take it off the list then.
+# Without arguments: this tree's una-abi, and target/abi-check. The folder is made anew; the prints stay in it.
+#
+# How many arguments a call has comes from `CALLS` in each crate: the number, the name, and the arguments' names in
+# their order. For a una-abi without it, from its comments: `SYS_X(a, b) -> `.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
-[ "$#" -eq 2 ] || { echo "usage: $0 <una-abi lib.rs> <empty work dir>" >&2; exit 2; }
-una="$1" w="$2" ours="$here/library/unaos-abi/src/lib.rs"
-pending=" SYS_WAIT_PID WAIT_NOHANG WAIT_EXITED WAIT_KILLED WAIT_FAULTED WaitStatus
- SYS_SPAWN_REQ SpawnReq HANDLE_NULL SYS_PIPE SYS_STOP_HANDLE SYS_POLL PollItem POLL_READ SYS_START_INFO START_ENV START_PROGRAM START_ARGS SPAWN_BYTES_MAX
- SYS_THREAD_PTR THREAD_PTR_SET SYS_THREAD_START ThreadStart SYS_FUTEX_WAIT_FOR SYS_THREAD_DETACH SYS_QUERY_NUM
- QUERY_CPUS QUERY_BOOT_NS QUERY_PID QUERY_TID SYS_MAP SYS_UNMAP SYS_PROTECT PAGE PROT_NONE PROT_READ PROT_WRITE FUTEX_FOREVER
- SYS_MAP_FILE FILE_DUP_ANY SYS_FILE_OPEN SYS_FILE_READ SYS_FILE_WRITE SYS_FILE_SEEK SYS_FILE_STAT SYS_PATH_STAT SYS_FILE_SET_LEN SYS_FILE_SYNC
- SYS_FILE_CLOSE SYS_FILE_DUP SYS_FILE_LIST ListEntry SYS_FOLDER_MAKE SYS_FOLDER_REMOVE SYS_PATH_RENAME
- SYS_PATH_REMOVE SYS_FOLDER_GET SYS_FOLDER_SET FILE_O_READ FILE_O_WRITE FILE_O_APPEND FILE_O_CREATE FILE_O_CREATE_NEW FILE_O_TRUNCATE
- FILE_AT_POS FILE_SEEK_START FILE_SEEK_CURRENT FILE_SEEK_END FILE_KIND_FILE FILE_KIND_FOLDER FILE_KIND_CONSOLE FileStat STAT_HAS_CREATED STAT_HAS_ACCESSED
- EXDEV EMFILE ESPIPE ENAMETOOLONG ENOTEMPTY ETIMEDOUT "
-{
-    echo '#![allow(clippy::all)]'
-    # Constants: same type (the array) and same value.
-    awk -v pending="${pending//$'\n'/}" '
-        NR == FNR { if ($1 == "pub" && ($2 == "const" || $2 == "struct")) { n = $3; sub(/[:<].*/, "", n); has[n] = 1 } next }
-        $1 == "pub" && ($2 == "const" || $2 == "struct") {
-            n = $3; sub(/[:<].*/, "", n)
-            if (!has[n]) {
-                if (index(pending, " " n " ")) { late = late " " n; next }
-                print "abi-check: una-abi has no " n > "/dev/stderr"; bad = 1; next
-            }
-            if ($2 == "const") printf "const _: () = { let a = [ours::%s, una::%s]; assert!(a[0] == a[1], \"%s\") };\n", n, n, n
-            else s = n
+[ "$#" -le 2 ] || { echo "usage: $0 [una-abi lib.rs [work folder]]" >&2; exit 2; }
+una="$(realpath "${1:-$here/../crates/una-abi/src/lib.rs}")"
+ours="$here/library/unaos-abi/src/lib.rs"
+w="${2:-$here/../target/abi-check}"
+rm -rf "$w"
+mkdir -p "$w"
+w="$(cd "$w" && pwd)"
+cd "$here"
+
+# facts <crate> <edition> <lib.rs> [the names that are wanted besides SYS_]: $w/<crate>.txt
+facts() {
+    awk -v crate="$1" -v wanted="${4:-}" '
+        function want(n) { return wanted == "" || index(wanted, " " n " ") || n ~ /^SYS_/ }
+        BEGIN {
+            print "// Made by abi-check.sh.\n#![allow(unused, clippy::all)]"
+            print "fn field<S, F>(s: &S, f: &F, name: &str) {"
+            print "    let at = (f as *const F as usize) - (s as *const S as usize);"
+            print "    println!(\"field {name} offset {at} size {}\", size_of::<F>());\n}\nfn main() {"
         }
-        s && /^    pub [a-z]+: / {
-            f = $2; sub(/:/, "", f)
-            printf "const _: () = assert!(std::mem::offset_of!(ours::%s, %s) == std::mem::offset_of!(una::%s, %s), \"%s.%s\");\n", s, f, s, f, s, f
+        /^#\[repr\(C\)\]/ { c = 1 }
+        /^pub const [A-Z0-9_]+:/ {
+            n = $3
+            sub(/:.*/, "", n)
+            if (n == "CALLS") calls = 1
+            else if (want(n)) printf "    println!(\"const %s {}\", %s::%s as u64);\n", n, crate, n
+        }
+        /^pub struct [A-Za-z0-9]+ \{/ && want($3) {
+            s = $3
+            all = ""
+            k = 0
+            if (!c) { print "abi-check: " crate "::" s " is not repr(C)" > "/dev/stderr"; bad = 1 }
+        }
+        s && /^    [a-z_ ()]+[a-z0-9_]*: / {
+            f = $0
+            sub(/: .*/, "", f)
+            sub(/.* /, "", f)
+            name[k++] = f
+            all = all f ", "
         }
         s && /^}/ {
-            printf "const _: () = assert!(size_of::<ours::%s>() == size_of::<una::%s>(), \"%s\");\n", s, s, s; s = ""
+            printf "    println!(\"struct %s size {}\", size_of::<%s::%s>());\n", s, crate, s
+            printf "    let s: %s::%s = unsafe { std::mem::zeroed() };\n", crate, s
+            # Does not compile if a field was not read above.
+            printf "    let %s::%s { %s} = &s;\n", crate, s, all
+            for (i = 0; i < k; i++) printf "    field(&s, %s, \"%s.%s\");\n", name[i], s, name[i]
+            s = ""
         }
-        END { if (late) print "abi-check: una-abi does not have these yet:" late > "/dev/stderr"; exit bad }' "$una" "$ours"
-} > "$w/check.rs"
-cd "$here"
-rustc --edition 2021 --crate-type rlib --crate-name una --cap-lints allow --emit metadata -o "$w/libuna.rmeta" "$una"
-rustc --edition 2024 --crate-type rlib --crate-name ours --emit metadata -o "$w/libours.rmeta" "$ours"
-rustc --edition 2024 --crate-type lib --crate-name check --emit metadata -o "$w/libcheck.rmeta" \
-    --extern ours="$w/libours.rmeta" --extern una="$w/libuna.rmeta" "$w/check.rs"
-echo "abi-check: $(grep -c assert "$w/check.rs") comparisons with una-abi hold"
+        /^}/ || /^pub (const|fn)/ { c = 0 }
+        END {
+            if (calls) {
+                printf "    for (number, name, args) in %s::CALLS {\n", crate
+                print "        println!(\"call {number} {name} args {}\", args.len());"
+                print "        println!(\"order {name} ({})\", args.join(\", \"));\n    }"
+            }
+            print "}"
+            exit bad
+        }' "$3" > "$w/$1.rs"
+    rustc --edition "$2" --crate-type rlib --crate-name "$1" --cap-lints allow -o "$w/lib$1.rlib" "$3"
+    rustc --edition 2024 --crate-name "print_$1" --extern "$1=$w/lib$1.rlib" -o "$w/print-$1" "$w/$1.rs"
+    "$w/print-$1" > "$w/$1.txt"
+}
+facts std_side 2024 "$ours"
+# All but CALLS.
+[ "$(grep -c '^pub const [A-Z]' "$ours")" -eq "$(($(grep -c '^const ' "$w/std_side.txt") + 1))" ] ||
+    { echo "abi-check: a constant of unaos-abi was not read" >&2; exit 2; }
+facts kernel_side 2021 "$una" "$(awk '$1 == "const" || $1 == "struct" { printf " %s ", $2 }' "$w/std_side.txt")"
+if ! grep -q '^call ' "$w/kernel_side.txt"; then
+    awk 'match($0, /^\/\/.*SYS_[A-Z0-9_]+\([^)]*\)`? *(->|—|:)/) {
+            t = substr($0, RSTART, RLENGTH)
+            sub(/^.*SYS_/, "SYS_", t)
+            n = t
+            sub(/\(.*/, "", n)
+            sub(/^[^(]*\(/, "", t)
+            sub(/\).*/, "", t)
+            if (!(n in seen)) print "count", n, t == "" ? 0 : split(t, a, ",")
+            seen[n] = 1
+        }' "$una" >> "$w/kernel_side.txt"
+fi
+for f in "$w"/*_side.txt; do LC_ALL=C sort -o "$f" "$f"; done
+awk -v side=std -f "$here/abi-diff.awk" "$w/kernel_side.txt" "$w/std_side.txt"

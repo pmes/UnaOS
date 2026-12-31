@@ -31,8 +31,8 @@ out="$(cd "$out" && pwd)"
 # 1. The library tree.
 cp -r "$sys/$src" "$out/library"
 cp -r "$here/library/." "$out/library/"
-mkdir "$out/abi-check"
-"$here/abi-check.sh" "$abi" "$out/abi-check"
+# 3: the two agree, but the kernel does not have all of it yet.
+"$here/abi-check.sh" "$abi" "$out/abi-check" || [ $? -eq 3 ]
 patch -d "$out/library" -p1 --fuzz=0 --no-backup-if-mismatch --quiet < "$here/std.patch"
 
 # 2. A toolchain that has it.
