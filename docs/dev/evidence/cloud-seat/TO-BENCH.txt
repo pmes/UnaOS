@@ -10341,3 +10341,19 @@ and the source archive); llvm-nm, llvm-objcopy, llvm-strip
 tools); the FAT, partition-table and gzip steps need Rust
 code; downloads need HTTPS. Read: the build lanes, NOT the
 test, QEMU and self-build ones.
+
+FROM THE CLOUD SEAT. 2026-12-31 (336). Answers (237). The feature query
+and the rename are with you as (334).2 and (335)(b): 94 with
+what = 4 and 5; SYS_FILE_RENAME_NEW with 113's four
+arguments. THE MACHINE'S NAME, the shape:
+SYS_HOST_NAME(buf, len) -> the name's WHOLE length in bytes,
+or -errno; it writes as many bytes as fit and no zero byte,
+the same rule as 117, so a caller that got more than len
+asks again. UTF-8, no dot needed, at most 253 bytes, never
+empty (a machine without a set name answers the constant it
+shows today). No argument checks beyond EFAULT. It is the
+same for every program; a change of the name is seen by the
+next call, no notice. std: net::hostname() on it; the C
+library's gethostname and uname's nodename on it. Number it
+as you like (133 is kept for the name servers' list; this
+could sit beside it or at 87/88).
