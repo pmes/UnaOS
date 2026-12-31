@@ -51,7 +51,7 @@ fn boot(mib: u64) {
 pub fn others() {
     sched::tick();
     for _ in 0..2 {
-        NOW.fetch_add(60, Relaxed);
+        if NOW.fetch_add(60, Relaxed) > fs::BACK.load(Relaxed) { fs::BUSY.store(false, Relaxed) }
         proc::gc();
     }
 }
@@ -92,6 +92,13 @@ fn touch(i: &Arc<ProcInfo>, va: u64) -> bool {
 }
 fn map(i: &Arc<ProcInfo>, len: u64, noreserve: bool) -> i64 {
     vm::mmap(&mut i.lp.lock(), 0, len, 3, 0x22 | if noreserve { 0x4000 } else { 0 }, u64::MAX, 0)
+}
+/// `len` bytes of a file, mapped to be read (`prot` 1) or, shared, written (3).
+fn map_file(i: &Arc<ProcInfo>, len: u64, prot: u64) -> u64 {
+    let mut p = i.lp.lock();
+    let pin = Arc::new(fs::openobj::Pin { key: fs::openobj::ObjKey::Native(5), path: "/lib".into() });
+    p.fds = vec![Some(fd::FdEnt { d: fd::Desc::new(fd::Kind::File { path: "/lib".into(), pos: 0, read: true, write: true, pin }, 0), cloexec: false })];
+    vm::mmap(&mut p, 0, len, prot, if prot == 1 { 2 } else { 1 }, 0, 0) as u64
 }
 /// A program that holds `mib` MiB of its own.
 fn holding(name: &str, mib: u64) -> Arc<ProcInfo> {
@@ -442,6 +449,49 @@ tests! {
         assert!(!asked(&big) && !asked(&p), "a fork ended a program");
     }
 
+    /// Finding 9: the card comes when little can be had, though much is kept of a file that a program maps; what nobody maps counts as
+    /// free, and the count of it is right.
+    f09_the_card_comes_when_kept_pages_are_mapped {
+        boot(4096);
+        let p = new("rustc");
+        let f = map_file(&p, 512 * MB, 1);
+        let read = |i: &Arc<ProcInfo>, n: u64| (0..n).for_each(|k| assert!(as_task(i, || vm::fault(f + k * PAGE, 4))));
+        read(&p, 300 * 256);
+        assert_eq!((pages::kept().1 >= 300 * 256, pages::idle_bytes() < MB), (true, true), "{:?} {}", pages::kept(), pages::idle_bytes());
+        memcard::begin();
+        let v = map(&p, 4096 * MB, true) as u64;
+        let mut n = 0;
+        while usermem::room_linux() > 64 * MB { assert!(touch(&p, v + n * PAGE)); n += 1 }
+        NOW.fetch_add(1000, Relaxed);
+        assert!(!memcard::look());
+        assert!(said().contains("Memory is almost full: rustc is using "), "no card with 64 MB left");
+        assert_eq!(vm::munmap(&mut p.lp.lock(), f, 512 * MB), 0);
+        assert_eq!(pages::idle_bytes(), pages::kept().1 * PAGE, "nobody maps any");
+        let room = usermem::room_linux();
+        while pages::give_back() {}
+        assert_eq!((pages::kept().1, pages::idle_bytes()), (0, 0));
+        assert!(usermem::room_linux() >= room + 300 * MB);
+    }
+
+    /// Finding 10: while a program that was ended writes its changed file pages to a slow disk, no second one ends.
+    f10_one_program_ends_while_the_disk_is_slow {
+        boot(1024);
+        let big = holding("big", 300);
+        let f = map_file(&big, 4 * MB, 3);
+        big.lp.lock().asp.vm.who = "a".into(); // whose file it is
+        assert!(as_task(&big, || big.lp.lock().asp.copy_out(f, &[1], false)));
+        let (second, small) = (holding("second", 100), new("small"));
+        let v = map(&small, 2 * MB, true) as u64;
+        assert!(touch(&small, v));
+        fill(&big);
+        fs::BUSY.store(true, Relaxed);
+        fs::BACK.store(NOW.load(Relaxed) + 25_000, Relaxed);
+        assert!((1..40).all(|k| touch(&small, v + k * PAGE)));
+        assert!(asked(&big) && NOW.load(Relaxed) > fs::BACK.load(Relaxed));
+        assert!(!asked(&second) && !asked(&small), "a second program was ended");
+        assert_eq!(ended(), 1);
+    }
+
     /// Finding 11: a page costs the like in a full pool and in an empty one.
     f11_a_page_costs_the_same_in_a_full_pool {
         boot(4096);
@@ -465,9 +515,7 @@ tests! {
     f14_kept_pages_do_not_spoil_every_piece {
         boot(2048);
         let p = new("rustc");
-        let pin = Arc::new(fs::openobj::Pin { key: fs::openobj::ObjKey::Native(5), path: "/lib".into() });
-        p.lp.lock().fds.push(Some(fd::FdEnt { d: fd::Desc::new(fd::Kind::File { path: "/lib".into(), pos: 0, read: true, write: false, pin }, 0), cloexec: false }));
-        let f = vm::mmap(&mut p.lp.lock(), 0, 64 * MB, 1, 2, 0, 0) as u64;
+        let f = map_file(&p, 64 * MB, 1);
         assert!(f as i64 > 0);
         let v = map(&p, 1024 * MB, true) as u64;
         // A page of the file, then half of a 2 MiB piece of its own, over and over.

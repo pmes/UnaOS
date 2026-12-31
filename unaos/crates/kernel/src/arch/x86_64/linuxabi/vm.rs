@@ -280,7 +280,7 @@ pub fn pool_alloc() -> Option<u64> {
 pub(super) fn no_room(len: u64) -> bool {
     // The page tables are asked for too: 8 bytes a page.
     let tables = len / 512 + 16 * PAGE;
-    pool_total() != 0 && len.saturating_add(tables) > crate::usermem::room_linux().saturating_add(super::pages::kept_bytes())
+    pool_total() != 0 && len.saturating_add(tables) > crate::usermem::room_linux().saturating_add(super::pages::idle_bytes())
 }
 
 /// Is the kernel heap so low that a program may make the kernel keep nothing more? Then the call answers -ENOMEM.
@@ -1292,8 +1292,12 @@ pub fn add_stack_vma(asp: &mut AddrSpace) {
     }
 }
 
-/// `sysinfo` totals: (total bytes, free bytes) for a process with `resident` pages.
+/// `sysinfo` totals: (total bytes, free bytes): what Linux programs can still have together (SR10939); `resident` = the caller's pages,
+/// all there is to go by on a machine without a pool.
 pub fn sysinfo_bytes(resident: usize) -> (u64, u64) {
     let total = limit_pages() as u64 * PAGE;
-    (total, total.saturating_sub(resident as u64 * PAGE))
+    if pool_total() == 0 {
+        return (total, total.saturating_sub(resident as u64 * PAGE));
+    }
+    (total, (crate::usermem::room_linux() + super::pages::idle_bytes()).min(total))
 }

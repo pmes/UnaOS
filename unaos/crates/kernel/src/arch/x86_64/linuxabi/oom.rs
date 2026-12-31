@@ -14,8 +14,9 @@ use core::sync::atomic::{AtomicU64, Ordering};
 use super::{fd, proc, proc::ProcInfo, thread, vm, AddrSpace};
 use crate::fs::diskwait::Wait;
 
-/// So long is a program that is ending given to give its pages back, before the next largest is asked.
-const ENDING_MS: u64 = 5_000;
+/// So long is a program that is ending given to give its pages back, before the next largest is asked: the time its changed pages of
+/// mapped files have to reach a busy disk (`proc::gc`), and a little for the sweep (SR10939).
+const ENDING_MS: u64 = crate::fs::diskwait::BOUND_MS + 1_000;
 
 /// Programs ended here since boot.
 pub static ENDED: AtomicU64 = AtomicU64::new(0);
@@ -57,6 +58,13 @@ pub(super) fn again(w: &mut Wait, asp: Option<&AddrSpace>) -> bool {
     }
     if w.again() {
         return true;
+    }
+    // The wait's own bound is over, and one that is ending still has its time: this one has done nothing to end for (SR10939).
+    if all.iter().any(|i| ending(i) && crate::arch::ms() < i.oom.load(Ordering::Acquire) + ENDING_MS) {
+        *w = Wait::alone();
+        if w.again() {
+            return true;
+        }
     }
     if !crate::arch::sched::current_kill_armed() {
         end(&me); // not one that is ending for another reason: that is not to be called want of memory

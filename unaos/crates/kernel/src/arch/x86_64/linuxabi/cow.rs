@@ -24,7 +24,7 @@
 
 use super::{vm, AddrSpace, ADDR, CANON_MAX, NX, OWN, P, PAGE, U, W};
 use alloc::vec::Vec;
-use core::sync::atomic::{AtomicU16, AtomicU64, Ordering};
+use core::sync::atomic::{AtomicI64, AtomicU16, AtomicU64, Ordering};
 
 /// OS-available PTE bit 10: "shared copy-on-write" (the leaf is read-only until a write breaks it).
 pub const COW: u64 = 1 << 10;
@@ -82,19 +82,48 @@ pub static COW_COPIES: AtomicU64 = AtomicU64::new(0);
 /// Write faults / kernel stores that found the frame no longer shared and took it back writable without a copy.
 pub static COW_REUSES: AtomicU64 = AtomicU64::new(0);
 
+/// The top bit of a count: the cache of kept pages is one of the holders.
+const KEPT: u16 = 1 << 15;
+/// Kept pages that nobody maps: counted as holders come and go, for a look at all of them ten times a second is too dear (SR10939).
+static IDLE: AtomicI64 = AtomicI64::new(0);
+
+/// Kept pages that can be given back now.
+pub(super) fn idle() -> u64 {
+    IDLE.load(Ordering::Relaxed).max(0) as u64
+}
+
+/// The cache keeps `f` from now on (its hold is counted already), or no more.
+pub(super) fn keep(f: u64, on: bool) {
+    let Some(c) = count(f) else { return };
+    let old = if on { c.fetch_or(KEPT, Ordering::AcqRel) } else { c.fetch_and(!KEPT, Ordering::AcqRel) };
+    if (old & KEPT != 0) != on && old & !KEPT <= 1 {
+        IDLE.fetch_add(if on { 1 } else { -1 }, Ordering::Relaxed);
+    }
+}
+
 /// One more holder of `f`: an address space, or the kept pages of a file (`pages.rs`). `false` = it cannot be counted: not shared.
 #[must_use]
 pub(super) fn share(f: u64) -> bool {
-    count(f).is_some_and(|c| c.fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| n.max(1).checked_add(1)).is_ok())
+    let more = |n: u16| Some((n & !KEPT).max(1) + 1).filter(|m| *m < KEPT).map(|m| m | n & KEPT);
+    let old = count(f).and_then(|c| c.fetch_update(Ordering::AcqRel, Ordering::Acquire, more).ok());
+    if old.is_some_and(|n| n & KEPT != 0 && n & !KEPT <= 1) {
+        IDLE.fetch_sub(1, Ordering::Relaxed);
+    }
+    old.is_some()
 }
 
 /// One holder lets go of `f`: `true` = another space still holds it (do NOT free it).
 pub fn unshare(f: u64) -> bool {
-    count(f).is_some_and(|c| c.fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| match n { 0 | 1 => None, 2 => Some(0), n => Some(n - 1) }).is_ok())
+    let less = |n: u16| match n & !KEPT { 0 | 1 => None, 2 => Some(n & KEPT), _ => Some(n - 1) };
+    let old = count(f).and_then(|c| c.fetch_update(Ordering::AcqRel, Ordering::Acquire, less).ok());
+    if old.is_some_and(|n| n & KEPT != 0 && n & !KEPT == 2) {
+        IDLE.fetch_add(1, Ordering::Relaxed);
+    }
+    old.is_some()
 }
 
 pub(super) fn holders(f: u64) -> u32 {
-    count(f).map_or(1, |c| c.load(Ordering::Acquire).max(1) as u32)
+    count(f).map_or(1, |c| (c.load(Ordering::Acquire) & !KEPT).max(1) as u32)
 }
 
 /// Turn leaf `bits` into its copy-on-write form: W moves into [`CW`].

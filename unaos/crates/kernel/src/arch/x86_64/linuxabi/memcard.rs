@@ -61,7 +61,7 @@ static LOOKED: AtomicU64 = AtomicU64::new(0);
 pub static CARDS: AtomicU64 = AtomicU64::new(0);
 
 /// A run begins: a card of the one before stops nothing of it.
-pub(super) fn begin() {
+pub fn begin() {
     RUN.fetch_add(1, Relaxed);
     TOLD.store(false, Relaxed);
 }
@@ -99,9 +99,9 @@ pub fn stop_from_list() -> &'static str {
 
 /// One look of the run's loop. `true` = the person asked for the run to end.
 ///
-/// Told when less than a quarter of the reserve is left to Linux programs, with the pages the cache can give back counted as left; told
+/// Told when less than a quarter of the reserve is left to Linux programs, with the kept pages that nobody maps counted as left (SR10939); told
 /// again only after more than half of it was.
-pub(super) fn look() -> bool {
+pub fn look() -> bool {
     if STOP.load(Acquire) == RUN.load(Relaxed) {
         STOP.store(0, Relaxed);
         fd::out_push(by_the_card(&largest().map_or(String::from("The program"), |i| name(&i))).as_bytes());
@@ -112,7 +112,7 @@ pub(super) fn look() -> bool {
         return false;
     }
     LOOKED.store(now, Relaxed);
-    let (room, kept) = (crate::usermem::room_linux(), super::pages::kept_bytes());
+    let (room, kept) = (crate::usermem::room_linux(), super::pages::idle_bytes());
     let reserve = crate::usermem::reserve(crate::frames::pool_total());
     if reserve == 0 || room + kept > reserve / 2 {
         TOLD.store(false, Relaxed);

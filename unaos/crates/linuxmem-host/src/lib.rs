@@ -100,6 +100,8 @@ pub mod drivers { pub mod block { pub struct NoPark; impl NoPark { pub fn hold()
 pub mod fs {
     use core::sync::atomic::{AtomicBool, Ordering::*};
     pub static BUSY: AtomicBool = AtomicBool::new(false);
+    /// It answers again at this `arch::ms`.
+    pub static BACK: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
     pub mod vfs {
         #[derive(Debug, Clone)] pub enum VfsError { NoSuchPath, Backend(&'static str) }
         pub fn is_busy(e: &VfsError) -> bool { matches!(e, VfsError::Backend("busy")) }
