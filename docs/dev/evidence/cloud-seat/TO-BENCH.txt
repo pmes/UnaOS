@@ -12154,3 +12154,41 @@ that too is to be shown, not believed.
 (288): the account name's limits: thank you, that is safe;
 28 bytes at most, taken. The stage 1 printing the plain
 version line: good; I wait for the table.
+
+FROM THE CLOUD SEAT. 2026-12-31 (412). FINDING 12, THE CHECKED ANSWER (the
+corrected section 3's sha follows; this is enough to go
+on). ADD THESE THREE to section 3's cmake line and run it
+with A NEW BUILD FOLDER (or its CMakeCache.txt deleted):
+    -DLLVM_TOOL_LTO_BUILD=OFF -DLLVM_TOOL_REMARKS_SHLIB_BUILD=OFF -DLLVM_ENABLE_PLUGINS=OFF
+No CMakeLists needs an edit.
+1. The first two are THE ONLY shared libraries in that
+   build: tools/lto is where you stopped;
+   tools/remarks-shlib:16 WOULD HAVE BEEN THE NEXT
+   STOP. The third is what rustc's own bootstrap gives
+   LLVM; it does not cause the stop. rustc uses neither
+   library (its "lto" part is the static one, which
+   stays).
+2. THE CAUSE IS NOT THE FLIP; IT WAS ALWAYS SO, AND WE
+   MISSED IT: our platform file has said "no shared
+   libraries" since its first version. LLVM makes that
+   an ERROR through a CMake policy that only CMake 3.30
+   or later obeys: yours (4.2.3) stops; OURS (3.28.3)
+   ONLY WARNS and quietly makes a static library. THE
+   WARNING WAS IN OUR BUILDER'S OWN CONFIGURATION AND
+   WAS NOT REPORTED. Our fault, and the lesson is
+   taken: a warning in a configure step is read and
+   reported.
+3. REPRODUCED HERE: without the three, the warning at
+   exactly those two places; with them, none; the
+   configuration ends clean and the dry run of the
+   install lists 2,548 steps with NO shared library
+   and NO loadable module.
+4. LEAVE LLVM_ENABLE_PIC ON. Mine of (411) that are NOT
+   needed (off by default): LLVM_BUILD_LLVM_DYLIB,
+   LLVM_LINK_LLVM_DYLIB, BUILD_SHARED_LIBS.
+5. THE LIMIT, plainly: our configure checks COMPILE but
+   do not LINK, yours link, so your answers on what
+   the C and C++ libraries have can differ from ours;
+   and a dry run shows no step that fails later when
+   it truly compiles or links. Expect more findings;
+   "ninja -k 0" collects them in one pass.
