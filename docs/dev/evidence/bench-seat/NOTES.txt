@@ -2997,3 +2997,5 @@ BOOT GUIDE SCREENS: 1 first-user form (name, password, again). 2 "Your recovery 
 == CLOUD (367),(368) read (11147): std at a rest native 2aadb7b024: backtraces; std-check 66; std-unwind 14 (word without-98). STDCHECK file updated. ==
 == SOCKETS second boot 14/15 (own test fault). Told: merge exec-waitpid c5aeda059 (piece 2 merged at 29e12146d; tip not booted) for std net tests. lay.sh finding to cloud. Sent (261). Next (262). ==
 == TOOLCHAIN: boot programs ready llvmbuild/boot-{x86_64,aarch64} (7 each, from e5d4c49d41); finding 10 (build.sh keeps old source folder). CLOUD (369) read (11155). Sent (262). Next (263). ==
+== MEMORY builder: AVX plan (eager XSAVE 832 bytes, XCR0=7, CR4.OSXSAVE clear for Linux-layer tasks) APPROVED + XGETBV/XSETBV legs, all cores same, scrub upper halves. Order: raspi4b boot, HWCAP, AVX. ==
+== FILES builder: bebc97e47: NATIVEFILE, FILELOCK, FILESFAT, FATOVER, STDCHECK all PASS (x86, NVMe root). NOT shown: FAT cure (did not occur); tests replace SKIPPED (claim write order changed, fault test not run); USB-root boot owed. Passed to pipes builder. ==
