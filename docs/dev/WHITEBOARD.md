@@ -175,3 +175,48 @@ recommendations, free PDFs from the ITU's own site, itu.int) into the
 fetched-files folder, for builders and reviewers to read. Nothing is
 installed and nothing runs. A new download is never the seat's decision,
 so it is asked here.
+
+## 6. More words a person sees in the install (bench; adds to question 2)
+
+All built on the storage branch and seen in its runs in an emulator. None
+has been on a real machine. Say which you want changed.
+
+**While it works:**
+- "Copying the system: 1,204 of 4,096 MB"
+- "Reading the copy back." then "Reading the copy back: 2,182 of 4,096 MB"
+
+**When it is done,** a dialog titled "UnaOS is installed":
+"The copy was read back and is the same. / Shut down and remove the stick.
+To start UnaOS, / hold Option at the start and pick EFI Boot."
+On a computer that is not a Mac the last part reads: "Then start, and /
+pick this disk in the start menu (often F12)."
+
+**If the copy does not match:**
+"The disk does not hold what was written to it. The install was stopped.
+Do not start from this disk; run the install again."
+
+**Started with two UnaOS disks attached,** a dialog titled "Two disks with
+UnaOS": "Only the disk this computer was started from / is in use. The
+other is left as it is. / To use the other, start the computer from it."
+
+**Asked to install where UnaOS already is:** "install ssd: UnaOS is already
+installed on this disk." followed by one of:
+- "This version cannot install it a second time next to another system."
+- "This version cannot erase a disk that has it next to another system."
+- "To replace it and lose every file on it: install ssd --write --force."
+- "This computer is running from it. To install again, start from the stick."
+Each ends "Nothing was written."
+
+**Other refusals:**
+- "This computer is running from another disk inside it. To install, start
+  from the stick."
+- "Another install is using the disk. Try again when it has finished."
+- "Erasing the whole disk is a separate command with its own dry run:
+  install ssd --erase-stranger"
+
+**The erase dry run:** "Erasing the whole disk (dry run, nothing written):
+<disk>, 6,144 MB. This would be lost:" then one line for each partition,
+such as "  2: Macintosh HD, 256 MB".
+
+One known flaw: dialogs cut a line at 50 characters while the check that
+guards the words allows 64. It has a queue row.
