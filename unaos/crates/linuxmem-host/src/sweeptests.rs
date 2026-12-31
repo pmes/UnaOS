@@ -224,4 +224,51 @@ tests! {
         assert!(p.freed.load(SeqCst) && used() == was && home() == 20 * MB, "nobody frees it any more");
         assert!(!proc::left_any());
     }
+
+    /// The first program ends well, by `exit_group`, while a thread of it, or a child, is still in a call half a second later. The person reads 0.
+    s11_the_first_ends_well_and_nothing_is_lost {
+        boot(1024);
+        for child in [false, true] {
+            let was = home();
+            let (p, _) = writer();
+            let (q, t) = if child { (writer().0, None) } else { (p.clone(), Some(super::proctests::thread(&p))) };
+            sched::IN_A_CALL.store(t.map_or(Arc::as_ptr(&q.kill) as u64, |t| t.kill as u64), SeqCst);
+            on_stack(task(&p), |pid| { let i = proc::cur_info().unwrap(); assert_eq!(i.pid as u64, pid); proc::leave(i, 231, 0) }, p.pid as u64);
+            assert_eq!(p.state.load(SeqCst), 0, "it ended well");
+            proc::end_run();
+            sched::tick();
+            run_ends();
+            assert!(proc::is_left(&q) && !q.freed.load(SeqCst));
+            lets_go();
+            settle();
+            assert!(p.freed.load(SeqCst) && q.freed.load(SeqCst) && !proc::left_any());
+            assert_eq!(home() - was, if child { 40 * MB } else { 20 * MB });
+        }
+    }
+
+    /// A task of it was ended with the program's lock: nobody can reach its pages any more. That is said to the person, once, and only when it had a
+    /// file to change. A lock that is only busy costs nothing.
+    s12_what_a_dead_tasks_lock_costs_is_told {
+        boot(1024);
+        for (maps, comes_back) in [(true, false), (false, false), (true, true)] {
+            let p = if maps { writer().0 } else { let p = new("p"); let v = map_file(&p, MB, 1); assert!(as_task(&p, || vm::fault(v, 4))); p };
+            SERIAL.lock().unwrap().clear();
+            LISTEN.store(true, SeqCst);
+            let g = p.lp.lock();
+            p.end(None);
+            sched::tick();
+            run_ends();
+            settle();
+            assert!(proc::is_left(&p), "nobody comes back to it");
+            let g = if comes_back { drop(g); None } else { Some(g) };
+            for _ in 0..3 { NOW.fetch_add(fs::diskwait::BOUND_MS, SeqCst); settle() }
+            LISTEN.store(false, SeqCst);
+            let s = SERIAL.lock().unwrap().join("\n");
+            assert_eq!((p.freed.load(SeqCst), s.matches("changes lost").count()), (comes_back, (maps && !comes_back) as usize), "{s}");
+            assert_eq!((proc::left_any(), s.matches("holding its own lock").count()), (!comes_back, !comes_back as usize), "{s}");
+            drop(g); // for the books' sake
+            settle();
+            assert!(p.freed.load(SeqCst));
+        }
+    }
 }

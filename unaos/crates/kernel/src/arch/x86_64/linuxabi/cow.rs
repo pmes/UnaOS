@@ -161,6 +161,7 @@ impl AddrSpace {
         let mut c = AddrSpace::new()?;
         super::holders::under_way(c.books.number, self.books.number); // the rests below let others ask what comes back
         c.vm = vm;
+        c.books.changes.store(self.books.changes.load(Ordering::Relaxed), Ordering::Relaxed);
         let keep = P | W | U | NX | vm::SWN | COW | CW;
         let mut n = 0u64;
         let mut whole = true;

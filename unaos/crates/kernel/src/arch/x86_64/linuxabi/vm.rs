@@ -513,6 +513,9 @@ impl AddrSpace {
                 }
             }
         }
+        if v.shared && v.w && file.is_some() {
+            self.books.changes.store(true, Ordering::Relaxed);
+        }
         let mut want = 0usize; // LNXZEROPAGE (SR10336): the page's bytes the file holds; fewer read is an error, not zeros
         if let Some((pin, off)) = &file {
             // SELFBUILD4: a page wholly past EOF is SIGBUS (Linux), not zeroes; the page holding EOF reads zero past it.
@@ -786,6 +789,11 @@ impl Home {
         if !self.files.iter().any(|f| f == path) {
             self.files.push(String::from(path));
         }
+    }
+
+    /// What the program `name` had changed cannot be looked at any more: whether, and in which files.
+    pub fn out_of_reach(name: &dyn core::fmt::Display) -> Home {
+        Home { files: alloc::vec![alloc::format!("(whatever {name} had mapped)")], ..Home::default() }
     }
 
     pub fn is_all(&self) -> bool {
@@ -1224,6 +1232,9 @@ pub fn mprotect(p: &mut LinuxProc, addr: u64, len: u64, prot: u64) -> i64 {
     }
     let r = r || w || x;
     p.asp.vm.protect(addr, end, r, w, x);
+    if w && p.asp.vm.over(addr, end).iter().any(|v| v.shared && v.file.is_some()) {
+        p.asp.books.changes.store(true, Ordering::Relaxed);
+    }
     let (mut stale, mut pace) = (Stale::new(), super::space::Pace::default());
     for (va, e) in p.asp.leaves(addr, end) {
         p.asp.reprotect(va, e, r, w, x);

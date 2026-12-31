@@ -9,7 +9,7 @@
 use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
-use core::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
 use super::fd::FdEnt;
 use super::{cow, holders, memory, vm};
@@ -63,6 +63,8 @@ pub struct Books {
     kept: AtomicUsize,
     /// `arch::ms` when the disk last took a changed page of a mapped file (SR11025).
     pub wrote: AtomicU64,
+    /// It could change pages of a mapped file (SR11157).
+    pub changes: AtomicBool,
 }
 
 /// The most [`Books::keep`] gives out to one program: 256 socket pairs, or folders with some hundred thousand names; and to all together, a

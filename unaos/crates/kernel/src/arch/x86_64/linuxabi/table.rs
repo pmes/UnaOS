@@ -543,7 +543,8 @@ pub fn reset_session() {
 /// apart from the table, which the next run clears.
 static LEFT: crate::sync::Mutex<Vec<Left>> = crate::sync::Mutex::new(Vec::new());
 
-/// A process that is left, its threads, and `arch::ms` when it was asked to end; and when its pages first found the disk busy, 0 = not yet.
+/// A process that is left, its threads, and `arch::ms` when it was asked to end; and when its memory first could not go back, 0 = not yet;
+/// `u64::MAX` = the bound has passed.
 struct Left(Arc<ProcInfo>, super::thread::Tasks, u64, u64);
 
 /// `f` with the list of those that are left.
@@ -625,15 +626,33 @@ pub fn left_settle() -> bool {
             continue;
         }
         let lost = i.alone(|| {
-            let mut lp = if i.freed.load(Ordering::Acquire) { return None } else { i.lp.try_lock()? };
+            if i.freed.load(Ordering::Acquire) {
+                return None;
+            }
+            let Some(mut lp) = i.lp.try_lock() else {
+                // All its tasks are gone and no sweep has it. Whoever else looks into it soon lets go: after the bound it was a task of its own, ended
+                // with the lock. What that lock guards nobody can reach any more: the memory stays, and the person is told what else that costs.
+                if left_since(&i) == Since::Over {
+                    serial_println!("[linuxabi] pid={} ended holding its own lock: its memory is not given back", i.pid);
+                    return i.books.changes.load(Ordering::Relaxed).then(|| super::vm::Home::out_of_reach(&super::memcard::name(&i)));
+                }
+                return None;
+            };
             any |= !lp.fds.is_empty();
             lp.fds.clear();
             if with_table(|t| t.iter().any(|e| Arc::ptr_eq(e, &i))) {
                 return None; // while its run still stands, that writes its mapped files home and frees it
             }
             let home = lp.asp.writeback(0, CANON_MAX, None);
-            if home.is_busy() && left_waits(&i) {
-                return None;
+            if home.is_busy() {
+                match left_since(&i) {
+                    Since::Now => {
+                        serial_println!("[linuxabi] pid={} has ended, the disk is busy: its mapped files are not written yet, and it keeps its memory", i.pid);
+                        return None;
+                    }
+                    Since::Some => return None,
+                    Since::Over | Since::Long => {}
+                }
             }
             i.give_back(&mut lp);
             any = true;
@@ -647,18 +666,28 @@ pub fn left_settle() -> bool {
     any
 }
 
-/// The disk is busy, and `i`, which is left, has changed pages for it: may it wait on? The first time that is said.
-fn left_waits(i: &Arc<ProcInfo>) -> bool {
+/// How long one that is left has not been able to give its memory back.
+#[derive(PartialEq)]
+enum Since {
+    Now,
+    /// Less than the bound every wait for the disk has.
+    Some,
+    /// The bound has just passed; and it has before.
+    Over,
+    Long,
+}
+
+fn left_since(i: &Arc<ProcInfo>) -> Since {
     let now = crate::arch::ms().max(1);
-    let since = left(|l| l.iter_mut().find(|e| Arc::ptr_eq(&e.0, i)).map(|e| {
-        let t = e.3;
-        e.3 = if t == 0 { now } else { t };
-        t
-    }));
-    if since == Some(0) {
-        serial_println!("[linuxabi] pid={} has ended, the disk is busy: its mapped files are not written yet, and it keeps its memory", i.pid);
-    }
-    since.is_some_and(|t| t == 0 || now < t + crate::fs::diskwait::BOUND_MS)
+    left(|l| {
+        let Some(e) = l.iter_mut().find(|e| Arc::ptr_eq(&e.0, i)) else { return Since::Long };
+        match e.3 {
+            0 => { e.3 = now; Since::Now }
+            u64::MAX => Since::Long,
+            t if now < t + crate::fs::diskwait::BOUND_MS => Since::Some,
+            _ => { e.3 = u64::MAX; Since::Over }
+        }
+    })
 }
 
 /// SR10522: the one line that names what is still there, and the call each task hangs in.
@@ -918,7 +947,7 @@ pub fn last_sweep() -> super::vm::Home {
                         i.give_back(&mut lp); // under its lock: `write_home` takes nothing from it any more
                     } else {
                         i.give_loan_back();
-                        serial_println!("[linuxabi] pid={} ended holding its own lock: its memory is not given back, and what it changed in mapped files is lost", i.pid);
+                        left_add(i, crate::arch::ms()); // it may only be looked at just now; else `left_settle` says what that costs (SR11157)
                     }
                 });
                 if swept.is_none() {
