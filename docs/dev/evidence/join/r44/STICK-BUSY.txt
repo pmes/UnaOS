@@ -79,3 +79,20 @@ The screen: road/m2-cut-1-refused.png. The name stays, both passwords are empty.
 password was typed a second time BY HAND at 09:09:36 and the account was made. Paused 1 second, refused for good
 unless the person tries again.
 COUNT NOW: 4 of 6 install boots from the stick paused.
+
+The sixth boot, lines 634 to 647 of road-cut-1.log as they stand (09:02:29Z to 09:02:30Z, 2026-12-31; the log is not in the tree).
+The picture in the tree: docs/dev/evidence/join/r44/road/m2-cut-1-refused.png
+    [09:02:29Z] UNAFS: [UNAFS] :: txn unwind reload failed — allocator poisoned closed until remount
+    [09:02:29Z] [unafs] writes paused: the disk was busy when a failed write was undone; reads go on from the last saved state
+    [09:02:29Z] :: UNAFSTXN: unafs txn restarted on Busy — restarts=8 verdict=EXHAUSTED boot_txns_restarted=39 boot_restarts=58 declined_durable=0 ::
+    [09:02:29Z] :: UNAFSTXN: unafs txn restarted on Busy — restarts=8 verdict=EXHAUSTED boot_txns_restarted=40 boot_restarts=66 declined_durable=0 ::
+    [09:02:29Z] [users] save store=unafs:/system/USERS.DAT FAILED reason=owner-stamp ::
+    [09:02:29Z] [notice] route title=Storage error kind=info -> toast
+    [09:02:29Z] [postbox] filed seq=1 app=system title=Storage error
+    [09:02:29Z] :: UNAFSTXN: unafs txn restarted on Busy — restarts=8 verdict=EXHAUSTED boot_txns_restarted=41 boot_restarts=74 declined_durable=0 ::
+    [09:02:29Z] [boot] log flush failed path=/var/log/boot-1.log err=Backend("busy") (the log stays in RAM) ::
+    [09:02:29Z] [login] submit kdf_ms=0 adduser_ms=128 on=worker input_blocked_ms=0 kind=create masked_ms=32 masked_by=login-submit@sysleaf.rs:45@c2 on_cpu=2 pump_cpu=5
+    [09:02:29Z] [login] installer: create-user user=una refused (Could not create the user)
+    [09:02:30Z] UNAFS: [UNAFS] :: the last saved state was read again: the volume takes writes
+    [09:02:30Z] [unafs] writes open again
+    [09:02:30Z] :: UNAFSTXN: unafs txn restarted on Busy — restarts=1 verdict=recovered boot_txns_restarted=42 boot_restarts=75 declined_durable=0 ::
