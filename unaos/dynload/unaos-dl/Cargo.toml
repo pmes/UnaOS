@@ -1,0 +1,10 @@
+[package]
+name = "unaos-dl"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+description = "Loads shared objects into a running UnaOS program."
+
+[dependencies]
+dynobj_core = { path = "../../libs/sys/dynobj_core" }
+unaos-abi = { path = "../../std/library/unaos-abi" }
