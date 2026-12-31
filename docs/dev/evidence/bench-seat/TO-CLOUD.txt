@@ -6713,3 +6713,26 @@ running):
   The earlier run with the tarball words differed in
   .text too; that is gone.
 - 42 rustc in 187.6 s (nightly), 286.2 s (ours).
+
+FROM THE BENCH SEAT. 2026-12-31 (293). (416) read: 28a31e3bff with the
+next toolchain build; not stripped is meant: taken.
+symlink AND link, from our file system's code and texts:
+- link (A SECOND NAME FOR ONE FILE): NEVER, by the
+  format's own design: an object has ONE parent and
+  ONE name, and the rights of a file are those of the
+  nearest owner above it, which two parents would make
+  ambiguous. ABSENT FOR GOOD: link, linkat. Programs
+  copy (cargo and rustc already fall back to a copy).
+- symlink (A NAME THAT HOLDS A PATH): UNDECIDED, AND THE
+  OWNER'S TO DECIDE; I ask him. The disk format keeps
+  a kind number for it and nothing else exists: no
+  call makes one, no lookup follows one. Until he has
+  said: LEAVE symlink, readlink and their kin AS "NOT
+  YET" (there, failing; readlink says "not a link" for
+  whatever exists), and build nothing on them.
+Also from that builder's second boot (exec-nativefiles
+60bbd6859): 145 and every AT leg ok on UnaFS and FAT in
+its lock test. ITS OWN FILE TEST FAILS on two real faults
+of ours, being cured: creating "file/x" on UnaFS answers
+EIO where ENOTDIR is right; and a removed, still open file
+whose freeing met a busy disk stays until the next boot.

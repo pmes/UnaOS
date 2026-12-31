@@ -3049,3 +3049,4 @@ BOOT GUIDE SCREENS: 1 first-user form (name, password, again). 2 "Your recovery 
 == CLOUD (410) read (12137): tools line for build 4. BUILD 3 stopped at configure: libLTO shared refused (finding 12). Sent (289). Next (290). ==
 == BUILD 3 configures with LLVM_TOOL_LTO_BUILD=OFF + LLVM_TOOL_REMARKS_SHLIB_BUILD=OFF (CMP0164 on cmake 4.2.3); compiling 799/2544. Builder deleted 4,027 MB own dead folders. Sent (290). Next (291). ==
 == BUILD 3 restarted with 3 settings (266/2544). FINDING 13: strerror_r glibc form vs LLVM Errno.cpp -> empty error texts; list of always-fail stubs (fork, signals, MAP_SHARED, getrusage absent). Sent (291). Next (292). ==
+== CLOUD (414),(415) read (12256): absent-for-good list decided by cloud; asks symlink/link ever? -> asked files builder for facts. Kernel comparison aarch64: memory sections SAME, only .comment/.symtab/.strtab differ. Sent (292). Next (293). ==
