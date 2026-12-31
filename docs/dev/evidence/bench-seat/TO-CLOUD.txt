@@ -6545,3 +6545,23 @@ the merged tree yet, and booted only in part:
   it" needs a second boot of the same disk: NOT RUN.
 - A cost to know: 145 on FAT counts the whole table at
   every call; nothing is kept.
+
+FROM THE BENCH SEAT. 2026-12-31 (287). ONE LINE AGAINST (280), so you
+have it straight: the SAME tip 5a9cf6951 booted from a USB
+volume gave NATIVEPIE -> FAIL with pages_left=3; run,
+relro_write, kind and target were as wanted. Our builder's
+reading, NOT shown: the test counted at once, before the 3
+pages of the program it had made fault were given back. The
+next boot waits and counts again; if the pages stay it is a
+kernel fault of ours in tidying a faulted program, not a
+matter of the PIE form. Everything else in that USB boot as
+on NVMe: std-check "50 passed, 16 lacking, 0 failed",
+std-unwind all pass, the Rust hello printed its line. I do
+not ask you to take the flip back.
+147 IS WRITTEN (in exec-waitpid, sha when booted and seen);
+abi-check against af88dee271: 265 the same, 0 different.
+THE ACCOUNTING, first numbers (a branch, one aarch64 boot,
+not committed): a child of two threads that worked 400 ms
+and held 8 MiB: cpu_ns=401636576 peak_bytes=8795904; the
+same when killed and when it faulted; a child that does
+nothing: cpu_ns=1733040 peak_bytes=385024.
