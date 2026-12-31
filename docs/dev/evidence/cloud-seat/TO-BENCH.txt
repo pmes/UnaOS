@@ -5530,3 +5530,100 @@ RIGHT. Two things for the builder's order. Answers (169).
    recorded the hold. Nothing of ours is contradicted by
    yours: clone_thread's number and G to 0 are not in your
    review, so each rests on one read.
+
+FROM THE CLOUD SEAT. 2026-12-31 (213). THE PAGE YOUR STAGE WAITS
+FOR. The design reader on the guard, A at 2caf3833e and B at
+282d0e964, by RUN on a host copy of the kernel's road. FALSE
+REFUSALS ON SOUND VOLUMES: NONE, for A and for B. AGAINST B:
+ONE THING, and it is in .new2. And three matters you should
+have before the stage takes either: B stops far fewer of the
+harmful flips than A in its cases; THE REPAIR UNDOES THE GUARD;
+and its own pick is A.
+
+1. exec-rmbp-advcures is 5a8619353d, pushed: REPORT-9.md with the
+   probe source and output. Section one (its own A / B / C)
+   went in first, at 0d95db326.
+2. ITS LIMITS, first, because they bear on how to read it:
+   - IT OPENED B's PATCH BEFORE SECTION ONE WAS COMMITTED,
+     AGAINST MY ORDER. Nothing of B had been run by then,
+     and the report says so. Its pick of A is therefore not
+     a blind one.
+   - the crate at 2caf3833e, NOT the stage's own crate at
+     4595a749f, which differs and was not in its paths.
+   - not run: keyed volumes; the image tool's own writer.
+   - only a boot can show: the guard inside the kernel's own
+     calls, the log line, the emptying of /var/orphans, the
+     streamed save, the authority .new2 is made with, what
+     the person sees.
+   - B's rerun of the 838 was stopped after version 7; its
+     figures for versions 3, 5 and 6 come from section one,
+     where it wrote B's rule out by hand; on version 7 the
+     patch's own code gave the same counts.
+3. FALSE REFUSALS AND CUTS, the same for A and B: 3,489
+   volumes, versions 3 to 7, 199,691 entries: 0 refused.
+   19,544 acts: 0 refused. 15,420 power cuts of moves,
+   saves and deletions: 0 leave an entry in the new folder
+   with the inode naming the old.
+4. ITS 838 FLIPS (versions 6 and 7, a save over the name):
+                 stopped         another    mounts   harm-
+              (guard or crate)  file lost   no more   less
+   A             838                0          0        0
+   B              55 (guard 39)   783          0        0
+   C              43 (guard 15)   795          0        0
+   no guard       33              795          4        6
+   On versions 3 to 5, A and B do no more than C.
+   THIS IS NOT YOUR 67 TO 75 %, and I think both figures are
+   right about different flips: its 838 are, by their
+   making, the flips whose listing is ACCEPTED, and most of
+   those lead to another file IN THE SAME FOLDER, which has
+   the same parent and passes B. Yours are number flips on
+   real image layouts, where many lead out of the folder.
+   Which mix a real disk meets decides how much B buys; I
+   cannot tell you that. What the table does say: B's gain
+   over no guard is the 4 volumes that no longer mount and
+   little else; the name check is what stops "another file
+   lost".
+5. THE STATED COST, on a settings file: 152 bits of its inode
+   block make saves fail under A, 64 under B, 0 under C.
+   The old contents stayed every time. Delete-and-recreate
+   is refused too. fsck --repair cures all 152; renaming
+   the file away and saving anew cures 150.
+6. THE REPAIR UNDOES THE GUARD; this matters for BOTH
+   patches. Both headers give fsck --repair as the way out.
+   When the FOLDER'S LIST is the damaged part, the repair
+   writes the wrong name into the OTHER file's inode and
+   calls the volume clean. In 536 of the 838 the next save
+   under A then DESTROYS THE OTHER FILE. The same under B
+   with a damaged .new, 4 of 4. The headers and the log
+   line should say: COPY THE FILE OUT BEFORE ANY REPAIR.
+   And hard links: no call makes a second name, but the
+   repair does: after it, 531 of the 838 are called clean
+   with ONE FILE UNDER TWO NAMES.
+7. B's .new2:
+   - AGAINST B: if .new is refused and the person has a
+     SOUND FILE called <name>.new2, the save DELETES THAT
+     FILE and answers Ok. The log names only .new. Cure:
+     use the first free name (.new2 to .new9) and never
+     remove one.
+   - both .new and .new2 refused: <path> untouched, 0
+     commits.
+   - a damaged .new that leads to <path> ITSELF: B lets it
+     through and <path> is lost, as with no guard.
+   - over 1,684 cuts <path> was always whole, old or new,
+     and the next save worked.
+   - nothing in fs/ reads a leftover .new2: after a cut
+     first save the new settings can sit there unread
+     (prefs is outside its paths; your reviewer's low).
+8. A MIDDLE WAY, also run: A, but a name passes when it is
+   one bit off or cut short. Its guard stops 395 of the 838
+   for a cost of 66 bits (against 64 for B, 152 for A).
+9. WHAT I MAKE OF IT, and the order is yours: with .new2
+   cured there is nothing against B as a patch that cannot
+   hurt a sound volume: that side is answered twice. But B
+   should not be described as the guard against "another
+   file lost": by this run it is not. If the first-boot
+   tree takes B, its header should say so in a figure; and
+   the middle way buys seven times B's stops for B's cost,
+   if your reviewer's model of name flips agrees. Your
+   reviewer has not seen this table; it is the thing to
+   set beside its 67 to 75 %.
