@@ -213,7 +213,7 @@ pub fn resolve(mt: &Actor, dir: &str) -> (View, String, bool) {
     for depth in 0..WALK_MAX {
         let Some(d) = cur else { break };
         // SAVEQUEUE (SR11074): a view that waits for its write is the folder's view; one being taken off is not.
-        if let Some(w) = later::waiting(d) {
+        if let Some(w) = later::waiting(mt.who(), d) {
             let Some(mut w) = w else {
                 if depth == 0 {
                     writable = mt.may_write(d);
@@ -441,6 +441,7 @@ pub fn service() {
         }
     }
     drain();
+    later::look();
 }
 
 fn drain() {
@@ -483,7 +484,7 @@ mod later {
         crate::fs::pathauth::on_logout(at_logout);
         {
             let mut q = OWED.lock();
-            q.retain(|e| e.dir != dir);
+            q.retain(|e| e.dir != dir || e.by.who() != by.who());
             q.push(Owed { by, dir, view, seq: SEQ.fetch_add(1, Ordering::Relaxed) + 1, failed: 0 });
         }
         #[cfg(all(feature = "witness", target_arch = "x86_64"))]
@@ -499,8 +500,19 @@ mod later {
     }
 
     /// The view that waits for `dir`'s write (`Some(None)`: it is being taken off).
-    pub(super) fn waiting(dir: &str) -> Option<Option<View>> {
-        OWED.lock().iter().find(|e| e.dir == dir && !e.by.ended()).map(|e| e.view.clone())
+    pub(super) fn waiting(who: &str, dir: &str) -> Option<Option<View>> {
+        OWED.lock().iter().find(|e| e.dir == dir && e.by.who() == who).map(|e| e.view.clone())
+    }
+
+    /// From the service pass: what a person left at a logout is written when they are back.
+    pub(super) fn look() {
+        if LIVE.load(Ordering::Acquire) || OWED.try_lock().is_none_or(|q| q.is_empty()) {
+            return;
+        }
+        let me = Actor::upkeep();
+        if !me.ended() && OWED.try_lock().is_some_and(|q| q.iter().any(|e| e.by.who() == me.who())) {
+            start();
+        }
     }
 
     fn start() {
@@ -521,23 +533,23 @@ mod later {
         loop {
             if pass() {
                 LIVE.store(false, Ordering::Release);
-                if OWED.lock().is_empty() || LIVE.swap(true, Ordering::AcqRel) {
-                    return;
-                }
-                gap = 1_000;
-                continue;
+                return; // one put meanwhile starts its own run, or the next service pass does
             }
             crate::arch::sched::sleep_ms(gap);
             gap = (gap * 2).min(8_000);
         }
     }
 
-    /// Write what waits, oldest first. `true`: nothing is left. The first refusal by the device ends the pass.
+    /// Write what waits of the person signed in, oldest first, as them in the session they are in now. `true`: nothing of theirs is
+    /// left (another person's waits for them). The first refusal by the device ends the pass.
     fn pass() -> bool {
         loop {
-            let Some((by, dir, view, seq)) = OWED.lock().first().map(|e| (e.by.again(), e.dir.clone(), e.view.clone(), e.seq)) else { return true };
+            let by = Actor::upkeep();
+            if by.ended() {
+                return true;
+            }
+            let Some((dir, view, seq)) = OWED.lock().iter().find(|e| e.by.who() == by.who()).map(|e| (e.dir.clone(), e.view.clone(), e.seq)) else { return true };
             let r = match &view {
-                _ if by.ended() => Err(VfsError::Denied),
                 Some(v) => save(&by, &dir, v),
                 None => clear(&by, &dir),
             };
@@ -553,8 +565,10 @@ mod later {
             let now = crate::arch::ms().max(1);
             let mut q = OWED.lock();
             let Some(i) = q.iter().position(|e| e.seq == seq) else { continue }; // a later view of this folder took its place
-            let again = matches!(r, Err(VfsError::Backend(_))) && !by.ended();
-            if again {
+            if by.ended() {
+                return true; // the session ended meanwhile: it stays for their next one
+            }
+            if matches!(r, Err(VfsError::Backend(_))) {
                 if q[i].failed == 0 {
                     q[i].failed = now;
                 }
@@ -595,9 +609,14 @@ mod later {
                 put(d, Some(v));
             }
             let t0 = crate::arch::ms();
-            while !OWED.lock().is_empty() {
+            let me = Actor::upkeep();
+            let left = || OWED.lock().iter().filter(|e| e.by.who() == me.who()).count();
+            if left() > 0 && !LIVE.load(Ordering::Acquire) {
+                start();
+            }
+            while left() > 0 {
                 if crate::arch::ms().saturating_sub(t0) >= AT_LOGOUT_MS || crate::arch::sched::current_id().is_none() || crate::arch::irqs_masked() {
-                    serial_println!("[folderview] {} view(s) NOT saved at the end of the session", OWED.lock().len());
+                    serial_println!("[folderview] {} view(s) NOT saved at the end of the session: they stay kept for this person's next login of this boot", left());
                     break;
                 }
                 crate::arch::sched::sleep_ms(10);

@@ -323,6 +323,13 @@ pub fn pref_get(ns: &str, k: &str) -> Result<PrefValue, i64> {
 
 /// PrefSet `ns.key = v` over the bus. `Ok` = the store accepted it (a PrefChanged follows a change).
 pub fn pref_set(ns: &str, k: &str, v: PrefValue) -> Result<(), i64> {
+    // SAVEQUEUE (SR11074): while PREFS.ELF holds the verb a caller waits up to RELAY_WAIT_MS for it; the task that draws and the
+    // input pumps leave that wait to `prefs-apply` (read-your-writes: [`sys_get`]).
+    #[cfg(feature = "busreg")]
+    if ns == crate::prefs::NS && crate::prefs::hands_off() && r3_tag(una_abi::BUS_VERB_PREF_SET).is_some_and(|t| crate::bus_route::fulfiller_row(t).is_some()) {
+        defer(k, v);
+        return Ok(());
+    }
     let body = alloc::format!("{}.{}\0{}", ns, k, v.to_literal());
     let a = call(una_abi::BUS_VERB_PREF_SET, body.as_bytes());
     // PREFSKERNEL (B345): a clamped SET answers `<stored>` NUL `clamped=true` (prefs_core::wire).
@@ -520,7 +527,13 @@ fn defer_core() -> Option<usize> {
 
 /// Queue `system.<k> = v` for the worker; `Some(v)` back = the caller runs it inline.
 fn defer_set(k: &str, v: PrefValue) -> Option<PrefValue> {
-    let Some(cpu) = flush_core() else { return Some(v) }; // PREFS-FLUSH-KNOBOFF (rmbp-ledger B1203): the core pick is `flush_core` on every build, both arches (x86 = defer_core, aarch64 = the render task on a worker core; B1200 tail). LINE-NEUTRAL fold
+    let Some(_) = flush_core() else { return Some(v) }; // PREFS-FLUSH-KNOBOFF (rmbp-ledger B1203): the core pick is `flush_core` on every build, both arches (x86 = defer_core, aarch64 = the render task's)
+    defer(k, v);
+    None
+}
+
+/// Queue `system.<k> = v` for `prefs-apply`, whoever asks.
+fn defer(k: &str, v: PrefValue) {
     {
         crate::prefs::at_logout_too();
         let mut q = DEFERRED.lock();
@@ -537,8 +550,7 @@ fn defer_set(k: &str, v: PrefValue) -> Option<PrefValue> {
     // spawned lazily by `flush_wake` -> `applier_ensure` at the first deferral and woken by `queued_due`.
     // Named in-place hunk (four lines, line-neutral).
     // PREFS-FLUSH-KNOBOFF (rmbp-ledger B1203): every build (was cfg(any(not(x86), busreg))). Named in-place hunk
-    let _ = cpu; flush_wake(); // PREFS-FLUSH-KNOBOFF (rmbp-ledger B1203): every build wakes the parked `prefs-apply` (spawned at the first deferral) instead of a per-burst `prefs-flush` spawn (file tail). LINE-NEUTRAL fold
-    None
+    flush_wake(); // PREFS-FLUSH-KNOBOFF (rmbp-ledger B1203): every build wakes the parked `prefs-apply` (spawned at the first deferral) instead of a per-burst `prefs-flush` spawn (file tail). LINE-NEUTRAL fold
 }
 
 /// A queued value for `system.<k>`, if one is waiting.
