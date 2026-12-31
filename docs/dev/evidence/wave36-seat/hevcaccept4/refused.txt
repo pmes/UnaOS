@@ -1,0 +1,8 @@
+control: held before 17613, answer Ok(()), counted 0
+   shown (tag, hash) [(0, 567), (1, 845), (2, 431), (3, 505), (4, 479), (5, 75)], counted 0
+a room full already: held before 17613, answer Err(Refused(Bytes)), counted 1
+   shown (tag, hash) [(0, 567), (1, 845), (4, 479), (5, 75)], counted 2
+no work: held before 17613, answer Err(Refused(Work)), counted 1
+   shown (tag, hash) [(0, 567), (1, 845), (4, 479), (5, 75)], counted 2
+room for no picture: held before 17613, answer Err(Refused(Bytes)), counted 1
+   shown (tag, hash) [(0, 567), (1, 845), (4, 479), (5, 75)], counted 2

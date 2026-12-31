@@ -1,0 +1,62 @@
+476 seeds under 8 KB
+thread 1: 611317 films, 127366 played whole by the old one, slowest 702.641462ms
+thread 0: 617768 films, 128458 played whole by the old one, slowest 822.055695ms
+    20494  FALSE LOSS: hevc: invalid (an access unit without a picture) (lost 1, shown all of old's)
+             e.g. 19127-1, by length true, ["sample twice", "sample out", "bytes"]: old shows 0 new 0 lost 1
+             e.g. 19093-48, by length true, ["sample a unit of type 63", "sample twice"]: old shows 2 new 2 lost 1
+             e.g. IDR and one trailing, the sets before every IDR, by length false, ["unit a unit of type 63", "sample a unit of type 22"]: old shows 12 new 12 lost 1
+             e.g. 19127-9, by length true, ["sample a unit of type 22"]: old shows 1 new 1 lost 1
+     1200  FALSE LOSS: hevc: invalid (an access unit without a picture) (lost 2, shown all of old's)
+             e.g. 19093-45, by length true, ["sample a unit of type 24", "sample twice"]: old shows 1 new 1 lost 2
+             e.g. IDR pictures only, by length false, ["sample a unit of type 62", "sample a slice of layer 1"]: old shows 8 new 8 lost 2
+             e.g. IDR and one trailing, the sets before every IDR, by length true, ["sample a unit of type 63", "bytes", "bytes"]: old shows 11 new 11 lost 2
+             e.g. 19093-22, by length false, ["bytes", "bytes", "sample twice"]: old shows 0 new 0 lost 2
+     4065  FALSE LOSS: hevc: invalid (an access unit without a picture) (lost 2, shown fewer of old's)
+             e.g. IDR and one trailing, groups of 2, by length true, ["sample a unit of type 48"]: old shows 12 new 11 lost 2
+             e.g. 19127-23, by length false, ["sample a unit of type 62"]: old shows 2 new 1 lost 2
+             e.g. BLA pictures and trailing, a pyramid, by length false, ["bytes"]: old shows 19 new 18 lost 2
+             e.g. 18998-71, by length false, ["bytes"]: old shows 4 new 3 lost 2
+       39  FALSE LOSS: hevc: invalid (an access unit without a picture) (lost 3, shown all of old's)
+             e.g. 19087-4, by length true, ["bytes", "sample twice", "sample a unit of type 22"]: old shows 0 new 0 lost 3
+             e.g. 19093-36, by length true, ["bytes", "sample twice", "sample twice"]: old shows 0 new 0 lost 3
+             e.g. 19159-0, by length false, ["sample a unit of type 44", "sample a unit of type 41", "sample a unit of type 44"]: old shows 2 new 2 lost 3
+             e.g. 18983-2, by length true, ["sample a unit of type 24", "sample twice", "bytes"]: old shows 0 new 0 lost 3
+     1682  FALSE LOSS: hevc: invalid (an access unit without a picture) (lost 3, shown fewer of old's)
+             e.g. BLA pictures and trailing, a pyramid, by length true, ["unit out", "sample a unit of type 62", "bytes"]: old shows 19 new 17 lost 3
+             e.g. 19127-17, by length false, ["sample a unit of type 56", "sample a unit of type 41"]: old shows 2 new 1 lost 3
+             e.g. two slices a picture, the second dependent, by length false, ["sample a unit of type 48"]: old shows 18 new 16 lost 3
+             e.g. 19127-20, by length true, ["sample a unit of type 56", "sample a unit of type 31", "bytes"]: old shows 2 new 1 lost 3
+     1530  FALSE LOSS: hevc: invalid (an access unit without a picture) (lost 4, shown fewer of old's)
+             e.g. IDR, B pictures in a pyramid, by length false, ["sample a unit of type 11"]: old shows 20 new 17 lost 4
+             e.g. 19072-5, by length false, ["bytes"]: old shows 5 new 2 lost 4
+             e.g. IDR, B pictures in a pyramid, by length false, ["sample a unit of type 56"]: old shows 20 new 17 lost 4
+             e.g. 19072-7, by length false, ["bytes"]: old shows 5 new 2 lost 4
+     1095  FALSE LOSS: hevc: invalid (an access unit without a picture) (lost 5, shown fewer of old's)
+             e.g. 19072-67, by length false, ["sample a unit of type 63", "unit an end of bitstream", "bytes"]: old shows 30 new 26 lost 5
+             e.g. two slices a picture, the second dependent, by length true, ["unit a unit of type 63", "sample a unit of type 55"]: old shows 18 new 14 lost 5
+             e.g. two slices a picture, by length true, ["sample a unit of type 56", "sample a suffix SEI"]: old shows 18 new 14 lost 5
+             e.g. IDR, B pictures in a pyramid, by length false, ["unit out", "sample a unit of type 31"]: old shows 19 new 15 lost 5
+      846  FALSE LOSS: hevc: invalid (an access unit without a picture) (lost 6, shown fewer of old's)
+             e.g. two slices a picture, by length true, ["bytes", "bytes", "sample a slice of layer 1"]: old shows 18 new 13 lost 6
+             e.g. two slices a picture, the second dependent, by length false, ["sample a unit of type 63", "unit a unit of type 11"]: old shows 18 new 13 lost 6
+             e.g. two slices a picture, the second dependent, by length false, ["bytes", "sample a unit of type 48", "unit a unit of type 41"]: old shows 18 new 13 lost 6
+             e.g. BLA pictures and trailing, a pyramid, by length true, ["sample a unit of type 47", "sample a unit of type 41"]: old shows 20 new 16 lost 6
+      477  FALSE LOSS: hevc: invalid (an access unit without a picture) (lost 7, shown fewer of old's)
+             e.g. CRA with RASL pictures, by length false, ["sample a unit of type 10"]: old shows 29 new 23 lost 7
+             e.g. CRA with RASL pictures, by length true, ["bytes", "sample out", "sample a unit of type 22"]: old shows 28 new 22 lost 7
+             e.g. CRA with RASL pictures, by length true, ["sample a slice of layer 1", "bytes", "bytes"]: old shows 29 new 23 lost 7
+             e.g. IDR and trailing, groups of 8, by length false, ["sample a unit of type 55"]: old shows 24 new 18 lost 7
+      418  FALSE LOSS: hevc: invalid (an access unit without a picture) (lost 8, shown fewer of old's)
+             e.g. 19072-96, by length true, ["sample a unit of type 10"]: old shows 29 new 22 lost 8
+             e.g. 19072-42, by length false, ["unit a unit of type 47", "sample a unit of type 62"]: old shows 30 new 23 lost 8
+             e.g. each needs the picture three before it, by length false, ["sample a unit of type 47", "sample twice"]: old shows 25 new 18 lost 8
+             e.g. 19072-88, by length false, ["sample a slice of layer 1"]: old shows 29 new 23 lost 8
+     1483  FALSE LOSS: hevc: invalid (an access unit without a picture) (lost 9, shown fewer of old's)
+             e.g. 19072-21, by length false, ["sample a unit of type 48", "unit out"]: old shows 30 new 22 lost 9
+             e.g. each needs the picture three before it, by length false, ["sample a unit of type 44", "sample filler"]: old shows 24 new 15 lost 10
+             e.g. one IDR and 39 trailing, by length false, ["sample a unit of type 55", "unit a slice of layer 1", "unit a delimiter"]: old shows 40 new 17 lost 24
+             e.g. 19072-190, by length true, ["sample a unit of type 63"]: old shows 9 new 1 lost 9
+   852052  old: an error
+   116058  old: over a made-up reference; new: told as lost
+     5151  refused by one
+   222495  same

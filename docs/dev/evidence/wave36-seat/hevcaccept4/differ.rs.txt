@@ -414,7 +414,26 @@ fn bound() {
     d.decode_annexb(&codes(&sets(0, false))).unwrap(); d.end_access_unit();
     println!("size with the sets {:?}, lost {}", d.shown_size(), d.lost_pictures());
 }
+/// The entry sample of the second group refused: by a room that is full before the sample is looked at, by its work, by its bytes.
+fn refused() {
+    use hevc_core::Budget;
+    let f = films().swap_remove(1).1;
+    let good = Budget::for_host_of(64 << 20);
+    for (what, b) in [("control", good), ("a room full already", good.with_bytes(1)), ("no work", good.with_work(1)), ("room for no picture", good.with_bytes(12_000))] {
+        let mut d = hevc_core::Decoder::new(good);
+        let mut said = Vec::new();
+        for (k, a) in f.iter().enumerate().take(6) {
+            d.set_budget(if k == 2 { b } else { good });
+            d.set_tag(k as i64);
+            let held = d.held_bytes();
+            let r = d.decode_sample(&lengths(a));
+            if k == 2 { println!("{what}: held before {held}, answer {r:?}, counted {}", d.lost_pictures()); }
+            said.extend(d.take_frames().iter().map(|f| (f.tag, f.planes.iter().fold(7, |h, p| fnv(h, p)) % 1000)));
+        }
+        println!("   shown (tag, hash) {said:?}, counted {}", d.lost_pictures());
+    }
+}
 fn main() {
     let a: Vec<String> = std::env::args().collect();
-    match a[1].as_str() { "replay" => replay(&a[2]), "shapes" => shapes(), "torn" => torn(a.get(2).map(|s| s.as_str())), "mutate" => mutate(&a[2], a[3].parse().unwrap()), _ => bound() }
+    match a[1].as_str() { "replay" => replay(&a[2]), "shapes" => shapes(), "torn" => torn(a.get(2).map(|s| s.as_str())), "refused" => refused(), "mutate" => mutate(&a[2], a[3].parse().unwrap()), _ => bound() }
 }

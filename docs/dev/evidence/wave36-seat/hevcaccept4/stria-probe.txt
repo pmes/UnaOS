@@ -1,0 +1,11 @@
+(render of 30 or 620 pictures, IDR every tenth; stria-probe.rs.txt)
+sample 13 empty: 30 frames, 6 said lost, silent repeat at 13
+the IDR at 10 empty: 30 frames, 9 said lost, silent repeat at 10
+the IDR at 10 an SEI alone: the same
+sample 13 a unit of type 62 alone: 30 frames, 7 said lost
+every sample empty: 0 frames, "source 0 ran out before its clip"
+every sample zeros, 30: 30 black frames, 30 said lost
+1 good, 599 zeros, IDR at 600: 620 frames, 599 said lost
+1 good, 609 lost in a row: 585 frames, 584 said lost, then
+   Err "decode: corrupt bitstream: ... needs a lost one"
+700 zeros: 584 black frames, all said lost, then the same end
