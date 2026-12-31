@@ -1,9 +1,11 @@
-# Linux programs on several cores (design, version 3, not built)
+# Linux programs on several cores (design, version 4, not built)
 
 Version 1 was read by two reviewers apart from each other: `REVIEW-design-linuxsmp-e00551d01.md` ("A": rows 1 to 34, H, M, L) and the other seat's `advmem2/REPORT-8.md` ("B": F1 to F8, N1 to N8). Both say yes to
 steps 0 to 2 with changes, and not yet to steps 3 and 4. `advmem2/REPORT-9.md` lays the two lists side by side: 41 assumptions, 23 in both, 11 only in A, 7 only in B. Section 4 has all 41. What neither read is in section 11, with what I read of it since.
 B read version 2 as well (`advmem2/REPORT-10.md`): 33 of the 41 cures sound, 5 not sound as worded (rows 1, 4, B-E, 8, 34), 3 rightly left alone. Step 0: with changes. Step 1: with changes, after the owner's answer to section 3. Step 2: as written.
 Step 3: with changes. Step 4: not yet. **New in version 3:** sections 5, 7 and 8 rewritten, the words of section 6, who answers the open sentences (12), and memory for each job (13). A has not read version 2 or 3.
+B read version 3 (`advmem2/REPORT-11.md`): step 0 build, with one addition; step 1 NOT YET; step 2 after it; step 3 one line missing; step 4 waits. **New in version 4:** how a waiter knows that a holder's task is gone (8), G set to 0 (6), which pairs of jobs and memory count (10), what
+section 13 cannot promise, and the sentences B found open (12). Nobody has read version 4. **Step 1 is not to be built from this text:** the rows for the volume come in a text of their own, after the storage round, and the order of section 3 is the owner's.
 File and line are of b3c916ac5; without a directory they are in `unaos/crates/kernel/src/arch/x86_64/linuxabi/`. READ = from the code alone. RECKONED = from figures of runs. MODEL = B's program that runs every order
 of the steps. Nothing here was run on several cores.
 
@@ -14,9 +16,11 @@ of the steps. Nothing here was run on several cores.
   cargo's jobs are programs, so most of the gain lies here. Both readers tried to break this and could not.
 * Threads of one program on several cores come later, only if the figures ask for it. That needs the flush of section 6, and first a program's own lock that is not held across the disk (section 5). **What bounds the wait of a key is a question of priority, not of cores, and is the owner's** (section 3).
 
-**What can be gained (RECKONED).** Rung 11 (kernel image built inside UnaOS, one job, one core, QEMU with KVM, 6 GB, tree 2d1b4f15a): 2,657 s, of these 801 s in calls and 98 s in page faults. If calls and faults went on one
+**What can be gained (RECKONED).** Rung 11 (kernel image built inside UnaOS, one job, one core, QEMU with KVM, 6 GB, tree 2d1b4f15a): 2,657 s, of these 801 s in calls and 98 s in page faults. (The run's line, which has all three: `[linuxabi] cost what=kernel-image total_ms=2656976 faults=8519644:98366ms … calls=4720984:800834ms`. The same
+run also says `ms=2647733` and `wall_s=2647`: that is the program from its start to its exit, ten seconds less than the span of the cost line. Both are right; section 1 reckons with the span its parts belong to.) If calls and faults went on one
 after another and the rest divided evenly, two jobs would take 1,780 s and four 1,340. It will be less: the last crate is one rustc.
-**In a guest of 6 GB the gain is ZERO.** One rustc held 3.2 GB and there is room for 5.0 GB, so section 9 tells cargo one job, and steps 1 and 2 measure one job against one. Two such jobs need a machine of about 8 GB, four about 15 GB. That holds for step 1's jobs by
+**In a guest of 6 GB the gain is ZERO.** One rustc held 3.2 GB and there is room for 5.0 GB, so section 9 tells cargo one job, and steps 1 and 2 measure one job against one. Two such jobs need about 8 GB: 6.4 GB for them, of 6.9 GB of room (B, on paper), so 0.5 GB is left for cargo and the kept pages, and on a machine whose
+firmware keeps some for itself it is one job. **To be measured, not promised.** Four need about 15 GB; on 16 GB they have some 1.6 GB over (B, on paper). That holds for step 1's jobs by
 hand too: on less, somebody is ended and the stop rule ends the work. **So what first buys a build anything on a small machine is less memory for each job, not a second core: section 13.** Its questions can be measured now, on one core.
 **`munmap`:** 2,164,693 calls in that run, 50.6 s together (`[linuxabi] cost   munmap(11) n=2164693 ms=50571`; `cost.rs:63` counts each call once, for all programs). An upper bound for the flushes of `munmap` only: breaks of
 shared pages, `mprotect` and `madvise` come on top.
@@ -32,8 +36,8 @@ shared pages, `mprotect` and `madvise` come on top.
   (section 4, row 24). And the one placement is for life: two stay on one core beside an idle one. Step 1 measures how long that is so (computing programs on each core, once in 100 ms). Above 10 % of the run, a program with a
   core-mate moves again at the end of a call, by the same measure. Not built before the figure.
 * **Needed from the scheduler (outside this branch's files):** (a) `place()`, `pick_cpu`'s answer for a task that is not to be stolen; (b) `move_current(core)`: the running task leaves its new home in its record and yields, and **the scheduler**
-  pushes it to that core's queue after `switch_out` and pokes it. The requeue arm pushes to `RUN_QUEUES[cpu]`, the core it ran on (`sched.rs:6547-6556`), and `yield_now` asserts the two are the same (`:3699`): both change.
-  `try_steal` is no model: it never moves a running task. (c) `try_spawn_user_preemptible`, which can refuse (`sched.rs:2753`, `:2757`, `:1951`): written, `try-spawn.patch`, not applied.
+  pushes it to that core's queue after `switch_out` and pokes it. **That push must be able to refuse:** nobody has asked for room in the other core's queue, or among its sleepers. It asks there first, and on a no the task stays where it is. The requeue arm pushes to `RUN_QUEUES[cpu]`, the core it ran on (`sched.rs:6547-6556`), and `yield_now` asserts the two are the same (`:3699`): both change.
+  `try_steal` is no model: it never moves a running task. (c) `try_spawn_user_preemptible`, which can refuse (`sched.rs:2753`, `:2757`, `:1951`): written, `try-spawn.patch` version 2, not applied. It leaves the start of native tasks as it is; the room it asks for in the queues is best effort, for native tasks use the same.
   (d) **a task's number before the task starts** (rows 6, B-C, B-D): either the number is taken first and handed to the spawn, or the spawn makes the task and a second call queues it. Today it is the spawn's answer, and on another core the task
   may have run by then. The second form is better: all that is keyed by the number is stored between the two, and a refusal comes before anything is stored.
 * **The old core must leave the page table:** `switch_cr3_if_needed` skips the load when the address is the same, and `AS_GEN` (`memory.rs:914`) is not told of what `linuxabi` changes. The scheduler loads the kernel's table when a
@@ -131,14 +135,15 @@ program's translations, as the kernel reads user memory by its own walk (`space.
 
 * Each memory has a generation that only grows, and a number that is never used again; a loan's are its lender's. **Each core has three words:** U, the memory it is in ring 3 of, or none; T, the memories whose page tables it may walk (a borrower's counts as its
   lender's); G, the generation up to which it has flushed **the memory in T**. U and T name the memory, not the address of its top table.
-* **At each load of a table,** the scheduler's and idle's too, and also when it is the same memory's: read that memory's generation; put the new name into T **beside the old one**; load; store the value read before into G; only then take the old name out of T. So G is
-  never one memory's number used for another (from memory A at 900 back to B at 7, "7 is not newer than 900" would skip a flush that is due).
+* **At each load of a table,** the scheduler's and idle's too, and also when it is the same memory's: read that memory's generation; **set G to 0**; put the new name into T **beside the old one**; load; store the value read before into G; only then take the old name out of T. So G is
+  never one memory's number used for another (from memory A at 900 back to B at 7, "7 is not newer than 900" would skip a flush that is due). And while T has two names G is 0, "has flushed nothing": else another core that has unhooked a table of B, now at 7, asks this one, reads A's 900 as "at least 7" and gives the frame away while it is walked (B's MODEL finds this
+  without the line and nothing with it).
 * **Into ring 3, masked:** write U **with an exchange (`xchg`), not a plain store**: a plain store may still be in the core's buffer when the next line reads, the sender then sees no U and gives the page away. Then read the generation; if newer than G, load the table as above. Into the kernel by a call or a fault, and at a switch: clear U.
   A timer's or a device's interrupt leaves U: the answer comes when the handler is done, or by the interrupt sent.
 * **The sender,** with `lp` and no spinning lock: change the entries, raise the generation (a locked add, so it is seen before what follows is read), read every U, interrupt those cores alone, wait until each has flushed or cleared U. Its own U is clear, so two senders never wait
   for each other. Only then are the frames anyone's.
 * **All ways in and out of ring 3 must keep U; one forgotten is silent corruption.** READ, by every `iretq`, `sysretq` and handler in `arch/x86_64`: the two first entries (`sched.rs:2593`, `:2674`); the call stub in and out (`syscall.rs:2172`, `:2230`;
-  a signal's handler is entered by it too); page fault and the other faults (`interrupts.rs:366-375`); the timer, when it switches (`sched.rs:5514-5545`). Device interrupts, the IPI and the NMI leave U. One function in, one out; a debug build stops when a call or fault comes in with U clear. Step 3's test leaves one out on purpose and must be red.
+  a signal's handler is entered by it too); page fault and the other faults (`interrupts.rs:366-375`); the timer, when it switches (`sched.rs:5514-5545`). Device interrupts, the IPI and the NMI leave U. One function in, one out; a debug build stops when a call or a fault **from ring 3** (the saved CS says so) comes in with U clear; an NMI and a fault inside the kernel find it clear rightly. Step 3's test leaves one out on purpose and must be red.
 * **No answer** (a long handler, a virtual CPU not running): after 2 ms an NMI, whose handler flushes and answers. After 1 s without an answer the program is ended and its frames are kept out of use: never given on. Longest wait and NMIs are counted.
 * **Page tables wait longer,** for a core in the kernel with T set may walk one unasked. A table's frame goes on a list, with the generation raised when it was unhooked, until each core either has not that memory in T or has a G **of at least that number**: a flush from before the unhooking does not count. It stays counted in the program's books (`books.tables`);
   it is not called free, and **the chooser does not wait for it** as for memory that is coming. `execve` and the end use the same list: a thread that has `exited` may still have the table loaded.
@@ -159,13 +164,13 @@ one-job time and 12 to 14 % of four jobs'. On metal 11 to 15 s, supposed. Puttin
 ## 7. The choice of who ends, not masked for its whole length
 
 Today `choose` holds `REST` masked for all of it: 0.18 ms at 12 programs, 4.3 at 100, 72 at 1,000 in the worst shape. Marking adds 7 ms at 1,000.
-**The note "a choice is under way" is a lock with an owner,** taken only by trying, as the mark of a sweep is since SR11151 (`table.rs`, `swept`): when its task dies in the kernel, the place that takes back a dead task's locks gives it back too. No word is left standing that
+**The note "a choice is under way" is a lock with an owner,** taken only by trying, as the mark of a sweep is since SR11151 (`table.rs`, `swept`): when its task dies in the kernel, the mark does not outlive it. It must not rest on the list of held locks (`sync`'s registry), which may be off or full: the mark is a `tab::Sole` as `swept` is since SR11159, which looks whether its owner still has a slot. No word is left standing that
 nobody clears. **The room the choice works in belongs to who has the note.** Today `pick` runs wholly inside the masked lock of `ROOM`; so opened interrupts alone would have opened nothing.
 1. **Under `REST`:** is memory coming, or the note taken: wait. Else take it, and copy all that the choice reads: the books (540 KB, room made once; 50 to 100 us, RECKONED), what is remembered, and once for each program `is_live`, `is_ending`, `born`, `maker`, `stands_behind`
    (`oom.rs`), `unit` (`choice.rs:114`), `above` (`:125`, `:131`), `pgid` (`:143`), the loan (`:237`) and the count of tables (`:238`). The last two are read again for each question today, and two answers to one question could differ.
 2. **Interrupts open, nothing that is spun for held** (the asker's `lp` is, in a loan both): the choice, from the copy alone. The task is kept; it always gets a slot (SR11152), so the masked way of version 2 is out.
-   **At equal priority 72 ms become 0.4 s beside 5 others and 3.7 s beside 50** (B). So the chooser runs one level above the Linux tasks until it is done; needs the scheduler's `current_level`. If the panel is raised too, both take turns of 4 ms. Who waits goes on waiting while a choice is
-   under way, beyond its 30 s.
+   **At equal priority 72 ms become 0.4 s beside 5 others and 3.7 s beside 50** (B). So the chooser runs one level above the Linux tasks until it is done; needs the scheduler's `current_level`. **Not above the panel:** if the panel stays equal to the Linux tasks (section 3), the two are equal for that time, and that is meant. If the panel is raised too, both take turns of 4 ms. Who waits goes on waiting while a choice is
+   under way: the clock of its 30 s stands still meanwhile and goes on after it, it does not begin anew.
 3. **Under `REST` again:** is memory coming now, or the page to be had: then nobody. Else each chosen one is looked at: same process (`born`), alive, not ending; one that ended, or began or left a group, node or loan, is left out. **The rest stands if by the books of now it still gives the lesser
    of 128 MB and what the choice reckoned for all of it.** (Version 2 asked for 128 MB always. The rule may rightly choose less: the largest copy of the first program "however small", the largest group, a branch below 128 MB. With 300 programs of 1 MB each try would have failed, and
    nobody would have ended.) Where nobody was left out and nobody gave memory back, it stands without that reckoning. The table's counter only says whether anybody came since the list was taken: if so, children of the chosen are looked for and marked too.
@@ -183,12 +188,15 @@ Three ways are known: ended after 30 s of waiting (SR11127); ended while waiting
   who has it (`block.rs:5676`, `:6083`, `sched.rs:6544`). What is built instead is a **count**: as many slots as there are Linux tasks are promised to them, other tasks cannot take the last ones, and a task whose slot cannot be promised is not made (-EAGAIN). No slot is anyone's while he does not
   wait; opening and closing a scope are as before.
 * **The first, step 0:** `lk` keeps the task as long as it waits and names the holder every 10 s (a build's longest hold seen is 1.2 s, so 10 s is no noise). Only when the holder's task is no longer there may the waiter be ended, as now after 30 s.
-* For the third SR11125's cure stays, and SR11151 brought the mark of a sweep under it.
+  **How the waiter knows:** the lock's word holds the number of the task that has it, written by who takes it and cleared before it is let go. The record of who is alive is the scheduler's, and it is the same from every core: a task's `KillSwitch` says gone (`is_gone`) when it has left its last stack, by its own end or by the
+  reap. So `lk` looks the number up among the tasks of the programs, the table's and the left list's: there and not gone = alive, wait; there and gone, or not there = dead. (To be built: the number beside each switch in `ProcInfo::tasks`, stored before the start, section 2 (d). Today only a thread's record has it.) A number is never used twice. A holder that is no Linux task (the `linux` verb, a sweep) is in neither list: it is asked for by its slot, which it has as long as it sweeps
+  (SR11151). Whether a slot is taken is NOT the answer for a Linux task: one that computes has none. The look is made once in 10 s, with the line that names the holder, not at each turn. Two looks in a row must agree, for a holder may let go and end in between.
+* For the third SR11125's cure stays. The mark of a sweep no longer needs it (SR11159). **A program's own lock still does:** with the registry off or full, the lock of a program whose task died in the kernel is never let go. Its memory then stays, and the person is told that what it had changed in mapped files is lost (SR11157).
 
 ## 9. What a program is told
 
 * `sched_getaffinity` is the one source. The layer has no `/proc/cpuinfo`, `/proc/stat` or `/sys`; they stay absent, or agree. That glibc then falls back to the affinity is from general knowledge: tested in step 2.
-* **The number is sized from memory first:** the lesser of the cores `pick_cpu` may use and the room for Linux programs at the run's start divided by 3.2 GB, what the largest rustc held; at least one. A guest of 6 GB has room for 5.0 GB: **one**, and nothing is gained there.
+* **The number is sized from memory first:** the lesser of the cores `pick_cpu` may use and the room for Linux programs at the run's start divided by 3,050 MiB, what the largest rustc held, all in bytes and rounded down once, at the end; at least one. A guest of 6 GB has room for 5.0 GB: **one**, and nothing is gained there.
   Told five there, cargo would start five and the choice of who ends would do the rest. More jobs by hand with `cargo -j`.
 * **Reckoned once:** when the run starts, before its first program is loaded, and stored in the session's record; `reset_session` clears it. Whoever answers reads that word, so asking twice gives the same.
 * **All places that answer:** `sched_getaffinity` (`sys2.rs:118`), `getcpu` (`remap.rs:338`), `sched_setaffinity`. There is no other.
@@ -199,15 +207,15 @@ Three ways are known: ended after 30 s of waiting (SR11127); ended while waiting
 | step | what | boot, and what to measure |
 |---|---|---|
 | 0 | the rows marked 0; host tests red first, a hook between the two steps of each | rungs 8 and 11 at one job: same bytes, not slower than by 3 %; a choice masked for under 0.5 ms in the four shapes, on the host |
-| 1 | placing and moving; one processor still told; an option, off by default until section 3 is decided | jobs by hand 1, 2, 4, on 6, 8 and 15 GB. **First figure: the wait for `lp`**, then for the books and the volume |
-| 2 | the number of section 9 told | the same, by cargo's own number. **On a guest of 8 GB for two jobs and 15 GB for four; on 6 GB it is one job against one** |
+| 1 | placing and moving; one processor still told; an option, off by default until section 3 is decided | jobs by hand. **The pairs that count: 1 on 6 GB; 1 and 2 on 8 GB; 1, 2 and 4 on 16 GB.** Two or four on 6 GB, or four on 8, are not run: somebody is ended there by section 1's own figures. **First figure: the wait for `lp`**, then for the books and the volume |
+| 2 | the number of section 9 told | the same, by cargo's own number. **On a guest of 8 GB for two jobs, if step 1 has shown that two fit there, and 16 GB for four; on 6 GB it is one job against one** |
 | 3 | section 5, then words, generations, lists; threads still together | flushes sent by section 6: **0** (stack guards have a counter of their own); cost of the way itself at one job |
 | 4 | threads spread, an option | a test that maps, writes and unmaps on four threads and looks for another's bytes; then 1, 2, 4 jobs |
 
 **Measured each time:** wall time and `sha256` of the image; calls, faults, `munmap` and how many of them had another thread in ring 3 (the figure that decides on step 4); pages copied; interrupts sent, by cause; the most
 memory held at once and who was ended; the longest gap of the input pump and of the frames.
 
-**Stop, and no next step:** a differing `sha256`; anybody ended; one job slower by more than 3 % than before the step; two jobs under 1.25 times or four under 1.6 times as fast as one (1.5 and 2.0 are the most by section 1: then the
+**Stop, and no next step:** a differing `sha256`; anybody ended for want of memory in one of the pairs above (it means that the figure for one job is wrong, and that comes first); one job slower by more than 3 % than before the step; two jobs under 1.25 times or four under 1.6 times as fast as one (1.5 and 2.0 are the most by section 1: then the
 disk or a lock bounds it, and that comes first); a key's gap above the number of section 3. Until there is one: above the longest gap at one job on the same tree.
 
 ## 11. What neither reader read, and what is not known
@@ -241,8 +249,14 @@ B listed nine that two careful programmers could have built differently. Where t
 | when a failed ask is taken off | in the same call, by a guard's drop (row 23) |
 | "room at the run's start" | before the first program is loaded, stored for the session (section 9) |
 | "computing programs on each core" | Linux tasks that run or stand in a run queue at that moment; one that sleeps or waits for a disk does not count, nor does a lender that waits for its `vfork` child |
+| "the holder's task is no longer there" | section 8: the number in the lock, looked up among the programs' tasks; `is_gone`, or not there |
+| "written by this call once more" | `lp` is let go for it, as for the first writing. When the disk stays busy for 30 s `munmap` answers -EIO, as today (`vm.rs:1209`); Linux has no EAGAIN there. In the first part nothing is unmapped then, as today; in the second what is home may be gone already, and every page that is not home stays mapped, so nothing is lost and the program may ask again |
+| "beyond its 30 s" | the clock stands still during a choice (section 7, 2) |
+| "one level above" | the Linux tasks, not the panel (section 7, 2) |
+| "room divided by 3.2 GB" | bytes by bytes, rounded down once (section 9) |
+| `move_current`, no room there | the task stays (section 2) |
 
-**On the host before any boot:** rows 1, B-A, 18, 20, 27, 32; the two new tests of section 7; the job count for 6, 8 and 15 GB. Done there: `left_settle` and the run's end against another sweep (s-tests), a task that is ended while it waits for a lock (t-tests). **Only a boot can show:** the flush, the move, the
+**On the host before any boot:** rows 1, B-A, 18, 20, 27, 32; the two new tests of section 7; the job count for 6, 8 and 16 GB. Done there: `left_settle` and the run's end against another sweep (s-tests), a task that is ended while it waits for a lock (t-tests). **Only a boot can show:** the flush, the move, the
 saved registers.
 
 ## 13. Memory for each job
@@ -268,8 +282,9 @@ memory of its own and how much is pages of files, for only the second is ours to
 | 2. Are pages of files held twice? | shared file pages of the same file and place in two programs, or also kept; bytes | serve a read-only `MAP_SHARED` mapping from the kept pages, frame and all. Small. It must stay right when somebody writes the file: a shared mapping has to see it, a private one need not. Only for files nobody has open for writing, or the page is changed in place |
 | 3. How many mapped file pages lie unused? | the accessed bit, cleared and read again 10 s later, at the peak | drop clean ones when memory is short, before anybody is ended. Needs the flush, so before step 3 only on the one core |
 | 4. How much does its allocator keep that it does not use? | own pages whose accessed bit stays clear for 30 s; the count of `madvise` calls and their bytes | the allocator's settings by environment in the build's script, nothing in the kernel |
-| 5. What do the build's own settings cost? | peak and time of the last crate on the host with `codegen-units` 1, 4, 16 and the default, `debuginfo` off, `lto` off | a line in the profile: likely the largest gain for the least work: nothing in the kernel changes. The bytes of the image change with it, so the `sha256` to compare with is made anew. The owner's to decide |
-| 6. Must it be one crate? | peak against lines, for the kernel crate and its two largest neighbours | splitting the kernel crate lowers the peak and gives cargo something to run side by side; without it the last crate is one rustc whatever the cores. A large work, and the owner's |
+| 5. What do the build's own settings cost? | peak and time of the last crate on the host with `codegen-units` 1, 4, 16 and the default, `debuginfo` off, `lto` off | a line in the profile: likely the largest gain for the least work: nothing in the kernel changes. The bytes of the image change with it, so the `sha256` to compare with is made anew. An engineering decision, the coordinator's: measured first in the long build, no change now |
+| 6. Must it be one crate? | peak against lines, for the kernel crate and its two largest neighbours | splitting the kernel crate lowers the peak and gives cargo something to run side by side; without it the last crate is one rustc whatever the cores. A large work. The coordinator's to decide, after the figure |
 
-**What it comes to (RECKONED):** two jobs in a 6 GB guest need 2.5 GB each, a quarter less than now; four need 1.25 GB each. For the first, 2, 3 and 5 may be enough. For the second only 6 is. And only the last crate is known to be so large: **the peak of every other rustc of the build belongs in the same
+**What it comes to (RECKONED), and it is no promise:** two jobs in a 6 GB guest may have 2.5 GB each, that is **2,384 MiB**: less than the lowest figure there is for this crate under real Linux, **2,537 MiB**. So no cure of our layer alone gets there; 2 and 3 save pages of files only, and at best
+bring us near what Linux has. The rest would have to come from what rustc itself asks for: 5, whose gain nobody has measured, or 6. Four jobs need 1,192 MiB each, and that is only thinkable with 6. **Until question 5 has a figure, 6 GB means one job.** And only the last crate is known to be so large: **the peak of every other rustc of the build belongs in the same
 measurement.** If they are small, the number of section 9 is too careful for all of the build but its end; cargo cannot be told so, but the kernel could hold a new rustc back while memory is short, instead of telling a small number for the whole build.
