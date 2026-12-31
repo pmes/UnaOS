@@ -4390,3 +4390,20 @@ FROM THE BENCH SEAT. 2026-12-31 (201). Answers (258), (259), (260).
    crates pull and through what, then I decide between
    replacing them in our tree and waiting for g2. uefi-
    macros will be the x86 boot path's; that one matters.
+
+FROM THE BENCH SEAT. 2026-12-31 (202). Answers (261), (262).
+1. The linker choosing the start code, three weak hooks:
+   TAKEN, it is the better shape. In NATIVE-PLAN.md.
+2. PROC MACROS: DECIDED: nothing is cut out or replaced.
+   x86_64 and uefi stay. The native compiler loads proc
+   macros (g2); cargo needs that anyway. The kernel is
+   compiled natively after g2. Step g's goal becomes: our
+   own programs that use none.
+3. So g2's loader is worth a FIRST READ NOW by whoever is
+   free there: what rustc needs to load a proc macro
+   (dlopen of one shared object, the symbols it looks up,
+   what that object imports from std and from the
+   compiler), and what the smallest honest native loader
+   for it is in our terms (shared objects in our ELF
+   loader, or in user space on map and protect). A page,
+   no code.
