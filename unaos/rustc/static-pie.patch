@@ -1,5 +1,6 @@
-x86_64-unknown-unaos with static-PIE programs. For the day the kernel's loader applies R_X86_64_RELATIVE: then patch
-unaos/rustc with it (patch -d unaos/rustc -p1), delete it, and switch unaos/x86_64-unknown-unaos.json with it.
+Both UnaOS targets with static-PIE programs. For the day the kernel's loader applies R_X86_64_RELATIVE and R_AARCH64_RELATIVE:
+then patch unaos/rustc with it (patch -d unaos/rustc -p1), delete it, and switch unaos/*-unknown-unaos.json with it to those in
+unaos/static-pie.
 --- a/compiler/rustc_target/src/spec/base/unaos.rs
 +++ b/compiler/rustc_target/src/spec/base/unaos.rs
 @@ -7,8 +7,9 @@
@@ -28,3 +29,16 @@ unaos/rustc with it (patch -d unaos/rustc -p1), delete it, and switch unaos/x86_
 +        &["-z", "max-page-size=0x1000", "-z", "stack-size=0x100000"],
      );
  
+--- a/compiler/rustc_target/src/spec/targets/aarch64_unknown_unaos.rs
++++ b/compiler/rustc_target/src/spec/targets/aarch64_unknown_unaos.rs
+@@ -11,9 +11,7 @@
+         &[
+             // Enable the Cortex-A53 errata 843419 mitigation by default
+             "--fix-cortex-a53-843419",
+-            // Where the kernel puts a program. The size of its stack is read from the `PT_GNU_STACK`
+-            // header.
+-            "--image-base=0x7840200000",
++            // The size of a program's stack is read from the `PT_GNU_STACK` header.
+             "-z",
+             "max-page-size=0x1000",
+             "-z",

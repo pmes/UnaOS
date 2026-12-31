@@ -1,7 +1,7 @@
 What in this folder is for the Rust project's tree is licensed as that tree is, MIT OR Apache-2.0, at your option
 (LICENSE-MIT, LICENSE-APACHE, both copied from the Rust project):
 
-  compiler/, src/          UnaOS's files of rustc: the target and its platform-support page
+  compiler/, src/          UnaOS's files of rustc: the two targets and their platform-support page
   vendor/, vendor.patch    UnaOS's part of memmap2, getrandom and ctrlc, each licensed as its crate is (all: MIT OR Apache-2.0)
   rustc.patch              the lines of the Rust project's own files that name UnaOS; static-pie.patch, for later
 

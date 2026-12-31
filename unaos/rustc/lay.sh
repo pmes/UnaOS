@@ -2,13 +2,13 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 The Architect & Una
 #
-# The Rust project's whole source tree with UnaOS in it: the target built into rustc, UnaOS's part of std, and UnaOS's
+# The Rust project's whole source tree with UnaOS in it: its two targets built into rustc, UnaOS's part of std, and UnaOS's
 # part of the crates from crates.io that rustc uses.
 # Fetches nothing and does not write to the source it is given.
 #
 #   unaos/rustc/lay.sh <rustc-src> <out-dir>     # out-dir must not exist, and must not be inside the repo
-#   unaos/rustc/lay.sh --no-std <rustc-src> <out-dir>    only the target, without UnaOS's std
-#   unaos/rustc/lay.sh --static-pie <rustc-src> <out-dir>    with static-pie.patch: the target as it will be when the
+#   unaos/rustc/lay.sh --no-std <rustc-src> <out-dir>    only the targets, without UnaOS's std
+#   unaos/rustc/lay.sh --static-pie <rustc-src> <out-dir>    with static-pie.patch: the targets as they will be when the
 #                                kernel relocates programs. Not a tree for mkpatch.sh
 #
 #   <rustc-src>  the source of the pinned nightly (rustc-nightly-src, whose git-commit-hash is COMMIT below)
@@ -71,4 +71,4 @@ if [ -n "$std" ]; then
     cp -r "$here/../std/library/." "$out/library/"
     patch -d "$out/library" -p1 --fuzz=0 --no-backup-if-mismatch --quiet < "$here/../std/std.patch"
 fi
-echo "laid: $(cat "$out/version"), with x86_64-unknown-unaos${std:+ and its std}, in $out"
+echo "laid: $(cat "$out/version"), with the UnaOS targets${std:+ and their std}, in $out"
