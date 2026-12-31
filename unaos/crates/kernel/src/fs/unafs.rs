@@ -9016,8 +9016,7 @@ pub fn disksick_leg() -> (&'static str, &'static str) {
 }
 
 /// USBTURN (LEDGER SR11149): the controller, before an attempt on a system volume on a USB disk begins. A first look (`read`) goes
-/// without: it is mostly answered from memory. `None` = not had in time and nothing begun: the call is Busy. The task that draws, and
-/// a caller with interrupts off, go on without it, as before.
+/// without: it is mostly answered from memory. `None` = not had in time and nothing begun: the call is Busy.
 #[cfg(target_arch = "x86_64")]
 fn disk_turn(read: bool) -> Option<Option<block::usbturn::Turn>> {
     if read && !writeheal::owes() {
@@ -9028,11 +9027,7 @@ fn disk_turn(read: bool) -> Option<Option<block::usbturn::Turn>> {
         return Some(None);
     }
     let Some(h) = crate::arch::without_interrupts(|| *LAST_BOUND.lock()) else { return Some(None) };
-    match block::usbturn::take(h) {
-        Ok(t) => Some(t),
-        Err(_) if crate::arch::irqs_masked() || crate::drivers::diskcmd::on_render() => Some(None),
-        Err(_) => None,
-    }
+    block::usbturn::take(h).ok()
 }
 
 /// A system call that may park waits for the controller here, before anything is held.

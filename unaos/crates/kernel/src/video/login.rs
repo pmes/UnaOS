@@ -3586,7 +3586,14 @@ fn kb_key(c: u8) -> bool {
     match st {
         State::Words => { kb_words_key(c); true } // WORDSPOINTER (B1094): Enter/Space after the dwell and a key-quiet gap is Continue (a held key never passes, so the words are seen, never skipped); every other key is withheld (tail)
         State::NoLock => {
-            if matches!(c, b'\n' | b'\r') { no_lock_again() }
+            match c {
+                b'\t' => {
+                    NO_LOCK_LEAVES.fetch_xor(true, Ordering::Relaxed);
+                }
+                b'\n' | b'\r' if NO_LOCK_LEAVES.load(Ordering::Relaxed) => no_lock_leave(),
+                b'\n' | b'\r' => no_lock_again(),
+                _ => {}
+            }
             true
         }
         State::Unlock => {
@@ -3795,7 +3802,11 @@ const NO_LOCK_TEXT: [&str; 2] = ["The disk did not save its lock.", "Your accoun
 const NO_LOCK_AGAIN: &str = "Try again";
 const NO_LOCK_LEAVE: &str = "Continue without a lock";
 
+/// Which of the two Enter presses; Tab changes it.
+static NO_LOCK_LEAVES: AtomicBool = AtomicBool::new(false);
+
 fn no_lock_up() {
+    NO_LOCK_LEAVES.store(false, Ordering::Relaxed);
     {
         let mut f = FORM.lock();
         f.state = State::NoLock;
@@ -3807,13 +3818,14 @@ fn no_lock_up() {
 }
 
 fn no_lock_paint(px: &mut [u32]) {
+    let leaves = NO_LOCK_LEAVES.load(Ordering::Relaxed);
     text(px, LX, gy(14), NO_LOCK_TITLE.as_bytes(), theme::text_primary());
     craft_rule(px, LX, gy(36), W - 2 * LX);
     for (i, l) in NO_LOCK_TEXT.iter().enumerate() {
         text(px, LX, gy(56 + 20 * i), l.as_bytes(), theme::text_primary());
     }
-    kb_button(px, Ctl::Kb(2), State::NoLock, NO_LOCK_AGAIN.as_bytes(), true);
-    kb_button(px, Ctl::Kb(3), State::NoLock, NO_LOCK_LEAVE.as_bytes(), false);
+    kb_button(px, Ctl::Kb(2), State::NoLock, NO_LOCK_AGAIN.as_bytes(), !leaves);
+    kb_button(px, Ctl::Kb(3), State::NoLock, NO_LOCK_LEAVE.as_bytes(), leaves);
     if submit_busy() {
         text(px, LX, gy(212), b"Working...", theme::text_secondary());
     }
