@@ -361,11 +361,11 @@ fn clear_tid_wake(info: &ProcInfo, t: &Thr) {
         return;
     }
     let ok = {
-        let p = fd::lk(&info.lp);
-        put_u32(&p, ctid, 0)
+        let mut p = fd::lk(&info.lp);
+        super::loan::with(info, &mut p, |p| put_u32(p, ctid, 0))
     };
     if ok {
-        wake(info.pml4, ctid, 1, u32::MAX);
+        wake(info.memory(), ctid, 1, u32::MAX);
     }
 }
 
@@ -484,14 +484,19 @@ pub fn give_back_ended() {
 }
 
 /// Process freed: release every thread key, forget its threads, waiters and signal state.
-pub fn release_all(pid: u32, pml4: u64) {
+pub fn release_all(pid: u32) {
     for t in of_pid(pid) {
         release_key(&t);
     }
     with(|v| v.retain(|t| t.pid != pid));
     x86_64::instructions::interrupts::without_interrupts(|| LEADER_CTID.lock().retain(|(p, _)| *p != pid));
-    fx(|v| v.retain(|w| w.pml4 != pml4));
+    forget_waits(pid);
     super::signal::forget(pid);
+}
+
+/// No thread of `pid` waits for a word any more: they have ended, or `execve` has ended them. Such a wait would take a wake from one that lives (SR11046).
+pub fn forget_waits(pid: u32) {
+    fx(|v| v.retain(|w| w.pid != pid));
 }
 
 /// `execve` from a threaded process: every other thread dies (Linux de-threads on exec). `true`: none is left on any core. Until then the
@@ -527,6 +532,7 @@ pub fn reset() {
 // ---------------------------------------------------------------------------------------------
 
 struct Waiter {
+    pid: u32,
     pml4: u64,
     uaddr: u64,
     bitset: u32,
@@ -592,7 +598,7 @@ fn read_u32(p: &LinuxProc, va: u64) -> Option<u32> {
     if p.asp.copy_in(va, &mut b) { Some(u32::from_le_bytes(b)) } else { None }
 }
 
-fn wait(p: &mut LinuxProc, pml4: u64, a: [u64; 6], bitset_op: bool) -> i64 {
+fn wait(p: &mut LinuxProc, pid: u32, pml4: u64, a: [u64; 6], bitset_op: bool) -> i64 {
     let task = crate::arch::sched::current_id().unwrap_or(0);
     let now = crate::arch::ms();
     // A retry of this task's queued wait?
@@ -637,7 +643,7 @@ fn wait(p: &mut LinuxProc, pml4: u64, a: [u64; 6], bitset_op: bool) -> i64 {
             return -ETIMEDOUT;
         }
     }
-    fx(|v| v.push(Waiter { pml4, uaddr: a[0], bitset, task, woken: false, deadline }));
+    fx(|v| v.push(Waiter { pid, pml4, uaddr: a[0], bitset, task, woken: false, deadline }));
     FUTEX_BLOCKED.fetch_add(1, Ordering::AcqRel);
     sys::RETRY
 }
@@ -650,13 +656,13 @@ pub fn futex(p: &mut LinuxProc, info: &Arc<ProcInfo>, a: [u64; 6]) -> i64 {
         return -EINVAL;
     }
     match op {
-        0 | 9 => wait(p, info.pml4, a, op == 9),
+        0 | 9 => wait(p, info.pid, info.memory(), a, op == 9),
         1 | 10 => {
             let bs = if op == 10 { a[5] as u32 } else { u32::MAX };
             if bs == 0 {
                 return -EINVAL;
             }
-            wake(info.pml4, a[0], a[2] as u32 as i32, bs)
+            wake(info.memory(), a[0], a[2] as u32 as i32, bs)
         }
         3 | 4 => {
             if a[4] & 3 != 0 {
@@ -669,7 +675,7 @@ pub fn futex(p: &mut LinuxProc, info: &Arc<ProcInfo>, a: [u64; 6]) -> i64 {
                     None => return -EFAULT,
                 }
             }
-            requeue(info.pml4, a[0], a[2] as u32 as i32, a[3] as u32 as i32, a[4])
+            requeue(info.memory(), a[0], a[2] as u32 as i32, a[3] as u32 as i32, a[4])
         }
         _ => {
             serial_println!("[linuxabi] futex op={} unanswered (-ENOSYS)", op);

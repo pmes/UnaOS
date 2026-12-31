@@ -116,10 +116,23 @@ pub mod fs {
         #[derive(Clone, Copy, PartialEq, Eq)] pub enum ObjKey { Native(u64), Fat { source: u32 } }
         pub struct Pin { pub key: ObjKey, pub path: String }
         pub type ObjRef = std::sync::Arc<Pin>;
-        pub fn open_obj(_: &str, _: bool, _: bool, _: &str) -> Result<ObjRef, super::vfs::VfsError> { Err(super::vfs::VfsError::NoSuchPath) }
-        pub fn stat_obj(_: &ObjRef) -> Result<(bool, u64, u64), super::vfs::VfsError> { Ok((false, 4 << 30, 0)) }
+        /// The one program file there is, by its name, and its bytes.
+        pub static PROGRAM: std::sync::Mutex<Option<(&str, Vec<u8>)>> = std::sync::Mutex::new(None);
+        const PROG: ObjKey = ObjKey::Native(77);
+        fn up() -> Result<(), super::vfs::VfsError> { if super::BUSY.load(core::sync::atomic::Ordering::Relaxed) { Err(super::vfs::VfsError::Backend(super::vfs::BUSY)) } else { Ok(()) } }
+        pub fn open_obj(path: &str, _: bool, _: bool, _: &str) -> Result<ObjRef, super::vfs::VfsError> {
+            up()?;
+            match &*PROGRAM.lock().unwrap() { Some((n, _)) if *n == path => Ok(std::sync::Arc::new(Pin { key: PROG, path: path.into() })), _ => Err(super::vfs::VfsError::NoSuchPath) }
+        }
+        pub fn stat_obj(o: &ObjRef) -> Result<(bool, u64, u64), super::vfs::VfsError> {
+            if o.key == PROG { up()?; return Ok((false, PROGRAM.lock().unwrap().as_ref().unwrap().1.len() as u64, 0)) }
+            Ok((false, 4 << 30, 0))
+        }
         /// Byte `k` of every file is `k % 251`.
-        pub fn read_obj(_: &ObjRef, off: u64, n: usize) -> Result<Vec<u8>, super::vfs::VfsError> { Ok((off..off + n as u64).map(|k| (k % 251) as u8).collect()) }
+        pub fn read_obj(o: &ObjRef, off: u64, n: usize) -> Result<Vec<u8>, super::vfs::VfsError> {
+            if o.key == PROG { up()?; return Ok(PROGRAM.lock().unwrap().as_ref().unwrap().1.iter().skip(off as usize).take(n).copied().collect()) }
+            Ok((off..off + n as u64).map(|k| (k % 251) as u8).collect())
+        }
     }
     pub mod unafs {
         pub struct Fs; pub struct Inode { pub size: u64 }
@@ -214,6 +227,7 @@ pub mod arch {
         pub fn region_is_usable(_: u64, _: u64) -> bool { true }
         pub fn translate(v: u64) -> Option<u64> { Some(v) }
     }
+    pub mod gdt { pub const USER_CODE_SEL: u16 = 0x33; pub const USER_DATA_SEL: u16 = 0x2b; }
     pub mod sched;
     pub mod linuxabi;
 }

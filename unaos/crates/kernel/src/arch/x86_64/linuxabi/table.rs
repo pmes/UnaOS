@@ -8,6 +8,7 @@
 
 use super::{AddrSpace, LinuxProc, CANON_MAX};
 use crate::arch::sched::KillSwitch;
+use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
@@ -64,6 +65,9 @@ pub struct ProcInfo {
     pub oom: AtomicU64,
     /// SR10522: the call its task is in; a threaded process keeps one per thread (`Thr::call`).
     pub call: InCall,
+    /// The program it is about to run, from when nothing of `execve` can be refused any more (SR11045).
+    next: crate::sync::Mutex<Option<Box<super::replace::New>>>,
+    pub(super) loans: super::loan::Loans,
 }
 
 /// SR10522: the kernel call a task is in, for the line that names what a session's end hangs on.
@@ -138,10 +142,15 @@ impl ProcInfo {
     /// Write to its memory, from another process's call. That one may have waited before: this one has ended, it may be, and its tables are
     /// gone.
     pub fn store(&self, va: u64, b: &[u8]) {
-        let lp = super::fd::lk(&self.lp);
+        let mut lp = super::fd::lk(&self.lp);
         if self.is_live() && !self.freed.load(Ordering::Acquire) {
-            let _ = lp.asp.copy_out(va, b, false);
+            super::loan::with(self, &mut lp, |p| p.asp.copy_out(va, b, false));
         }
+    }
+
+    /// The program it is about to run.
+    pub(super) fn next<R>(&self, f: impl FnOnce(&mut Option<Box<super::replace::New>>) -> R) -> R {
+        x86_64::instructions::interrupts::without_interrupts(|| f(&mut self.next.lock()))
     }
 
     /// No task of it is left on any core, nor will be.
@@ -190,6 +199,8 @@ impl ProcInfo {
     pub fn give_back(&self, lp: &mut LinuxProc) {
         lp.fds = Vec::new();
         lp.exe_obj = None;
+        drop(self.next(|n| n.take()));
+        self.give_loan_back(lp);
         self.freed.store(true, Ordering::Release);
         self.forget_address();
         // Its own frames, from the books: others may take and give while this rests.
@@ -205,7 +216,7 @@ impl ProcInfo {
     /// futex waiters, signal stacks, the loader.
     pub fn forget_address(&self) {
         super::forget_address(self.pml4);
-        super::thread::release_all(self.pid, self.pml4);
+        super::thread::release_all(self.pid);
     }
 }
 
@@ -227,6 +238,7 @@ struct Dead {
     ppid: u32,
     pgid: u32,
     sid: u32,
+    execed: bool,
     status: i32,
 }
 
@@ -349,7 +361,14 @@ pub fn setpgid(me: &ProcInfo, pid: u64, pgid: u64) -> i64 {
             || t.dead.iter().any(|d| d.pgid == g && d.sid == mine);
         if let Some(d) = t.dead.iter_mut().find(|d| d.pid == who && d.ppid == me.pid) {
             // A shell names its child's group from both sides, and the child may be the faster.
-            if !there || d.sid != mine {
+            // The answers are those it would get if it lived (SR11049).
+            if d.sid != mine {
+                return -EPERM;
+            }
+            if d.execed {
+                return -EACCES;
+            }
+            if !there {
                 return -EPERM;
             }
             d.pgid = g;
@@ -359,10 +378,13 @@ pub fn setpgid(me: &ProcInfo, pid: u64, pgid: u64) -> i64 {
         if who != me.pid && (load(&i.ppid) != me.pid || i.orphan.load(Ordering::Acquire)) {
             return -ESRCH;
         }
+        if load(&i.sid) != mine || load(&i.sid) == who {
+            return -EPERM;
+        }
         if who != me.pid && i.execed.load(Ordering::Acquire) {
             return -EACCES;
         }
-        if !there || load(&i.sid) != mine || load(&i.sid) == who {
+        if !there {
             return -EPERM;
         }
         i.pgid.store(g, Ordering::Release);
@@ -385,7 +407,10 @@ pub fn setsid(me: &ProcInfo) -> i64 {
 pub fn getsid(me: &ProcInfo, pid: u64) -> i64 {
     match if pid as u32 == 0 { me.pid } else { pid as u32 } {
         p if p == me.pid => me.sid.load(Ordering::Acquire) as i64,
-        p => find(p).map_or(-3, |i| i.sid.load(Ordering::Acquire) as i64), // ESRCH
+        p => match find(p) {
+            Some(i) => i.sid.load(Ordering::Acquire) as i64,
+            None => table(|t| t.dead.iter().find(|d| d.pid == p).map_or(-3, |d| d.sid as i64)), // ESRCH
+        },
     }
 }
 
@@ -495,7 +520,7 @@ pub fn left_in_call() -> bool {
 /// its open files, their locks and its mapped files are let go here.
 pub fn left_settle() -> bool {
     let mut done: Vec<Arc<ProcInfo>> =
-        x86_64::instructions::interrupts::without_interrupts(|| LEFT.lock().iter().filter(|e| left_gone(e)).map(|e| e.0.clone()).collect());
+        x86_64::instructions::interrupts::without_interrupts(|| LEFT.lock().iter().filter(|e| e.0.may_be_freed()).map(|e| e.0.clone()).collect());
     done.retain(|i| {
         let Some(mut lp) = i.lp.try_lock() else { return false };
         lp.fds.clear();
@@ -550,11 +575,13 @@ pub fn register(i: &Arc<ProcInfo>, parent: Option<&ProcInfo>) -> bool {
 
 /// Everyone of `all` whose bit is in `part` is marked, and whom they have forked since `all` was taken, all in one hold of the table's lock.
 /// That is the lock under which a fork joins the table and is refused when its maker ends ([`register`]): it is there and is found here, or
-/// it is not made (SR11038).
+/// it is not made (SR11038). And whoever runs in the memory of one of them: else that would not come back (SR11048).
 pub fn mark_all(all: &Procs, part: u64, marked: impl Fn(&ProcInfo) -> bool, mark: impl Fn(&Arc<ProcInfo>)) {
     table(|t| {
         (0..RECORDS).filter(|k| part >> k & 1 != 0).filter_map(|k| all.get(k)).for_each(&mark);
-        let new = |i: &&Arc<ProcInfo>| !i.is_ending() && !all.iter().any(|a| Arc::ptr_eq(a, i)) && t.procs.iter().any(|m| marked(m) && i.made_by(m));
+        let new = |i: &&Arc<ProcInfo>| {
+            !i.is_ending() && (i.lender().is_some_and(|o| marked(&o)) || !all.iter().any(|a| Arc::ptr_eq(a, i)) && t.procs.iter().any(|m| marked(m) && i.made_by(m)))
+        };
         while let Some(i) = t.procs.iter().find(new) {
             mark(i);
         }
@@ -649,6 +676,8 @@ pub fn make_info(
         owner: lp.principal.clone(),
         wait_t0: AtomicU64::new(0),
         call: InCall::new(),
+        next: crate::sync::Mutex::new(None),
+        loans: super::loan::Loans::new(),
         name: crate::sync::Mutex::new(super::memcard::Name::of(&lp.exe)),
         books,
         oom: AtomicU64::new(0),
@@ -662,12 +691,14 @@ pub fn gc() {
     super::thread::give_back_ended();
     let now = crate::arch::ticks();
     let mut lost: Option<(alloc::string::String, super::vm::Home)> = None; // a run's processes are one person's
-    for i in snapshot() {
+    let all = snapshot();
+    // The last made first: a loan comes back before its lender is asked (SR11048).
+    for i in (0..RECORDS).rev().filter_map(|k| all.get(k)) {
         if i.is_live() && i.gone() {
             let sig = i.killsig.load(Ordering::Acquire);
             i.finish(if sig == 0 { 9 } else { sig as i64 });
         }
-        if !i.is_live() && !i.freed.load(Ordering::Acquire) && i.gone() {
+        if !i.is_live() && !i.freed.load(Ordering::Acquire) && i.may_be_freed() {
             if let Some(mut lp) = i.lp.try_lock() {
                 lp.fds.clear(); // pipe EOF for the peers
                 lp.exe_obj = None;
@@ -698,7 +729,7 @@ pub fn gc() {
             if dead.try_reserve(1).is_err() {
                 return true; // the next pass asks again
             }
-            dead.push(Dead { pid: i.pid, ppid: i.ppid.load(Ordering::Acquire), pgid: i.pgid.load(Ordering::Acquire), sid: i.sid.load(Ordering::Acquire), status: i.state.load(Ordering::Acquire) as i32 });
+            dead.push(Dead { pid: i.pid, ppid: i.ppid.load(Ordering::Acquire), pgid: i.pgid.load(Ordering::Acquire), sid: i.sid.load(Ordering::Acquire), execed: i.execed.load(Ordering::Acquire), status: i.state.load(Ordering::Acquire) as i32 });
             false
         })
     });

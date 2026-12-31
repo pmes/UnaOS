@@ -7,7 +7,7 @@
 //! (gc and wait4 snapshot the `Arc`s first). Everything wait4/kill/getppid need lives in [`ProcInfo`]'s atomics, so no
 //! process ever locks another's `lp` except gc freeing a settled zombie.
 
-use super::{elf, sys, LinuxProc, BRK_BASE, CANON_MAX, MMAP_BASE, TASK_NAME};
+use super::{sys, LinuxProc, CANON_MAX, TASK_NAME};
 use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
@@ -38,7 +38,11 @@ fn frame_w(ktop: u64, off: u64) -> u64 {
     unsafe { *((ktop - off) as *const u64) }
 }
 
-pub fn fork(p: &mut LinuxProc, info: &Arc<ProcInfo>, ktop: u64, child_sp: u64) -> i64 {
+use super::loan::{CLONE_VFORK, CLONE_VM, VFORK};
+
+/// `how`: with [`CLONE_VM`] the child runs in the caller's memory until its `execve` or end, with [`CLONE_VFORK`] the calling thread is held as long
+/// (`loan.rs`); else it has a copy, and nobody waits.
+pub fn fork(p: &mut LinuxProc, info: &Arc<ProcInfo>, ktop: u64, child_sp: u64, how: u64) -> i64 {
     match room_for_one() {
         Some(0) => {}
         Some(e) => return -e,
@@ -48,7 +52,7 @@ pub fn fork(p: &mut LinuxProc, info: &Arc<ProcInfo>, ktop: u64, child_sp: u64) -
         return -EAGAIN;
     }
     // SELFBUILD4: copy-on-write — the child SHARES the parent's frames (cow.rs), so the 64 MiB eager bound is gone.
-    let Some(mut casp) = p.asp.fork_cow() else { return -ENOMEM };
+    let Some(mut casp) = (if how & CLONE_VM != 0 { p.asp.lent() } else { p.asp.fork_cow() }) else { return -ENOMEM };
     if !super::fpu::fork_into(casp.pml4) {
         casp.free_frames(); // LINUXABI3: no FP slot for the child — refuse the fork rather than run it without its x87/XMM state
         return -EAGAIN;
@@ -86,6 +90,9 @@ pub fn fork(p: &mut LinuxProc, info: &Arc<ProcInfo>, ktop: u64, child_sp: u64) -
         principal,
         exe_obj: p.exe_obj.clone(), // PATHAUTH3 R2.4: the child runs the same image object
     });
+    if how & VFORK != 0 {
+        cinfo.borrows((how & CLONE_VM != 0).then(|| info.lender().unwrap_or_else(|| info.clone())));
+    }
     let pml4 = cinfo.pml4;
     super::ldso::fork_copy(info.pml4, pml4); // SELFBUILD6: the child inherits the loader's tables (same objects, COW)
     super::fs_tab_set(pml4, fs_base);
@@ -99,14 +106,15 @@ pub fn fork(p: &mut LinuxProc, info: &Arc<ProcInfo>, ktop: u64, child_sp: u64) -
     let cpu = crate::arch::percpu::this_cpu().cpu_index as usize;
     let _ = crate::arch::sched::spawn_user_preemptible(TASK_NAME, rip, usp, cpu, pml4, kill);
     FORKS.fetch_add(1, Ordering::AcqRel);
+    if how & CLONE_VFORK != 0 {
+        info.waits_for(&cinfo); // `replace::call` holds it there
+    }
     pid as i64
 }
 
 /// `clone(flags, stack, ptid, ctid, tls)`: only the fork-shaped flag sets (and vfork) are honoured.
 pub fn clone(p: &mut LinuxProc, info: &Arc<ProcInfo>, ktop: u64, a: [u64; 6]) -> i64 {
-    const CLONE_VM: u64 = 0x100;
     const CLONE_THREAD: u64 = 0x10000;
-    const CLONE_VFORK: u64 = 0x4000;
     let flags = a[0];
     if flags & CLONE_THREAD != 0 {
         return super::thread::clone_thread(p, info, ktop, flags, a[1], a[2], a[3], a[4], a); // SELFBUILD2 M1
@@ -114,7 +122,12 @@ pub fn clone(p: &mut LinuxProc, info: &Arc<ProcInfo>, ktop: u64, a: [u64; 6]) ->
     if flags & CLONE_VM != 0 && flags & CLONE_VFORK == 0 {
         return -38; // a shared-VM clone that is not a thread (nor vfork): not answered
     }
-    let pid = fork(p, info, ktop, a[1]);
+    let pid = fork(p, info, ktop, a[1], flags & VFORK);
+    const CHILD_SETTID: u64 = 0x100_0000;
+    if pid > 0 && flags & CLONE_VM != 0 && flags & CHILD_SETTID != 0 {
+        let _ = p.asp.copy_out(a[3], &(pid as u32).to_le_bytes(), false); // the child's memory is this one, whose lock is held
+    }
+    let flags = if flags & CLONE_VM != 0 { flags & !CHILD_SETTID } else { flags };
     super::sys2::clone_settid(p, flags, a, pid); // SELFBUILD1: CLONE_PARENT_SETTID / CLONE_CHILD_SETTID (glibc's fork asks for the latter)
     pid
 }
@@ -149,7 +162,8 @@ fn read_strv(p: &LinuxProc, mut va: u64, left: &mut usize) -> Result<Vec<String>
     }
 }
 
-pub fn execve(p: &mut LinuxProc, info: &Arc<ProcInfo>, ktop: u64, path_va: u64, argv_va: u64, envp_va: u64) -> i64 {
+/// The first part of `execve` ([`super::replace`]). 0: the new program is kept in `info`; else the errno, and nothing has changed.
+pub fn execve(p: &mut LinuxProc, info: &Arc<ProcInfo>, path_va: u64, argv_va: u64, envp_va: u64) -> i64 {
     let mut full = match if super::sys2::is_self_exe(p, path_va) { Ok(p.exe.clone()) } else { sys::resolve(p, sys::AT_FDCWD, path_va) } { // SELFBUILD1: execve("/proc/self/exe") = this image (busybox applets)
         Ok(f) => f,
         Err(e) => return e,
@@ -210,73 +224,35 @@ pub fn execve(p: &mut LinuxProc, info: &Arc<ProcInfo>, ktop: u64, path_va: u64, 
         Err(_) => return -ENOEXEC,
     }) };
     // LNXZEROPAGE (SR10336): the old image's changed mapped pages go home while there is still a program to tell.
-    if !p.asp.may_go(0, CANON_MAX) {
+    if info.lender().is_none() && !p.asp.may_go(0, CANON_MAX) {
         return -5;
     }
     if info.is_ending() {
         return -EAGAIN;
     }
-    if !super::thread::exec_kill_others(info) {
-        return sys::RETRY; // SR11042: with the lock given back, which some of them need to leave
-    }
-    // ---- point of no return: the old image is gone (same PML4, so Task.user_cr3 stays valid) ----
-    p.asp.reset();
-    starts(info); // SR11028: a node of its own, for the choice of who ends
-    super::ldso::forget(info.pml4); // SELFBUILD6: the old image's loader state
-    let (full, plan) = match img {
-        Some(img) => {
-            super::exec::begin(&img);
-            if super::exec::load(&mut p.asp, &img).is_err() {
-                serial_println!("[linuxabi] execve {}: load failed after reset — process ends", full);
-                return -ENOEXEC; // returns into unmapped memory: the process dies SIGSEGV
-            }
-            (img.full, img.plan)
-        }
-        None => match super::ldso::load(&mut p.asp, &pin, &p.principal.clone()) {
-            Ok(plan) => (full, plan),
-            Err(e) => {
-                serial_println!("[linuxabi] execve {}: dynamic load failed after reset ({}) — process ends", full, e);
-                let why = if e.contains("(-EIO)") { super::vm::Refuse::Io.sentence() } else if e.contains("(-EAGAIN)") { super::vm::Refuse::Busy.sentence() } else { None };
-                if let Some(t) = why {
-                    super::fd::out_push(t.as_bytes()); // LNXZEROPAGE (SR10336): the program cannot be told any more; the person is
-                }
-                return -ENOEXEC;
-            }
-        },
-    };
-    let argv: Vec<&str> = args.iter().map(|s| s.as_str()).collect();
-    let envp: Vec<&str> = envs.iter().map(|s| s.as_str()).collect();
-    let sp = match elf::build_stack(&mut p.asp, &plan, &full, &argv, &envp) {
-        Ok(s) => s,
-        Err(_) => return -ENOMEM,
-    };
-    p.brk = BRK_BASE;
-    p.brk_mapped = BRK_BASE;
-    p.mmap_next = MMAP_BASE;
-    p.fs_base = 0;
-    p.exe = full.clone();
-    super::memcard::rename(info, &full);
-    p.exe_obj = Some(pin); // PATHAUTH3 R2.4 (SR10269): what `/proc/self/exe` executes
-    super::fs_tab_clear(super::thread::key_for(info.pml4)); // SELFBUILD2: the calling thread's key
-    super::signal::exec_reset(info); // caught signals back to SIG_DFL
-    super::fpu::exec_reset(); // LINUXABI3: the new image starts from the Linux initial x87/SSE state
-    for s in p.fds.iter_mut() {
-        if s.as_ref().is_some_and(|e| e.cloexec) {
-            *s = None;
-        }
-    }
-    unsafe {
-        let w = |off: u64, v: u64| *((ktop - off) as *mut u64) = v;
-        w(8, sp);
-        w(16, sp);
-        w(32, plan.entry);
-        for off in [40, 48, 56, 64, 72, 80] {
-            w(off, 0);
-        }
-    }
-    super::set_frame_args(ktop, [0; 6]); // SELFBUILDMETAL (B367): the new image starts with zero rdi..r9 (glibc's _start reads rdx as rtld_fini)
-    serial_println!("[linuxabi] execve pid={} path={} entry={:#x}", info.pid, full, plan.entry);
+    let task = crate::arch::sched::current_id().unwrap_or(0);
+    let new = alloc::boxed::Box::new(super::replace::New { task, asked: 0, said: 0, full, args, envs, pin, img });
+    info.next(|n| *n = Some(new));
     0
+}
+
+/// The new program's image into the empty space of `p`: its file and its plan; else its file and why not.
+pub(super) fn load(p: &mut LinuxProc, info: &ProcInfo, full: String, img: Option<super::exec::Image>, pin: &crate::fs::openobj::ObjRef) -> Result<(String, super::elf::Plan), (String, String)> {
+    super::ldso::forget(info.pml4); // SELFBUILD6: the old image's loader state
+    if let Some(img) = img {
+        super::exec::begin(&img);
+        return match super::exec::load(&mut p.asp, &img) {
+            Ok(()) => Ok((img.full, img.plan)),
+            Err(e) => Err((full, String::from(e))),
+        };
+    }
+    super::ldso::load(&mut p.asp, pin, &p.principal.clone()).map(|plan| (full.clone(), plan)).map_err(|e| {
+        let why = if e.contains("(-EIO)") { super::vm::Refuse::Io.sentence() } else if e.contains("(-EAGAIN)") { super::vm::Refuse::Busy.sentence() } else { None };
+        if let Some(t) = why {
+            super::fd::out_push(t.as_bytes()); // LNXZEROPAGE (SR10336): the program cannot be told any more; the person is
+        }
+        (full, e)
+    })
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -339,7 +315,8 @@ pub fn waitid(p: &mut LinuxProc, me: &Arc<ProcInfo>, idtype: u64, id: u64, infop
     }
 }
 
-fn fatal_sig(sig: u64) -> bool {
+/// Does this signal end a program that does nothing about it?
+pub(super) fn fatal_sig(sig: u64) -> bool {
     !matches!(sig, 0 | 17 | 18 | 19 | 20 | 21 | 22 | 23 | 28)
 }
 

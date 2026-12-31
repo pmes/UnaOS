@@ -88,7 +88,8 @@ struct Rest {
 /// So often it may: the least with which a program that starts its helpers again for ever comes to its end (SR11044).
 const SPARED: u8 = 1;
 static REST: crate::sync::Mutex<Rest> = crate::sync::Mutex::new(Rest { who: [0; 64], n: 0, of: 0, spared: 0 });
-/// It is forgotten so long after the memory of the first part came back: after that it is another shortage.
+/// It is forgotten so long after the last choice that left one, or after memory came back since: then it is another shortage. Each choice begins the time
+/// anew, so that a program that starts a helper again every 50 s comes to its end too.
 const REST_MS: u64 = 60_000;
 static GAVE_BACK: AtomicU64 = AtomicU64::new(0);
 /// The time of the last choice; each has one of its own.
@@ -140,6 +141,9 @@ pub struct Coming {
 pub fn all_coming(all: &proc::Procs, now: u64) -> Coming {
     let (mut c, mut late) = (Coming::default(), None);
     for i in all.iter() {
+        if i.lends() && all.iter().any(|b| b.is_live() && !b.is_ending() && b.lender().is_some_and(|o| Arc::ptr_eq(&o, i))) {
+            continue; // it has ended, but one that has not runs in its memory (SR11048)
+        }
         match coming(i, now) {
             None => {}
             Some(true) => {
@@ -168,7 +172,7 @@ pub fn again(w: &mut Wait, asp: Option<&AddrSpace>) -> bool {
     if me.oom.load(Ordering::Acquire) != 0 || crate::arch::sched::current_kill_armed() {
         return false; // it is ending: nobody else ends for its page
     }
-    if vm::past_share(me.books.pages.load(Ordering::Relaxed)) {
+    if vm::past_share(me.answers().pages.load(Ordering::Relaxed)) {
         end_me(&me, false);
         return false;
     }
@@ -210,7 +214,7 @@ pub fn again(w: &mut Wait, asp: Option<&AddrSpace>) -> bool {
 enum Did {
     /// Memory is on its way.
     Wait,
-    /// These are marked, a bit for each record; are they a first part or the rest.
+    /// These are marked, a bit for each record; are they a first part, the rest, or what goes of the rest alone.
     Chose(proc::Procs, u64, &'static str),
     /// There is nobody, or it helps no more: then whoever asks ends. `true`: the disk does not take the changes.
     Nobody(bool),
@@ -231,7 +235,8 @@ fn choose() -> Did {
         }
         // A program that is ending is not chosen again, whoever asked it to, and is in no sum: not either when its time is over (SR11028).
         let of = |f: &dyn Fn(&ProcInfo) -> bool| (0..64).filter(|k| all.get(*k).is_some_and(|i| f(i))).fold(0u64, |m, k| m | 1 << k);
-        let mut on = of(&|i| i.is_live() && !i.is_ending());
+        // Who runs in the memory of another is not asked for by itself: that one stands for both, and takes it along (SR11048).
+        let mut on = of(&|i| i.is_live() && !i.is_ending() && !i.stands_behind());
         let left = on & of(&|i| rest.who[..rest.n].contains(&i.born));
         let stuck = rest.n != 0 && all.iter().any(|i| i.oom.load(Ordering::Acquire) == rest.of && coming(i, ms) == Some(false));
         let mut next = 0;
@@ -245,7 +250,7 @@ fn choose() -> Did {
             });
         }
         rest.n = 0;
-        let (mut part, mut again) = (0, false);
+        let (mut part, mut again, mut alone) = (0, false, false);
         if on != 0 {
             let mut after;
             (part, after) = if crate::frames::pool_total() != 0 { super::choice::pick(&all, on, c.who) } else { (by_share(&all, on), 0) };
@@ -253,9 +258,8 @@ fn choose() -> Did {
             // spared (SR11034).
             again = part != 0 && part & !next == 0;
             // What of it was chosen gives enough by itself: the others stay remembered, once (SR11044).
-            let spaces = (0..64).filter(|k| part >> k & 1 != 0).filter_map(|k| all.get(k)).fold(c.who, |m, i| m | 1 << i.books.number);
-            if again && rest.spared < SPARED && super::holders::comes_back(spaces).0 * super::PAGE >= F {
-                (after, again) = (next & !part, false);
+            if again && rest.spared < SPARED && super::choice::enough(&all, part, c.who) {
+                (after, again, alone) = (next & !part, false, true);
                 rest.spared += 1;
             } else {
                 rest.spared = 0;
@@ -280,7 +284,7 @@ fn choose() -> Did {
         proc::mark_all(&all, part, chosen, |i| { mark(i, now); });
         let seen = proc::snapshot();
         let who = (0..64).filter(|k| seen.get(*k).is_some_and(|i| chosen(i))).fold(0, |m, k| m | 1 << k);
-        Did::Chose(seen, who, if again { "rest" } else { "first" })
+        Did::Chose(seen, who, if again { "rest" } else if alone { "rest-alone" } else { "first" })
     })
 }
 

@@ -56,11 +56,15 @@ tests! {
         usermem::cancel(b);
         let room = usermem::room_linux() / MB;
         println!("   b gives up: room {room} MB (61 are there)");
-        while usermem::room_linux() > 0 { eat(2) }
+        // Ruled by its reader (REPORT-5): the page is touched while the 61 are there; and when none is left one has to end.
         touch(&small, sv);
-        println!("   big asked to end={}", asked(&big));
-        usermem::settle(a, 60 * MB);
+        println!("   with {room} left: big asked to end={}", asked(&big));
         assert!(room >= 58 && !asked(&big));
+        while usermem::room_linux() > 0 { eat(2) }
+        touch(&small, sv + PAGE);
+        println!("   with none left: big asked to end={}", asked(&big));
+        usermem::settle(a, 60 * MB);
+        assert!(asked(&big)); // the first program: its end is the run's
     }
 
     /// The copies a window's change of size takes (`frames::alloc_run_top`, under a grant: `video/wm.rs`) are counted once too.

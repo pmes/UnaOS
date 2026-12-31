@@ -276,8 +276,8 @@ fn deliverable(info: &ProcInfo) -> Option<(u64, bool)> {
 
 /// The dispatch RETRY loop asks this between tries: does a pending signal end this blocking syscall (`-EINTR`)?
 pub fn interrupts(info: &ProcInfo, nr: u64) -> bool {
-    if nr == 59 {
-        return false; // `execve` waits for the other threads to have gone: there is no way back (SR11042)
+    if matches!(nr, 56 | 58 | 59 | 435) {
+        return false; // `execve` waits for the other threads to have gone: there is no way back (SR11042); a `vfork` for its child (SR11048)
     }
     match deliverable(info) {
         Some((_, restart)) => nr == 130 || nr == 34 || !restart,
@@ -334,7 +334,14 @@ pub fn deliver(info: &ProcInfo, ktop: u64, a: [u64; 6], rc: i64) -> i64 {
         (act, old)
     });
     if act.handler < 2 {
-        return rc; // reset to SIG_DFL / SIG_IGN since it was posted
+        // Reset since it was posted, by the program or by its `execve`: now it does what it does by itself (SR11047).
+        if act.handler == 0 && super::proc::fatal_sig(sig) {
+            if !info.is_ending() {
+                info.killsig.store(sig as u32, Ordering::Release);
+            }
+            info.end(None);
+        }
+        return rc;
     }
     let mut p = fd::lk(&info.lp);
     let usp = fw(ktop, 16);
@@ -366,7 +373,7 @@ pub fn deliver(info: &ProcInfo, ktop: u64, a: [u64; 6], rc: i64) -> i64 {
     let si = 8 + UC_SIZE;
     f[si..si + 4].copy_from_slice(&(sig as i32).to_le_bytes()); // si_signo; si_errno 0; si_code 0 = SI_USER
     f[si + 16..si + 20].copy_from_slice(&info.pid.to_le_bytes()); // si_pid (sender: this layer does not track it — the receiver)
-    let ok = ensure_tramp(&mut p) && (!has_fp || p.asp.copy_out(fp, &img, false)) && p.asp.copy_out(frame, &f, false);
+    let ok = super::loan::with(info, &mut p, |p| ensure_tramp(p) && (!has_fp || p.asp.copy_out(fp, &img, false)) && p.asp.copy_out(frame, &f, false));
     drop(p);
     if !ok {
         // No room for the frame (or no trampoline): Linux forces SIGSEGV.
