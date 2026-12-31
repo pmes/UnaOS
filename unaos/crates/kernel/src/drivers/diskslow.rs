@@ -389,17 +389,18 @@ fn sick_legs(d: &Disk) {
     let resets = d.health.resets() - resets;
     let slow_reset = if came && reset_ms >= 7_000 && resets == 1 && !(d.closed)() { "ok" } else { "FAIL" };
     let back = (!(d.closed)() || (d.reopen)()) && read().is_ok() && back;
-    let (save, save_ms, ask_ms, beat_ms) = save_leg(d);
+    let (save, save_ms, ask_ms, beat_ms) = save_leg(d, false);
+    let (cold, cold_ms, _, _) = save_leg(d, true);
     let (reset_save, rs_ms, rs_resets) = reset_save_leg(d); // before `over_leg`: an overwrite that lost its file leaves saving shut
     let (over, over_ms) = over_leg(d);
     let fine = |w: &str| !w.starts_with("FAIL");
     let word = |ok: bool| if ok { "ok" } else { "FAIL" };
-    let pass = read_ok && fine(over) && fine(reset_save) && fine(&flush) && draw_ok && after && fine(flush_missed) && fine(write) && fine(window) && fine(fat) && fine(buffer) && fine(slow_reset) && fine(save) && back;
+    let pass = read_ok && fine(over) && fine(reset_save) && fine(&flush) && draw_ok && after && fine(flush_missed) && fine(write) && fine(window) && fine(fat) && fine(buffer) && fine(slow_reset) && fine(save) && fine(cold) && back;
     serial_println!(
-        ":: DISKSICK: disk={} read={}({}) flush={} draw={} after={} flush_missed={} write_missed={} window={} fat={} buffer={} slow_reset={}(ms={} calls={} resets={}) save={}(ms={} draw_ms={} beat_ms={}) over={}(ms={}) reset_save={}(ms={} resets={}) -> {} ::",
+        ":: DISKSICK: disk={} read={}({}) flush={} draw={} after={} flush_missed={} write_missed={} window={} fat={} buffer={} slow_reset={}(ms={} calls={} resets={}) save={}(ms={} draw_ms={} beat_ms={}) save_cold={}(ms={}) over={}(ms={}) reset_save={}(ms={} resets={}) -> {} ::",
         d.name, word(read_ok), r_ms, flush,
         if draw_ok { format!("busy({})", draw_ms) } else { format!("FAIL({:?},{})", said, draw_ms) },
-        word(after), flush_missed, write, window, fat, buffer, slow_reset, reset_ms, calls, resets, save, save_ms, ask_ms, beat_ms, over, over_ms, reset_save, rs_ms, rs_resets, verdict(pass && back, &[&flush, flush_missed, write, window, fat, buffer, save, over, reset_save])
+        word(after), flush_missed, write, window, fat, buffer, slow_reset, reset_ms, calls, resets, save, save_ms, ask_ms, beat_ms, cold, cold_ms, over, over_ms, reset_save, rs_ms, rs_resets, verdict(pass && back, &[&flush, flush_missed, write, window, fat, buffer, save, over, reset_save])
     );
 }
 
@@ -448,7 +449,7 @@ fn beats(_: usize) {
 /// SAVEBOUND (SR10860): one save of a new file on a disk that answers every command after three seconds. `(what was wrong, ms of the save, the
 /// longest ask of a task that draws, the longest gap of a program beside one that waits for the root)`.
 #[cfg(feature = "unafs")]
-fn save_leg(d: &Disk) -> (&'static str, u64, u64, u64) {
+fn save_leg(d: &Disk, cold: bool) -> (&'static str, u64, u64, u64) {
     use crate::arch::sched::{spawn, PRIO_NORMAL};
     const P: &str = "/var/savebound.tmp";
     let who = crate::fs::vfs::KERNEL_PRINCIPAL;
@@ -470,6 +471,11 @@ fn save_leg(d: &Disk) -> (&'static str, u64, u64, u64) {
         spawn(name, f, 0, away, PRIO_NORMAL);
     }
     let _ = mt.unlink(P, who); // an overwrite does not give up: `over_leg`
+    if cold {
+        // Nothing of the volume is in memory but what a mount reads: the save's first look at its folder has to ask the disk.
+        crate::fs::unafs::force_remount();
+        let _ = crate::fs::unafs::with_unafs(|_| ());
+    }
     inject::told(false);
     let (saved, ms) = inject::slow(3_000, || ms_of(|| put(2)));
     SAVE_ENDS.store(true, Release);
@@ -638,7 +644,7 @@ fn reset_save_leg(_: &Disk) -> (&'static str, u64, u32) {
 }
 
 #[cfg(not(feature = "unafs"))]
-fn save_leg(_: &Disk) -> (&'static str, u64, u64, u64) {
+fn save_leg(_: &Disk, _: bool) -> (&'static str, u64, u64, u64) {
     (NO_UNAFS, 0, 0, 0)
 }
 
